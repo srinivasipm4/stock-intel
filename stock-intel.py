@@ -614,7 +614,7 @@ def match_news_to_stock(stock_row, news_items):
     )
 
     return [
-        item for _, item in matched_articles
+        (score, item) for score, item in matched_articles
     ]
 
 
@@ -1178,7 +1178,7 @@ def main():
                 len(matched_articles)
             )
 
-            for article in matched_articles:
+            for relevance_score, article in matched_articles:
                 article_url = str(article.get("link", "")).strip()
 
                 if not article_url.startswith(("https://", "http://")):
@@ -1189,10 +1189,15 @@ def main():
                         **article,
                         "matched_stock_codes": set(),
                         "matched_stock_names": set(),
-                        "relevance_score": 0,
+                        "relevance_score": relevance_score,
                         "alert_status": "MATCHED"
                     }
-
+                else:
+                    articles_to_archive[article_url]["relevance_score"] = max(
+                        articles_to_archive[article_url]["relevance_score"],
+                        relevance_score
+                    )
+                
                 if stock_code:
                     articles_to_archive[article_url][
                         "matched_stock_codes"
