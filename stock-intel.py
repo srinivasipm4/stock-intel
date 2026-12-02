@@ -478,8 +478,9 @@ def is_excluded_from_news(stock_row):
    
 #Mathcing function
 
+
 def match_news_to_stock(stock_row, news_items):
-    """Find news articles matching one MainWatchlist stock."""
+    """Match news using stock identity and sector/sub-sector."""
 
     def normalise(value):
         return re.sub(
@@ -491,6 +492,7 @@ def match_news_to_stock(stock_row, news_items):
     stock_name = normalise(stock_row.get("STOCK", ""))
     company_name = normalise(stock_row.get("COMPANY", ""))
     stock_code = normalise(stock_row.get("CODE", ""))
+
     aliases = [
         normalise(alias)
         for alias in str(stock_row.get("ALIASES", "")).split(",")
@@ -505,6 +507,32 @@ def match_news_to_stock(stock_row, news_items):
         ]
         if name
     ]
+
+    # Extract the full sector and its specific sub-sector.
+    sector = normalise(stock_row.get("Sector", ""))
+    sector_parts = [
+        normalise(part)
+        for part in str(stock_row.get("Sector", "")).split("-")
+        if normalise(part)
+    ]
+
+    sector_terms = set()
+
+    if sector:
+        sector_terms.add(sector)
+
+    if len(sector_parts) >= 2:
+        # Match the specific sub-sector, e.g. Banking,
+        # Software, Pharmaceuticals or Oil & Gas.
+        sector_terms.add(sector_parts[-1])
+
+        # Include a multi-word parent category, e.g.
+        # Financial Services or Information Technology.
+        if len(sector_parts[0].split()) >= 2:
+            sector_terms.add(sector_parts[0])
+
+    elif sector_parts:
+        sector_terms.add(sector_parts[0])
 
     code_parts = stock_code.split()
     ticker = code_parts[-1] if code_parts else ""
@@ -539,6 +567,7 @@ def match_news_to_stock(stock_row, news_items):
 
         score = 0
 
+        # Strongest match: company, stock name or alias.
         for name in identity_names:
             if re.search(
                 r"\b" + re.escape(name) + r"\b",
@@ -547,6 +576,7 @@ def match_news_to_stock(stock_row, news_items):
                 score += 12
                 break
 
+        # Ticker match.
         if ticker and len(ticker) >= 3:
             if re.search(
                 r"\b" + re.escape(ticker) + r"\b",
@@ -554,6 +584,7 @@ def match_news_to_stock(stock_row, news_items):
             ):
                 score += 8
 
+        # Distinctive company-name terms.
         matched_terms = {
             term for term in name_terms
             if re.search(
@@ -564,6 +595,15 @@ def match_news_to_stock(stock_row, news_items):
 
         if len(matched_terms) >= 2:
             score += min(6, len(matched_terms) * 2)
+
+        # Sector and sub-sector match.
+        for sector_term in sector_terms:
+            if sector_term and re.search(
+                r"\b" + re.escape(sector_term) + r"\b",
+                searchable
+            ):
+                score += 5
+                break
 
         if score > 0:
             matched_articles.append((score, item))
