@@ -1220,7 +1220,16 @@ def main():
         article["matched_stock_names"] = ", ".join(
             sorted(article["matched_stock_names"])
         )
-        record_news_article(article)
+    
+        try:
+            record_news_article(article)
+        except Exception as error:
+            logging.warning(
+                "Could not archive article '%s': %s",
+                article.get("title", "Unknown"),
+                error
+            )
+        continue
 
     logging.info(
         "News scan completed: %s articles collected; "
