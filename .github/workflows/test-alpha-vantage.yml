@@ -1,22 +1,5 @@
 
-name: Test Alpha Vantage Fundamentals
-
-on:
-  workflow_dispatch:
-
-jobs:
-  test-alpha-vantage:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install requests
-        run: pip install requests
-
-      - name: Test Reliance income statement
+      - name: Diagnose Alpha Vantage response
         env:
           ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
         run: |
@@ -24,29 +7,32 @@ jobs:
           import os
           import requests
 
-          url = "https://www.alphavantage.co/query"
-          params = {
-              "function": "INCOME_STATEMENT",
-              "symbol": "RELIANCE.BSE",
-              "apikey": os.environ["ALPHA_VANTAGE_API_KEY"]
-          }
+          key = os.environ.get("ALPHA_VANTAGE_API_KEY", "").strip()
 
-          response = requests.get(url, params=params, timeout=30)
+          if not key:
+              raise SystemExit("ERROR: API key was not received by the workflow.")
+
+          response = requests.get(
+              "https://www.alphavantage.co/query",
+              params={
+                  "function": "INCOME_STATEMENT",
+                  "symbol": "RELIANCE.BSE",
+                  "apikey": key
+              },
+              timeout=30
+          )
+
+          print("API key received: Yes")
+          print("HTTP status:", response.status_code)
+          print("Content type:", response.headers.get("Content-Type"))
+          print("Response length:", len(response.text))
+          print("Response preview:", response.text[:400].replace(key, "[REDACTED]"))
+
+          try:
+              data = response.json()
+              print("JSON keys:", list(data.keys()))
+          except ValueError:
+              print("Response was not valid JSON.")
+
           response.raise_for_status()
-          data = response.json()
-
-          if "annualReports" in data:
-              reports = data["annualReports"]
-              print("SUCCESS: Income statement data received.")
-              print("Annual reports returned:", len(reports))
-              if reports:
-                  print("Latest fiscal year:", reports[0].get("fiscalDateEnding"))
-                  print("Available fields:", ", ".join(reports[0].keys()))
-          else:
-              print("No income statement data returned.")
-              print("API response:", {
-                  k: v for k, v in data.items()
-                  if k in ("Note", "Information", "Error Message")
-              })
-              raise SystemExit(1)
           PY
