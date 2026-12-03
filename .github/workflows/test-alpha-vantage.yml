@@ -33,7 +33,7 @@ jobs:
               "https://www.alphavantage.co/query",
               params={
                   "function": "INCOME_STATEMENT",
-                  "symbol": "RELIANCE.BSE",
+                  "symbol": "IBM",
                   "apikey": key
               },
               timeout=30
