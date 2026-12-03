@@ -1,4 +1,21 @@
 
+name: Test Alpha Vantage Fundamentals
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-alpha-vantage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requests
+        run: pip install requests
+
       - name: Diagnose Alpha Vantage response
         env:
           ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
@@ -24,15 +41,15 @@
 
           print("API key received: Yes")
           print("HTTP status:", response.status_code)
-          print("Content type:", response.headers.get("Content-Type"))
           print("Response length:", len(response.text))
           print("Response preview:", response.text[:400].replace(key, "[REDACTED]"))
 
-          try:
-              data = response.json()
-              print("JSON keys:", list(data.keys()))
-          except ValueError:
-              print("Response was not valid JSON.")
+          data = response.json()
+          print("JSON keys:", list(data.keys()))
 
-          response.raise_for_status()
+          if "annualReports" not in data:
+              raise SystemExit("No annual income statement returned.")
+
+          print("SUCCESS: Annual income statement received.")
+          print("Annual reports:", len(data["annualReports"]))
           PY
