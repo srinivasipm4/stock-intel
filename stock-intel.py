@@ -1233,6 +1233,22 @@ def main():
         ALERT_LOG_TAB
     ).get_all_values()
 
+    news_history_rows = spreadsheet.worksheet(
+        "News_History"
+    ).get_all_values()
+    
+    analysed_article_urls = {
+        str(row[4]).strip()
+        for row in news_history_rows[1:]
+        if (
+            len(row) >= 13
+            and str(row[4]).strip()
+            and str(row[10]).strip()
+            and str(row[11]).strip()
+            and str(row[12]).strip()
+        )
+    }
+    
     today, already_sent = read_existing_alerts(alert_rows)
 
     logging.info(
@@ -1366,6 +1382,26 @@ def main():
                 article.get("title", "Unknown"),
                 error
             )
+            continue
+        
+        article_url = str(article.get("link", "")).strip()
+        
+        if article_url and article_url not in analysed_article_urls:
+            try:
+                sentiment, sentiment_score = analyze_news_sentiment(article)
+                record_news_sentiment(
+                    article,
+                    sentiment,
+                    sentiment_score
+                )
+                analysed_article_urls.add(article_url)
+
+    except Exception as error:
+        logging.warning(
+            "Could not analyse sentiment for '%s': %s",
+            article.get("title", "Unknown"),
+            error
+        )
         
     logging.info(
         "News scan completed: %s articles collected; "
