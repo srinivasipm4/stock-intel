@@ -1180,6 +1180,10 @@ def is_within_news_window(article, now=None):
 
     if not published:
         return False
+    try:
+        published_dt = parse_news_datetime(published)
+    except (TypeError, ValueError, OverflowError):
+        return False
 
    
     ist = ZoneInfo("Asia/Kolkata")
