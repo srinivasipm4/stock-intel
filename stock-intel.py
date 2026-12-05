@@ -629,7 +629,6 @@ def analyze_stock_drop(
 ):
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
-    import re
 
     if not news_items:
         return "No relevant news found. No clear explanation identified."
@@ -662,7 +661,7 @@ def analyze_stock_drop(
     ticker = code_parts[-1] if code_parts else ""
 
     # Avoid generic company-name words causing false matches.
-    # Avoid generic company-name words causing false matches.
+   
     generic_words = {
         "limited", "ltd", "industries", "industry", "company",
         "corporation", "corporate", "enterprises", "enterprise",
@@ -680,8 +679,7 @@ def analyze_stock_drop(
     matched_articles = []
 
     for item in news_items:
-        title = str(item.get("title", ""))
-        source = str(item.get("source", ""))
+        title = str(item.get("title", ""))       
         link = str(item.get("link", ""))
 
         searchable = normalise(" ".join([
@@ -981,11 +979,9 @@ def record_news_article(article):
         json={
             "secret": ALERT_API_SECRET,
             "type": "news",
-            "publishedDate": (
-                parsedate_to_datetime(article["published"])
-                .astimezone(IST)
-                .strftime("%Y-%m-%d")
-            ),
+            "publishedDate": parse_news_datetime(
+                article["published"]
+            ).strftime("%Y-%m-%d"),
             "collectedDate": datetime.now(IST).strftime("%Y-%m-%d"),
             "headline": article.get("title", ""),
             "source": article.get("source", ""),
@@ -1021,6 +1017,24 @@ def record_news_article(article):
     )
 
 
+def parse_news_datetime(value):
+    published = str(value).strip()
+
+    if not published:
+        raise ValueError("Missing published date")
+
+    try:
+        published_dt = parsedate_to_datetime(published)
+    except (TypeError, ValueError, OverflowError):
+        published_dt = datetime.fromisoformat(
+            published.replace("Z", "+00:00")
+        )
+
+    if published_dt.tzinfo is None:
+        published_dt = published_dt.replace(tzinfo=IST)
+
+    return published_dt.astimezone(IST)
+
 #48-hour news date checker
 
 def is_within_news_window(article, now=None):
@@ -1029,16 +1043,7 @@ def is_within_news_window(article, now=None):
     if not published:
         return False
 
-    try:
-        published_dt = parsedate_to_datetime(published)
-    except (TypeError, ValueError, OverflowError):
-        try:
-            published_dt = datetime.fromisoformat(
-                published.replace("Z", "+00:00")
-            )
-        except (TypeError, ValueError, OverflowError):
-            return False
-
+   
     ist = ZoneInfo("Asia/Kolkata")
 
     if published_dt.tzinfo is None:
@@ -1127,13 +1132,7 @@ def main():
                 len(collected),
                 len(recent_news)
             )
-            
-            logging.info(
-                "%s collected %s articles",
-                collector.__name__,
-                len(collected)
-            )
-
+                        
             if collector.__name__ == "collect_google_news_rss":
                 for index, article in enumerate(collected[:60], start=1):
                     logging.info(
@@ -1148,7 +1147,7 @@ def main():
                 error
             )
 
-    # Match collected news against the complete MainWatchlist.
+    
     # Match collected news against the complete MainWatchlist.
     matched_stock_count = 0
     matched_article_count = 0
@@ -1229,8 +1228,7 @@ def main():
                 article.get("title", "Unknown"),
                 error
             )
-        continue
-
+        
     logging.info(
         "News scan completed: %s articles collected; "
         "%s stocks matched; %s stock-article matches",
