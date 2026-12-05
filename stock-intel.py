@@ -974,8 +974,22 @@ Rules:
                 timeout=30
             )
             response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
+            
+            payload = response.json()
+            choice = payload.get("choices", [{}])[0]
+            message = choice.get("message", {})
+            
+            content = message.get("content")
+            
+            logging.info(
+                "Groq response details: finish_reason=%s, message_fields=%s, content_type=%s",
+                choice.get("finish_reason"),
+                list(message.keys()),
+                type(content).__name__
+            )
+            
             return parse_result(content)
+            
         except Exception:
             logging.exception("Groq sentiment analysis failed")
 
