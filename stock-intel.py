@@ -909,20 +909,35 @@ Rules:
 """
 
     def parse_result(text):
-        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("AI returned an empty response.")
+    
+        cleaned = text.strip()
+    
+        # Remove optional Markdown JSON code fences
+        cleaned = re.sub(
+            r"^```(?:json)?\s*|\s*```$",
+            "",
+            cleaned,
+            flags=re.IGNORECASE
+        )
+    
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    
         if not match:
             raise ValueError("AI did not return valid JSON.")
-
+    
         result = json.loads(match.group(0))
+    
         sentiment = str(result.get("sentiment", "")).strip().title()
         score = int(result.get("score"))
-
-        if sentiment not in {"Positive", "Neutral", "Negative"}:
+    
+        if sentiment not in ("Positive", "Neutral", "Negative"):
             raise ValueError("Invalid sentiment label.")
-
+    
         if not -100 <= score <= 100:
-            raise ValueError("Sentiment score outside -100 to +100.")
-
+            raise ValueError("Sentiment score must be between -100 and 100.")
+    
         return sentiment, score
 
     # Provider 1: Gemini
