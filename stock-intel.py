@@ -617,8 +617,6 @@ def match_news_to_stock(stock_row, news_items):
         (score, item) for score, item in matched_articles
     ]
 
-
-
 def analyze_stock_drop(
     stock_name,
     stock_code,
@@ -881,6 +879,116 @@ Keep the response concise.
     logging.error("All three AI providers failed")
     return "AI analysis unavailable. No cause has been verified."
 
+def analyze_news_sentiment(article):
+    """Classify a matched news article using free AI providers."""
+
+    prompt = f"""
+Analyse the sentiment of this Indian stock market news article.
+
+Headline: {article.get("title", "")}
+Source: {article.get("source", "")}
+Published: {article.get("published", "")}
+
+Classify the article from the perspective of its likely impact
+on the relevant listed company or companies.
+
+Return ONLY valid JSON in this exact format:
+{{
+  "sentiment": "Positive",
+  "score": 50
+}}
+
+Rules:
+- sentiment must be Positive, Neutral, or Negative.
+- score must be an integer from -100 to +100.
+- Positive scores indicate favourable news.
+- Negative scores indicate unfavourable news.
+- A score near zero indicates neutral or unclear impact.
+- Do not infer facts not present in the headline.
+- Do not treat general sector news as company-specific news.
+"""
+
+    def parse_result(text):
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            raise ValueError("AI did not return valid JSON.")
+
+        result = json.loads(match.group(0))
+        sentiment = str(result.get("sentiment", "")).strip().title()
+        score = int(result.get("score"))
+
+        if sentiment not in {"Positive", "Neutral", "Negative"}:
+            raise ValueError("Invalid sentiment label.")
+
+        if not -100 <= score <= 100:
+            raise ValueError("Sentiment score outside -100 to +100.")
+
+        return sentiment, score
+
+    # Provider 1: Gemini
+    api_key = os.getenv("GEMINI_API_KEY")
+
+    if api_key:
+        try:
+            client = genai.Client(
+                api_key=api_key,
+                http_options=genai.types.HttpOptions(timeout=30000)
+            )
+            response = client.models.generate_content(
+                model="gemini-3.8-flash",
+                contents=prompt
+            )
+            return parse_result(response.text or "")
+        except Exception:
+            logging.exception("Gemini sentiment analysis failed")
+
+    # Provider 2: Groq
+    groq_key = os.getenv("GROQ_API_KEY")
+
+    if groq_key:
+        try:
+            response = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                json={
+                    "model": "openai/gpt-oss-20b",
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0,
+                    "max_tokens": 100
+                },
+                timeout=30
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            return parse_result(content)
+        except Exception:
+            logging.exception("Groq sentiment analysis failed")
+
+    # Provider 3: OpenRouter
+    openrouter_key = os.getenv("OPENROUTER_API_KEY")
+
+    if openrouter_key:
+        try:
+            response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {openrouter_key}"},
+                json={
+                    "model": "openrouter/free",
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0,
+                    "max_tokens": 100
+                },
+                timeout=30
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            return parse_result(content)
+        except Exception:
+            logging.exception("OpenRouter sentiment analysis failed")
+
+    raise RuntimeError("All sentiment-analysis providers failed.")
+
+
 # --------------------------------------------------
 # Telegram notification
 # --------------------------------------------------
@@ -1014,6 +1122,36 @@ def record_news_article(article):
         "News article archived: %s (duplicate=%s)",
         article.get("title", ""),
         result.get("duplicate", False)
+    )
+
+def record_news_sentiment(article, sentiment, sentiment_score):
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json={
+            "secret": ALERT_API_SECRET,
+            "type": "sentiment_update",
+            "articleUrl": article.get("link", ""),
+            "sentiment": sentiment,
+            "sentimentScore": sentiment_score
+        },
+        timeout=30,
+        allow_redirects=True
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("success"):
+        raise RuntimeError(
+            f"Sentiment update rejected: {result}"
+        )
+
+    logging.info(
+        "Sentiment saved: %s (%s, score=%s)",
+        article.get("title", ""),
+        sentiment,
+        sentiment_score
     )
 
 
