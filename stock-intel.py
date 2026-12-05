@@ -969,7 +969,7 @@ Rules:
                     "model": "openai/gpt-oss-20b",
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0,
-                    "max_tokens": 100
+                    "max_tokens": 500
                 },
                 timeout=30
             )
