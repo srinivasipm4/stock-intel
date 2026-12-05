@@ -787,7 +787,7 @@ Keep the response concise.
     # Provider 1: Gemini
     api_key = os.getenv("GEMINI_API_KEY")
 
-    if api_key:
+    if api_key and not test_openrouter_only:
         try:
             client = genai.Client(
                 api_key=api_key,
@@ -815,7 +815,7 @@ Keep the response concise.
     # Provider 2: Groq
     groq_key = os.getenv("GROQ_API_KEY")
 
-    if groq_key:
+    if groq_key and not test_openrouter_only:
         try:
             response = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
@@ -880,6 +880,7 @@ Keep the response concise.
     return "AI analysis unavailable. No cause has been verified."
 
 def analyze_news_sentiment(article):
+    test_openrouter_only = os.getenv("TEST_OPENROUTER_ONLY") == "true"
     """Classify a matched news article using free AI providers."""
 
     prompt = f"""
