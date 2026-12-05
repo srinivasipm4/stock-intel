@@ -1396,12 +1396,12 @@ def main():
                 )
                 analysed_article_urls.add(article_url)
 
-    except Exception as error:
-        logging.warning(
-            "Could not analyse sentiment for '%s': %s",
-            article.get("title", "Unknown"),
-            error
-        )
+            except Exception as error:
+                logging.warning(
+                    "Could not analyse sentiment for '%s': %s",
+                    article.get("title", "Unknown"),
+                    error
+                )
         
     logging.info(
         "News scan completed: %s articles collected; "
