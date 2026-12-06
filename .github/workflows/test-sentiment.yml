@@ -28,8 +28,8 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: "{}"
           ALERT_API_SECRET: "test"
           ALERT_WEB_APP_URL: "https://example.com"
-          GEMINI_API_KEY: ""
-          GROQ_API_KEY: ""
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TEST_OPENROUTER_ONLY: "false"
         run: |
