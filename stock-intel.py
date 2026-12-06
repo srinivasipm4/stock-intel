@@ -1006,7 +1006,8 @@ Rules:
                     "model": "openrouter/free",
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0,
-                    "max_tokens": 500
+                    "max_tokens": 1000
+                    "reasoning": {"effort": "low"}
                 },
                 timeout=30
             )
