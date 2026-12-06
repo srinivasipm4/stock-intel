@@ -1011,7 +1011,20 @@ Rules:
                 timeout=30
             )
             response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
+            payload = response.json()
+            choice = payload.get("choices", [{}])[0]
+            message = choice.get("message", {})
+            
+            logging.info(
+                "OpenRouter response details: model=%s, finish_reason=%s, message_fields=%s, content_type=%s, usage=%s",
+                payload.get("model"),
+                choice.get("finish_reason"),
+                list(message.keys()),
+                type(message.get("content")).__name__,
+                payload.get("usage")
+            )
+            
+            content = message.get("content")
             return parse_result(content)
         except Exception:
             logging.exception("OpenRouter sentiment analysis failed")
