@@ -1,0 +1,61 @@
+
+name: Test AI Sentiment Providers
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-sentiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Test sentiment providers
+        env:
+          TELEGRAM_BOT_TOKEN: "test"
+          TELEGRAM_CHAT_ID: "test"
+          GOOGLE_SERVICE_ACCOUNT_JSON: "{}"
+          ALERT_API_SECRET: "test"
+          ALERT_WEB_APP_URL: "https://example.com"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TEST_OPENROUTER_ONLY: "false"
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import logging
+
+          spec = importlib.util.spec_from_file_location(
+              "stock_intel", "stock-intel.py"
+          )
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+
+          article = {
+              "title": "Test headline: Company reports strong quarterly revenue growth",
+              "source": "Sentiment test",
+              "published": "2026-12-06"
+          }
+
+          logging.info("Starting isolated AI sentiment test")
+
+          sentiment, score = module.analyze_news_sentiment(article)
+
+          logging.info(
+              "TEST SUCCESSFUL: sentiment=%s, score=%s",
+              sentiment,
+              score
+          )
+          PY
