@@ -926,7 +926,7 @@ Keep the response concise.
                 timeout=30
             )
             if not response.ok:
-            logging.error(
+                logging.error(
                     "Groq API error: status=%s, response=%s",
                     response.status_code,
                     response.text[:2000]
