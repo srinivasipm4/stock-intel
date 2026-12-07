@@ -35,5 +35,5 @@ jobs:
           MARKETAUX_API_KEY: ${{ secrets.MARKETAUX_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TEJ_API_KEY: ${{ secrets.TEJ_API_KEY }}
-          TEST_OPENROUTER_ONLY: ${{ vars.TEST_OPENROUTER_ONLY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: python stock-intel.py
