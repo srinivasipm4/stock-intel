@@ -1583,26 +1583,25 @@ def main():
         if not new_levels:
             continue
 
-                # Search Tavily only for newly triggered -5% or -10% alerts.
-                tavily_news = []
-        
-                major_drop_triggered = any(
-                    level in ("-5%", "-10%")
-                    for _, level in new_levels
-                )
-        
-                if major_drop_triggered:
-                    tavily_news = search_tavily_stock_news(
-                        stock_name=stock_name,
-                        stock_code=stock,
-                        company_name=str(
-                            stock_row.get("COMPANY", "")
-                        ).strip(),
-                        aliases=str(
-                            stock_row.get("ALIASES", "")
-                        ).strip()
-                    )
-            
+        # Search Tavily only for newly triggered -5% or -10% alerts.
+        tavily_news = []
+        major_drop_triggered = any(
+            level in ("-5%", "-10%")
+            for _, level in new_levels
+        )
+
+        if major_drop_triggered:
+            tavily_news = search_tavily_stock_news(
+                stock_name=stock_name,
+                stock_code=stock,
+                company_name=str(
+                    stock_row.get("COMPANY", "")
+                ).strip(),
+                aliases=str(
+                    stock_row.get("ALIASES", "")
+                ).strip()
+            )
+
         # Send one consolidated message if several levels
         # were crossed between scheduled scans.
         breached_levels = [
