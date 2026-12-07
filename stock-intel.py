@@ -617,6 +617,98 @@ def match_news_to_stock(stock_row, news_items):
         (score, item) for score, item in matched_articles
     ]
 
+
+# --------------------------------------------------
+# Tavily search for event-triggered stock news
+# --------------------------------------------------
+
+def search_tavily_stock_news(
+    stock_name,
+    stock_code,
+    company_name,
+    aliases=""
+):
+    """Search recent news for one stock when a major price alert occurs."""
+
+    api_key = os.getenv("TAVILY_API_KEY")
+
+    if not api_key:
+        logging.warning("Tavily API key is not configured.")
+        return []
+
+    identity = company_name or stock_name
+    query = (
+        f'"{identity}" {stock_code} '
+        f'NSE BSE shares stock latest news announcement'
+    )
+
+    if aliases:
+        query += f" {aliases}"
+
+    try:
+        response = requests.post(
+            "https://api.tavily.com/search",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "query": query,
+                "topic": "news",
+                "search_depth": "basic",
+                "days": 2,
+                "max_results": 5,
+                "include_answer": False,
+                "include_raw_content": False
+            },
+            timeout=30
+        )
+
+        response.raise_for_status()
+        payload = response.json()
+
+        articles = []
+
+        for result in payload.get("results", []):
+            title = str(result.get("title", "")).strip()
+            link = str(result.get("url", "")).strip()
+
+            if not title or not link:
+                continue
+
+            articles.append({
+                "title": title,
+                "link": link,
+                "published": str(
+                    result.get("published_date") or ""
+                ),
+                "source": str(
+                    result.get("source") or "Tavily"
+                ),
+                "description": str(
+                    result.get("content") or ""
+                )
+            })
+
+        logging.info(
+            "Tavily returned %s results for %s (%s)",
+            len(articles),
+            stock_name,
+            stock_code
+        )
+
+        return articles
+
+    except Exception as error:
+        logging.warning(
+            "Tavily search failed for %s (%s): %s",
+            stock_name,
+            stock_code,
+            error
+        )
+        return []
+
+
 def analyze_stock_drop(
     stock_name,
     stock_code,
