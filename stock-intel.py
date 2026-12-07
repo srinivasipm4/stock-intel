@@ -1626,7 +1626,6 @@ def main():
             company_name,
             aliases,
             price_change,
-            alert_news or [],
             (alert_news or []) + tavily_news
         )
         
