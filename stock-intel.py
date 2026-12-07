@@ -784,6 +784,8 @@ If the supplied articles do not support an explanation, say so.
 Keep the response concise.
 """
 
+    test_openrouter_only = os.getenv("TEST_OPENROUTER_ONLY") == "true"
+
     # Provider 1: Gemini
     api_key = os.getenv("GEMINI_API_KEY")
 
