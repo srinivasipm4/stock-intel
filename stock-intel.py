@@ -1235,6 +1235,9 @@ def record_news_article(article):
             "publishedDate": parse_news_datetime(
                 article["published"]
             ).strftime("%Y-%m-%d"),
+            "publishedTimestamp": parse_news_datetime(
+                article["published"]
+            ).isoformat(),
             "collectedDate": datetime.now(IST).strftime("%Y-%m-%d"),
             "headline": article.get("title", ""),
             "source": article.get("source", ""),
