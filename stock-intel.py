@@ -925,6 +925,13 @@ Keep the response concise.
                 },
                 timeout=30
             )
+            if not response.ok:
+            logging.error(
+                    "Groq API error: status=%s, response=%s",
+                    response.status_code,
+                    response.text[:2000]
+                )
+            
             response.raise_for_status()
 
             result = response.json()["choices"][0]["message"]["content"]
