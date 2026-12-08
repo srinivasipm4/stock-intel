@@ -2140,12 +2140,9 @@ def main():
 
     if DAILY_BATCH_RUN:
         logging.info("RUN MODE: Daily MainWatchlist batch")
-        logging.warning(
-            "Daily MainWatchlist batch is not implemented yet. "
-            "Skipping execution safely."
-        )
+        run_daily_mainwatchlist_batch()
         return
-
+        
     logging.info("RUN MODE: Frequent filtered Watchlist monitor")
     run_watchlist_monitor()
 
