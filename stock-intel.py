@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import gspread
 import requests
 import hashlib
+import time
 from google import genai
 from google.oauth2.service_account import Credentials
 
@@ -776,7 +777,173 @@ def search_tavily_stock_news(
             stock_code,
             error
         )
-        return []
+        AI_RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
+AI_MAX_RETRY_ATTEMPTS = 3
+AI_MAX_RETRY_DELAY_SECONDS = 8
+
+
+def _get_ai_error_status_code(error):
+    response = getattr(error, "response", None)
+
+    for candidate in (
+        getattr(response, "status_code", None),
+        getattr(error, "status_code", None),
+        getattr(error, "code", None),
+        getattr(error, "status", None)
+    ):
+        try:
+            if candidate is not None:
+                return int(candidate)
+        except (TypeError, ValueError):
+            continue
+
+    return None
+
+
+def _get_ai_retry_after_seconds(error):
+    response = getattr(error, "response", None)
+    headers = (
+        getattr(response, "headers", None)
+        or getattr(error, "headers", None)
+    )
+
+    if not headers:
+        return None
+
+    retry_after = headers.get("Retry-After")
+    if not retry_after:
+        return None
+
+    try:
+        return max(0.0, float(retry_after))
+    except (TypeError, ValueError):
+        try:
+            retry_at = parsedate_to_datetime(str(retry_after))
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=IST)
+            return max(
+                0.0,
+                (
+                    retry_at
+                    - datetime.now(retry_at.tzinfo)
+                ).total_seconds()
+            )
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _call_ai_with_retries(provider_name, request_function):
+    """Retry temporary errors briefly, then allow the next provider."""
+    for attempt in range(1, AI_MAX_RETRY_ATTEMPTS + 1):
+        try:
+            return request_function()
+        except Exception as error:
+            status_code = _get_ai_error_status_code(error)
+            error_text = (
+                type(error).__name__ + " " + str(error)
+            ).lower()
+
+            retryable = (
+                status_code in AI_RETRYABLE_STATUS_CODES
+                or isinstance(
+                    error,
+                    (
+                        requests.exceptions.Timeout,
+                        requests.exceptions.ConnectionError
+                    )
+                )
+                or any(term in error_text for term in (
+                    "resource_exhausted",
+                    "too many requests",
+                    "rate limit",
+                    "temporarily unavailable",
+                    "service unavailable",
+                    "deadline exceeded"
+                ))
+            )
+
+            if not retryable or attempt >= AI_MAX_RETRY_ATTEMPTS:
+                raise
+
+            retry_after = _get_ai_retry_after_seconds(error)
+            delay = (
+                retry_after
+                if retry_after is not None
+                else float(2 ** (attempt - 1))
+            )
+
+            # Never wait too long on one provider; continue the fallback chain.
+            if delay > AI_MAX_RETRY_DELAY_SECONDS:
+                logging.warning(
+                    "%s requested a %.1f-second retry delay; "
+                    "skipping this provider and trying the next fallback.",
+                    provider_name,
+                    delay
+                )
+                raise
+
+            logging.warning(
+                "%s temporary error (status=%s). Retry %s/%s in %.1f seconds.",
+                provider_name,
+                status_code or "unavailable",
+                attempt + 1,
+                AI_MAX_RETRY_ATTEMPTS,
+                delay
+            )
+            time.sleep(delay)
+
+
+def _call_openai_compatible_provider(
+    provider_name,
+    url,
+    api_key,
+    model,
+    prompt
+):
+    """Call an OpenAI-compatible chat completion API."""
+
+    def make_request():
+        response = requests.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.2,
+                "max_tokens": 700
+            },
+            timeout=30
+        )
+        response.raise_for_status()
+
+        payload = response.json()
+        result = (
+            payload.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+        )
+
+        if isinstance(result, list):
+            result = "".join(
+                item.get("text", "") if isinstance(item, dict) else str(item)
+                for item in result
+            )
+
+        result = str(result or "").strip()
+        if not result:
+            raise RuntimeError(
+                f"{provider_name} returned an empty response."
+            )
+
+        return result
+
+    return _call_ai_with_retries(provider_name, make_request)
+
+
+return []
 
 
 def analyze_stock_drop(
@@ -954,17 +1121,21 @@ Keep the response concise.
 
     if api_key and not test_openrouter_only:
         try:
-            client = genai.Client(
-                api_key=api_key,
-                http_options=genai.types.HttpOptions(timeout=30000)
-            )
+            def generate_with_gemini():
+                client = genai.Client(
+                    api_key=api_key,
+                    http_options=genai.types.HttpOptions(timeout=30000)
+                )
+                response = client.models.generate_content(
+                    model="gemini-3.8-flash",
+                    contents=prompt
+                )
+                return (response.text or "").strip()
 
-            response = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=prompt
+            result = _call_ai_with_retries(
+                "Gemini",
+                generate_with_gemini
             )
-
-            result = (response.text or "").strip()
 
             if result:
                 logging.info("Stock-drop analysis completed using Gemini")
@@ -974,7 +1145,7 @@ Keep the response concise.
 
         except Exception:
             logging.exception("Gemini stock-drop analysis failed")
-    else:
+    elif not api_key:
         logging.warning("Gemini API key is not configured")
 
     # Provider 2: Groq
@@ -982,38 +1153,19 @@ Keep the response concise.
 
     if groq_key and not test_openrouter_only:
         try:
-            response = requests.post(
+            result = _call_openai_compatible_provider(
+                "Groq",
                 "https://api.groq.com/openai/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {groq_key}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": "openai/gpt-oss-20b",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.2,
-                    "max_tokens": 700
-                },
-                timeout=30
+                groq_key,
+                "openai/gpt-oss-20b",
+                prompt
             )
-            if not response.ok:
-                logging.error(
-                    "Groq API error: status=%s, response=%s",
-                    response.status_code,
-                    response.text[:2000]
-                )
-            
-            response.raise_for_status()
-
-            result = response.json()["choices"][0]["message"]["content"]
-
-            if result and result.strip():
-                logging.info("Stock-drop analysis completed using Groq")
-                return "🟡 Backup AI: Groq\n" + result.strip()
+            logging.info("Stock-drop analysis completed using Groq")
+            return "🟡 Backup AI: Groq\n" + result
 
         except Exception:
             logging.exception("Groq backup failed")
-    else:
+    elif not groq_key:
         logging.warning("Groq API key is not configured")
 
     # Provider 3: OpenRouter
@@ -1021,35 +1173,80 @@ Keep the response concise.
 
     if openrouter_key:
         try:
-            response = requests.post(
+            result = _call_openai_compatible_provider(
+                "OpenRouter",
                 "https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {openrouter_key}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": "openrouter/free",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.2,
-                    "max_tokens": 700
-                },
-                timeout=30
+                openrouter_key,
+                "openrouter/free",
+                prompt
             )
-            response.raise_for_status()
-
-            result = response.json()["choices"][0]["message"]["content"]
-
-            if result and result.strip():
-                logging.info("Stock-drop analysis completed using OpenRouter")
-                return "🟡 Backup AI: OpenRouter\n" + result.strip()
+            logging.info("Stock-drop analysis completed using OpenRouter")
+            return "🟡 Backup AI: OpenRouter\n" + result
 
         except Exception:
             logging.exception("OpenRouter backup failed")
     else:
         logging.warning("OpenRouter API key is not configured")
 
-    logging.error("All three AI providers failed")
-    return "AI analysis unavailable. No cause has been verified."
+    # Provider 4: Cloudflare Workers AI.
+    cloudflare_account_id = os.getenv(
+        "CLOUDFLARE_ACCOUNT_ID", ""
+    ).strip()
+    cloudflare_api_token = os.getenv(
+        "CLOUDFLARE_API_TOKEN", ""
+    ).strip()
+
+    if (
+        cloudflare_account_id
+        and cloudflare_api_token
+        and not test_openrouter_only
+    ):
+        try:
+            cloudflare_url = (
+                "https://api.cloudflare.com/client/v4/accounts/"
+                f"{cloudflare_account_id}/ai/v1/chat/completions"
+            )
+            result = _call_openai_compatible_provider(
+                "Cloudflare Workers AI",
+                cloudflare_url,
+                cloudflare_api_token,
+                "@cf/zai-org/glm-4.7-flash",
+                prompt
+            )
+            logging.info(
+                "Stock-drop analysis completed using Cloudflare Workers AI"
+            )
+            return "🟡 Backup AI: Cloudflare Workers AI\n" + result
+
+        except Exception:
+            logging.exception("Cloudflare Workers AI backup failed")
+    elif not cloudflare_account_id or not cloudflare_api_token:
+        logging.warning(
+            "Cloudflare Workers AI credentials are not configured"
+        )
+
+    # Provider 5: Z.AI GLM-4.7-Flash (free model).
+    zai_key = os.getenv("ZAI_GLM_API_KEY", "").strip()
+
+    if zai_key and not test_openrouter_only:
+        try:
+            result = _call_openai_compatible_provider(
+                "Z.AI GLM-4.7-Flash",
+                "https://api.z.ai/api/paas/v4/chat/completions",
+                zai_key,
+                "glm-4.7-flash",
+                prompt
+            )
+            logging.info("Stock-drop analysis completed using Z.AI")
+            return "🟡 Backup AI: Z.AI GLM-4.7-Flash\n" + result
+
+        except Exception:
+            logging.exception("Z.AI backup failed")
+    elif not zai_key:
+        logging.warning("Z.AI GLM API key is not configured")
+
+    logging.error("All five AI providers failed")
+
 
 
 def analyze_weekly_stock_change(
