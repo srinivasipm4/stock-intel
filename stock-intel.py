@@ -1705,7 +1705,7 @@ def run_daily_mainwatchlist_batch():
 
             completed += 1
             continue
-
+        analysis_saved = False
         try:
             matched_news = get_daily_stock_news(stock, daily_news)
             fingerprint = create_news_fingerprint(matched_news)
@@ -1748,6 +1748,7 @@ def run_daily_mainwatchlist_batch():
                 analysis=analysis,
                 news_fingerprint=fingerprint
             )
+            analysis_saved = True
 
             message = (
                 "📊 DAILY STOCK INTELLIGENCE\n\n"
@@ -1783,7 +1784,7 @@ def run_daily_mainwatchlist_batch():
 
             save_daily_batch_progress(
                 run_date, code, name, weekly_change,
-                priority, "ERROR",
+                priority, "ANALYSED" if analysis_saved else "ERROR",
                 error=str(error)
             )
 
