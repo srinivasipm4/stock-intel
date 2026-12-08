@@ -39,4 +39,5 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TEJ_API_KEY: ${{ secrets.TEJ_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          DAILY_BATCH_RUN: ${{ github.event.schedule == '30 1 * * *' }}
         run: python stock-intel.py
