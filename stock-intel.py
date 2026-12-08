@@ -1303,6 +1303,80 @@ def record_news_sentiment(article, sentiment, sentiment_score):
     )
 
 
+def get_daily_batch_progress(run_date):
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json={
+            "secret": ALERT_API_SECRET,
+            "type": "daily_batch_get",
+            "runDate": run_date
+        },
+        timeout=30,
+        allow_redirects=True
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("success"):
+        raise RuntimeError(
+            f"Could not retrieve daily batch progress: {result}"
+        )
+
+    return result.get("records", [])
+
+
+
+def save_daily_batch_progress(
+    run_date,
+    stock_code,
+    stock_name,
+    weekly_change,
+    priority,
+    status,
+    analysis=None,
+    telegram_sent_at=None,
+    error=""
+):
+    payload = {
+        "secret": ALERT_API_SECRET,
+        "type": "daily_batch_save",
+        "runDate": run_date,
+        "stockCode": stock_code,
+        "stockName": stock_name,
+        "weeklyChange": weekly_change,
+        "priority": priority,
+        "status": status,
+        "error": error
+    }
+
+    if analysis is not None:
+        payload["analysis"] = analysis
+
+    if telegram_sent_at is not None:
+        payload["telegramSentAt"] = telegram_sent_at
+
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json=payload,
+        timeout=30,
+        allow_redirects=True
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("success"):
+        raise RuntimeError(
+            f"Daily batch save rejected: {result}"
+        )
+
+    return result
+
+
+
 def parse_news_datetime(value):
     published = str(value).strip()
 
