@@ -1413,7 +1413,7 @@ def get_daily_batch_progress(run_date):
             f"Could not retrieve daily batch progress: {result}"
         )
 
-    return result.get("rows", [])
+    return result.get("records", [])
 
 
 
@@ -1511,8 +1511,76 @@ def is_within_news_window(article, now=None):
 
     return timedelta(0) <= age <= timedelta(hours=48)
 
+def collect_daily_batch_news():
+    """Collect recent news once for the MainWatchlist daily batch."""
 
+    all_news = []
+    collectors = [
+        collect_google_news_rss,
+        collect_exchange_rss,
+        collect_media_rss
+    ]
 
+    seen_urls = set()
+
+    for collector in collectors:
+        try:
+            articles = collector()
+
+            for article in articles:
+                if not is_within_news_window(article):
+                    continue
+
+                url = str(article.get("link", "")).strip()
+
+                if not url or url in seen_urls:
+                    continue
+
+                seen_urls.add(url)
+                all_news.append(article)
+
+            logging.info(
+                "Daily batch: %s completed; %s recent articles collected",
+                collector.__name__,
+                len(all_news)
+            )
+
+        except Exception as error:
+            logging.warning(
+                "Daily batch: %s failed: %s",
+                collector.__name__,
+                error
+            )
+
+    logging.info(
+        "Daily batch news collection completed: %s unique articles",
+        len(all_news)
+    )
+
+    return all_news
+
+def get_daily_stock_news(stock_row, daily_news):
+    """Return only news matched to one MainWatchlist stock."""
+
+    if is_excluded_from_news(stock_row):
+        return []
+
+    matches = match_news_to_stock(stock_row, daily_news)
+
+    relevant_news = [
+        article
+        for _, article in matches
+    ]
+
+    logging.info(
+        "Daily batch news match: %s (%s) — %s articles",
+        stock_row.get("STOCK", "Unknown"),
+        stock_row.get("CODE", ""),
+        len(relevant_news)
+    )
+
+    return relevant_news
+    
 # --------------------------------------------------
 # Main alert engine
 # --------------------------------------------------
