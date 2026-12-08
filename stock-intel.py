@@ -32,6 +32,9 @@ ALERT_API_SECRET = os.environ["ALERT_API_SECRET"]
 ALERT_WEB_APP_URL = os.environ["ALERT_WEB_APP_URL"]
 
 IST = ZoneInfo("Asia/Kolkata")
+DAILY_BATCH_RUN = (
+    os.getenv("DAILY_BATCH_RUN", "false").lower() == "true"
+)
 
 THRESHOLDS = [
     (-2.0, "-2%"),
@@ -1430,7 +1433,11 @@ def is_within_news_window(article, now=None):
 
 def main():
     logging.info("Starting Indian Stock Intelligence Agent")
-
+    if DAILY_BATCH_RUN:
+        logging.info("RUN MODE: Daily MainWatchlist batch")
+    else:
+        logging.info("RUN MODE: Frequent filtered Watchlist monitor")
+        
     spreadsheet = connect_to_spreadsheet()
 
     watchlist = spreadsheet.worksheet(
