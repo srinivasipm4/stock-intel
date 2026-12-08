@@ -787,7 +787,8 @@ def analyze_stock_drop(
     price_change,
     news_items,
     change_label="Today's price change"
-):    """Analyse a stock decline using stock-specific news and AI fallbacks."""
+):    
+    """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
 
     if not news_items:
@@ -1669,44 +1670,45 @@ def run_daily_mainwatchlist_batch():
         if not code:
             continue
 
-        # Resume safely if analysis was saved but Telegram was not sent.
-        today_record = today_by_code.get(code, {})
-
-        if today_record.get("status") in (
-            "TELEGRAM_SENT", "UNCHANGED", "NO_RELEVANT_NEWS"
-        ):
-            skipped += 1
-            continue
-
-        if (
-            today_record.get("status") == "ANALYSED"
-            and today_record.get("analysis")
-        ):
-            analysis = today_record["analysis"]
-
-            message = (
-                "📊 DAILY STOCK INTELLIGENCE\n\n"
-                f"Stock: {name}\n"
-                f"Code: {code}\n"
-                f"Weekly % Change: {weekly_change:.2f}%\n"
-                f"Priority: {priority}\n\n"
-                f"📰 AI NEWS ANALYSIS\n{analysis}"
-            )
-
-            send_telegram_message(message)
-
-            save_daily_batch_progress(
-                run_date, code, name, weekly_change,
-                priority, "TELEGRAM_SENT",
-                analysis=analysis,
-                telegram_sent_at=datetime.now(IST).isoformat(),
-                news_fingerprint=today_record.get("newsFingerprint", "")
-            )
-
-            completed += 1
-            continue
         analysis_saved = False
         try:
+            # Resume safely if analysis was saved but Telegram was not sent.
+            today_record = today_by_code.get(code, {})
+
+            if today_record.get("status") in (
+                "TELEGRAM_SENT", "UNCHANGED", "NO_RELEVANT_NEWS"
+            ):
+                skipped += 1
+                continue
+
+            if (
+                today_record.get("status") == "ANALYSED"
+                and today_record.get("analysis")
+            ):
+                analysis = today_record["analysis"]
+
+                message = (
+                    "📊 DAILY STOCK INTELLIGENCE\n\n"
+                    f"Stock: {name}\n"
+                    f"Code: {code}\n"
+                    f"Weekly % Change: {weekly_change:.2f}%\n"
+                    f"Priority: {priority}\n\n"
+                    f"📰 AI NEWS ANALYSIS\n{analysis}"
+                )
+
+                send_telegram_message(message)
+
+                save_daily_batch_progress(
+                    run_date, code, name, weekly_change,
+                    priority, "TELEGRAM_SENT",
+                    analysis=analysis,
+                    telegram_sent_at=datetime.now(IST).isoformat(),
+                    news_fingerprint=today_record.get("newsFingerprint", "")
+                )
+
+                completed += 1
+                continue
+                
             matched_news = get_daily_stock_news(stock, daily_news)
             fingerprint = create_news_fingerprint(matched_news)
 
