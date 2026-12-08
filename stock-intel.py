@@ -1363,20 +1363,7 @@ def main():
         WATCHLIST_TAB
     ).get_all_records()
 
-    main_watchlist = spreadsheet.worksheet(
-        MAIN_WATCHLIST_TAB
-    ).get_all_records()
-
-    logging.info(
-        "MAINWATCHLIST ACTUAL HEADERS: %s",
-        list(main_watchlist[0].keys()) if main_watchlist else []
-    )    
     
-    logging.info(
-        "Read %s stocks from MainWatchlist for news intelligence",
-        len(main_watchlist)
-    )
-
     volume_rows = spreadsheet.worksheet(
         VOLUME_TAB
     ).get_all_values()
@@ -1454,12 +1441,12 @@ def main():
             )
 
     
-    # Match collected news against the complete MainWatchlist.
+    # Match collected news only against the filtered Watchlist.
     matched_stock_count = 0
     matched_article_count = 0
     articles_to_archive = {}
 
-    for stock_row in main_watchlist:
+    for stock_row in watchlist:   
         if is_excluded_from_news(stock_row):
             continue
 
