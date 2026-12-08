@@ -4,8 +4,11 @@ name: Indian Stock Intelligence
 on:
   workflow_dispatch:
   schedule:
+     # Frequent filtered Watchlist monitoring, Monday-Friday
     - cron: "*/10 * * * 1-5"
 
+    # Daily MainWatchlist batch, 7:00 AM IST (01:30 UTC)
+    - cron: "30 1 * * *"
 jobs:
   monitor:
     runs-on: ubuntu-latest
