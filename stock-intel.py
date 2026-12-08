@@ -64,7 +64,39 @@ def connect_to_spreadsheet():
     client = gspread.authorize(credentials)
     return client.open_by_key(SHEET_ID)
 
+def get_main_watchlist_stocks(spreadsheet):
+    worksheet = spreadsheet.worksheet(MAIN_WATCHLIST_TAB)
+    stocks = worksheet.get_all_records()
 
+    if not stocks:
+        raise RuntimeError(
+            "MainWatchlist is empty or could not be read."
+        )
+
+    required_columns = [
+        "Weekly % Change"
+    ]
+
+    available_columns = set(stocks[0].keys())
+
+    missing_columns = [
+        column
+        for column in required_columns
+        if column not in available_columns
+    ]
+
+    if missing_columns:
+        raise RuntimeError(
+            "MainWatchlist is missing required column(s): "
+            + ", ".join(missing_columns)
+        )
+
+    logging.info(
+        "Loaded %s stocks from MainWatchlist",
+        len(stocks)
+    )
+
+    return stocks
 # --------------------------------------------------
 # Read percentage change
 # --------------------------------------------------
