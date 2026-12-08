@@ -953,7 +953,8 @@ def analyze_stock_drop(
     aliases,
     price_change,
     news_items,
-    change_label="Today's price change"
+    change_label="Today's price change",
+    include_daily_context=False
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
@@ -1049,31 +1050,94 @@ def analyze_stock_drop(
         if score > 0:
             matched_articles.append((score, item))
 
-    if not matched_articles:
+    if include_daily_context:
+        # Daily MainWatchlist articles have already been selected into
+        # direct-company, specific-sector and market-wide context groups.
+        relevant_news = list(news_items[:8])
+
         logging.info(
-            "No stock-specific news matched for %s (%s)",
-            stock_name, stock_code
+            "Selected %s pre-screened daily context articles for %s",
+            len(relevant_news), stock_code
         )
-        return "No stock-specific news found. No clear explanation identified."
+    else:
+        if not matched_articles:
+            logging.info(
+                "No stock-specific news matched for %s (%s)",
+                stock_name, stock_code
+            )
+            return "No stock-specific news found. No clear explanation identified."
 
-    # Highest relevance first; limit the AI request to eight articles.
-    matched_articles.sort(key=lambda entry: entry[0], reverse=True)
-    relevant_news = [item for _, item in matched_articles[:8]]
+        # Frequent Watchlist analysis retains its original company-only filter.
+        matched_articles.sort(key=lambda entry: entry[0], reverse=True)
+        relevant_news = [item for _, item in matched_articles[:8]]
 
-    logging.info(
-        "Selected %s stock-specific articles from %s collected articles for %s",
-        len(relevant_news), len(news_items), stock_code
-    )
+        logging.info(
+            "Selected %s stock-specific articles from %s collected articles for %s",
+            len(relevant_news), len(news_items), stock_code
+        )
 
-    news_text = "\n\n".join(
-        f"Headline: {str(item.get('title', ''))[:500]}\n"
-        f"Source: {str(item.get('source', ''))[:150]}\n"
-        f"Date: {str(item.get('published', ''))[:80]}\n"
-        f"Link: {str(item.get('link', ''))[:500]}"
-        for item in relevant_news
-    )
+    if include_daily_context:
+        news_text = "\n\n".join(
+            f"Relevance category: {str(item.get('daily_relevance', ''))[:40]}\n"
+            f"Why included: {str(item.get('daily_relevance_reason', ''))[:240]}\n"
+            f"Headline: {str(item.get('title', ''))[:500]}\n"
+            f"Source: {str(item.get('source', ''))[:150]}\n"
+            f"Date: {str(item.get('published', ''))[:80]}\n"
+            f"Link: {str(item.get('link', ''))[:500]}"
+            for item in relevant_news
+        )
+    else:
+        news_text = "\n\n".join(
+            f"Headline: {str(item.get('title', ''))[:500]}\n"
+            f"Source: {str(item.get('source', ''))[:150]}\n"
+            f"Date: {str(item.get('published', ''))[:80]}\n"
+            f"Link: {str(item.get('link', ''))[:500]}"
+            for item in relevant_news
+        )
 
-    prompt = f"""
+    if include_daily_context:
+        prompt = f"""
+You are an Indian stock market news analyst.
+
+Stock name: {stock_name}
+Legal company name: {company_name}
+Other names / aliases: {aliases}
+Stock code: {stock_code}
+{change_label}: {price_change:.2f}%
+
+The following articles were selected because they appear relevant
+to this company. Relevance does not prove causation.
+
+{news_text}
+
+Produce a concise analysis with these sections:
+
+1. CONFIRMED DEVELOPMENTS:
+Include only developments explicitly supported by an identifiable
+official source, such as NSE, BSE, SEBI, RBI, PIB, a government
+department, a court, or a company filing.
+Include the source name and link.
+If none qualify, write "None identified".
+
+2. POSSIBLE EXPLANATIONS:
+List plausible explanations suggested by the supplied reports.
+Clearly label them as unconfirmed possibilities.
+Include source names and links.
+Do not claim they caused the price fall.
+
+3. OVERALL ASSESSMENT:
+Choose one:
+- Official development identified
+- Possible explanation only
+- No clear explanation found
+
+Never invent facts, sources, links, or causal relationships.
+Do not treat an article headline alone as proof of causation.
+If the supplied articles do not support an explanation, say so.
+Keep the response concise.
+"""
+    else:
+        prompt = f"""
 You are an Indian stock market news analyst.
 
 Stock name: {stock_name}
@@ -1226,6 +1290,7 @@ Keep the response concise.
         )
 
     logging.error("All four AI providers failed")
+    return "AI analysis unavailable. No cause has been verified."
 
 
 
@@ -1246,7 +1311,8 @@ def analyze_weekly_stock_change(
         aliases,
         weekly_change,
         news_items,
-        change_label="Weekly % Change"
+        change_label="Weekly % Change",
+        include_daily_context=True
     )
 
 def analyze_news_sentiment(article):
@@ -1767,27 +1833,244 @@ def collect_daily_batch_news():
         )
     return all_news
 
+def _daily_article_search_text(article):
+    """Build searchable text from the article fields collected by the RSS feeds."""
+    return re.sub(
+        r"[^a-z0-9]+",
+        " ",
+        " ".join([
+            str(article.get("title", "")),
+            str(article.get("description", "")),
+            str(article.get("summary", "")),
+            str(article.get("content", "")),
+            str(article.get("entities", "")),
+            str(article.get("matched_entities", ""))
+        ]).lower()
+    ).strip()
+
+
+def _daily_has_company_identity(stock_row, article):
+    """Identify direct company, stock-name, alias or ticker references."""
+    searchable = _daily_article_search_text(article)
+
+    identity_names = [
+        str(value or "").strip().lower()
+        for value in (
+            stock_row.get("STOCK", ""),
+            stock_row.get("COMPANY", ""),
+            *str(stock_row.get("ALIASES", "")).split(",")
+        )
+        if str(value or "").strip()
+    ]
+
+    for name in identity_names:
+        normalised = re.sub(r"[^a-z0-9]+", " ", name).strip()
+        if normalised and re.search(
+            r"\b" + re.escape(normalised) + r"\b",
+            searchable
+        ):
+            return True
+
+    code_parts = re.sub(
+        r"[^a-z0-9]+", " ", str(stock_row.get("CODE", "")).lower()
+    ).split()
+    ticker = code_parts[-1] if code_parts else ""
+
+    if ticker and len(ticker) >= 3 and re.search(
+        r"\b" + re.escape(ticker) + r"\b",
+        searchable
+    ):
+        return True
+
+    generic_words = {
+        "limited", "ltd", "industries", "industry", "company",
+        "corporation", "corporate", "enterprises", "enterprise",
+        "india", "indian", "group", "services", "service",
+        "holdings", "holding", "private", "public"
+    }
+    distinctive_terms = {
+        word
+        for name in identity_names
+        for word in re.sub(r"[^a-z0-9]+", " ", name).split()
+        if len(word) >= 5 and word not in generic_words
+    }
+
+    matched_terms = {
+        term for term in distinctive_terms
+        if re.search(r"\b" + re.escape(term) + r"\b", searchable)
+    }
+
+    return len(matched_terms) >= 2
+
+
+def _daily_has_sector_match(stock_row, article):
+    """Match the most specific sector/sub-sector, not broad parent labels."""
+    sector_parts = [
+        re.sub(r"[^a-z0-9]+", " ", part.lower()).strip()
+        for part in str(stock_row.get("Sector", "")).split("-")
+        if part.strip()
+    ]
+
+    if not sector_parts:
+        return False
+
+    specific_sector = sector_parts[-1]
+    if len(specific_sector) < 4:
+        return False
+
+    searchable = _daily_article_search_text(article)
+    return bool(re.search(
+        r"\b" + re.escape(specific_sector) + r"\b",
+        searchable
+    ))
+
+
+DAILY_MARKET_CONTEXT_TERMS = (
+    "reserve bank of india",
+    "rbi",
+    "repo rate",
+    "monetary policy",
+    "policy rate",
+    "interest rate decision",
+    "inflation",
+    "consumer price index",
+    "wholesale price index",
+    "cpi",
+    "wpi",
+    "gross domestic product",
+    "gdp",
+    "fiscal deficit",
+    "union budget",
+    "interim budget",
+    "government policy",
+    "government spending",
+    "gst",
+    "sebi",
+    "securities and exchange board",
+    "supreme court",
+    "high court",
+    "nclt",
+    "nclat",
+    "rupee",
+    "inr",
+    "currency",
+    "bond yield",
+    "government bond",
+    "foreign institutional investor",
+    "foreign portfolio investor",
+    "fii",
+    "fpi",
+    "dii",
+    "crude oil",
+    "brent crude",
+    "opec",
+    "import duty",
+    "export duty",
+    "customs duty",
+    "trade tariff",
+    "tariffs",
+    "trade war",
+    "geopolitical",
+    "sanctions",
+    "military conflict",
+    "armed conflict",
+    "earthquake",
+    "cyclone",
+    "flood",
+    "drought",
+    "pandemic",
+    "extreme weather",
+    "market wide",
+    "market-wide",
+    "nifty",
+    "sensex",
+    "systemic liquidity",
+    "banking system liquidity"
+)
+
+
+def _daily_has_market_context(article):
+    """Detect broad Indian macro, regulatory or systemic market events."""
+    searchable = _daily_article_search_text(article)
+
+    for term in DAILY_MARKET_CONTEXT_TERMS:
+        normalised_term = re.sub(r"[^a-z0-9]+", " ", term.lower()).strip()
+        if normalised_term and re.search(
+            r"\b" + re.escape(normalised_term) + r"\b",
+            searchable
+        ):
+            return True
+
+    return False
+
+
 def get_daily_stock_news(stock_row, daily_news):
-    """Return only news matched to one MainWatchlist stock."""
+    """Select daily company, specific-sector and broad-market context news."""
 
     if is_excluded_from_news(stock_row):
         return []
 
-    matches = match_news_to_stock(stock_row, daily_news)
+    direct_matches = []
+    sector_matches = []
+    market_matches = []
 
-    relevant_news = [
-        article
-        for _, article in matches
-    ]
+    for article in daily_news:
+        if _daily_has_company_identity(stock_row, article):
+            direct_matches.append({
+                **article,
+                "daily_relevance": "DIRECT_COMPANY",
+                "daily_relevance_reason": (
+                    "The headline or article text names the company, "
+                    "stock, alias or ticker."
+                )
+            })
+        elif _daily_has_sector_match(stock_row, article):
+            sector_matches.append({
+                **article,
+                "daily_relevance": "RELATED_SECTOR",
+                "daily_relevance_reason": (
+                    "The article refers to the stock's specific sector "
+                    "or sub-sector."
+                )
+            })
+        elif _daily_has_market_context(article):
+            market_matches.append({
+                **article,
+                "daily_relevance": "MARKET_WIDE",
+                "daily_relevance_reason": (
+                    "The article appears to concern a broad macroeconomic, "
+                    "regulatory, geopolitical or systemic market event."
+                )
+            })
 
-    logging.info(
-        "Daily batch news match: %s (%s) — %s articles",
-        stock_row.get("STOCK", "Unknown"),
-        stock_row.get("CODE", ""),
-        len(relevant_news)
+    # Keep a balanced, bounded context pack for each stock:
+    # up to 4 direct, 2 specific-sector and 2 market-wide articles.
+    selected = (
+        direct_matches[:4]
+        + sector_matches[:2]
+        + market_matches[:2]
     )
 
-    return relevant_news
+    # Fill any unused places, retaining direct-news priority.
+    if len(selected) < 8:
+        selected.extend(direct_matches[4:8 - len(selected)])
+    if len(selected) < 8:
+        selected.extend(sector_matches[2:2 + (8 - len(selected))])
+    if len(selected) < 8:
+        selected.extend(market_matches[2:2 + (8 - len(selected))])
+
+    logging.info(
+        "Daily batch news match: %s (%s) — direct=%s, sector=%s, market-wide=%s, selected=%s",
+        stock_row.get("STOCK", "Unknown"),
+        stock_row.get("CODE", ""),
+        len(direct_matches),
+        len(sector_matches),
+        len(market_matches),
+        len(selected)
+    )
+
+    return selected
+
 
 def create_news_fingerprint(news_items):
     """Create a stable fingerprint from a stock's matched news URLs."""
