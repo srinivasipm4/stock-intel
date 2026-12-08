@@ -1210,7 +1210,7 @@ Keep the response concise.
                 "Cloudflare Workers AI",
                 cloudflare_url,
                 cloudflare_api_token,
-                "@cf/zai-org/glm-4.7-flash",
+                "@cf/meta/llama-3.2-3b-instruct",
                 prompt
             )
             logging.info(
@@ -1225,27 +1225,7 @@ Keep the response concise.
             "Cloudflare Workers AI credentials are not configured"
         )
 
-    # Provider 5: Z.AI GLM-4.5-Flash (free model).
-    zai_key = os.getenv("ZAI_GLM_API_KEY", "").strip()
-
-    if zai_key and not test_openrouter_only:
-        try:
-            result = _call_openai_compatible_provider(
-                "Z.AI GLM-4.5-Flash",
-                "https://api.z.ai/api/paas/v4/chat/completions",
-                zai_key,
-                "glm-4.5-flash",
-                prompt
-            )
-            logging.info("Stock-drop analysis completed using Z.AI")
-            return "🟡 Backup AI: Z.AI GLM-4.5-Flash\n" + result
-
-        except Exception:
-            logging.exception("Z.AI backup failed")
-    elif not zai_key:
-        logging.warning("Z.AI GLM API key is not configured")
-
-    logging.error("All five AI providers failed")
+    logging.error("All four AI providers failed")
 
 
 
