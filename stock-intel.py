@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import gspread
 import requests
+import hashlib
 from google import genai
 from google.oauth2.service_account import Credentials
 
@@ -1049,6 +1050,7 @@ Keep the response concise.
     logging.error("All three AI providers failed")
     return "AI analysis unavailable. No cause has been verified."
 
+
 def analyze_weekly_stock_change(
     stock_name,
     stock_code,
@@ -1584,7 +1586,25 @@ def get_daily_stock_news(stock_row, daily_news):
     )
 
     return relevant_news
-    
+
+def create_news_fingerprint(news_items):
+    """Create a stable fingerprint from a stock's matched news URLs."""
+
+    urls = sorted({
+        str(item.get("link", "")).strip()
+        for item in news_items
+        if str(item.get("link", "")).strip()
+    })
+
+    if not urls:
+        return ""
+
+    fingerprint_source = "\n".join(urls)
+
+    return hashlib.sha256(
+        fingerprint_source.encode("utf-8")
+    ).hexdigest()
+
 # --------------------------------------------------
 # Main alert engine
 # --------------------------------------------------
