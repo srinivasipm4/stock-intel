@@ -1625,6 +1625,146 @@ def create_news_fingerprint(news_items):
         fingerprint_source.encode("utf-8")
     ).hexdigest()
 
+
+def run_daily_mainwatchlist_batch():
+    """Process MainWatchlist once, prioritising weekly declines."""
+
+    run_date = datetime.now(IST).strftime("%Y-%m-%d")
+
+    logging.info("Starting daily MainWatchlist batch: %s", run_date)
+
+    spreadsheet = connect_to_spreadsheet()
+    stocks = prioritise_main_watchlist_stocks(
+        get_main_watchlist_stocks(spreadsheet)
+    )
+
+    # Collect news once for all 193 stocks.
+    daily_news = collect_daily_batch_news()
+
+    # Load previous fingerprints and today's progress.
+    latest_records = get_latest_daily_batch_progress()
+    previous_by_code = {
+        str(row.get("stockCode", "")).strip(): row
+        for row in latest_records
+    }
+
+    today_records = get_daily_batch_progress(run_date)
+    today_by_code = {
+        str(row.get("stockCode", "")).strip(): row
+        for row in today_records
+    }
+
+    completed = 0
+    skipped = 0
+    failed = 0
+
+    for stock in stocks:
+        code = str(stock.get("CODE", "")).strip()
+        name = str(stock.get("STOCK", code)).strip()
+        company = str(stock.get("COMPANY", "")).strip()
+        aliases = str(stock.get("ALIASES", "")).strip()
+        weekly_change = stock["_weekly_change_parsed"]
+        priority = "PRIORITY" if weekly_change <= -20 else "NORMAL"
+
+        if not code:
+            continue
+
+        # Do not repeat completed work on a resumed run.
+        today_record = today_by_code.get(code, {})
+        if today_record.get("status") in (
+            "TELEGRAM_SENT", "UNCHANGED", "NO_RELEVANT_NEWS"
+        ):
+            skipped += 1
+            continue
+
+        try:
+            matched_news = get_daily_stock_news(stock, daily_news)
+            fingerprint = create_news_fingerprint(matched_news)
+
+            if not matched_news:
+                save_daily_batch_progress(
+                    run_date, code, name, weekly_change,
+                    priority, "NO_RELEVANT_NEWS",
+                    news_fingerprint=""
+                )
+                skipped += 1
+                continue
+
+            previous = previous_by_code.get(code, {})
+            old_fingerprint = str(
+                previous.get("newsFingerprint", "")
+            ).strip()
+
+            if fingerprint == old_fingerprint and old_fingerprint:
+                save_daily_batch_progress(
+                    run_date, code, name, weekly_change,
+                    priority, "UNCHANGED",
+                    news_fingerprint=fingerprint
+                )
+                skipped += 1
+                continue
+
+            analysis = analyze_weekly_stock_change(
+                name, code, company, aliases,
+                weekly_change, matched_news
+            )
+
+            if not analysis or "AI analysis unavailable" in analysis:
+                raise RuntimeError("AI analysis failed")
+
+            # Save analysis before sending Telegram.
+            save_daily_batch_progress(
+                run_date, code, name, weekly_change,
+                priority, "ANALYSED",
+                analysis=analysis,
+                news_fingerprint=fingerprint
+            )
+
+            message = (
+                "📊 DAILY STOCK INTELLIGENCE\n\n"
+                f"Stock: {name}\n"
+                f"Code: {code}\n"
+                f"Weekly % Change: {weekly_change:.2f}%\n"
+                f"Priority: {priority}\n\n"
+                f"📰 AI NEWS ANALYSIS\n{analysis}"
+            )
+
+            send_telegram_message(message)
+
+            sent_at = datetime.now(IST).isoformat()
+
+            save_daily_batch_progress(
+                run_date, code, name, weekly_change,
+                priority, "TELEGRAM_SENT",
+                analysis=analysis,
+                telegram_sent_at=sent_at,
+                news_fingerprint=fingerprint
+            )
+
+            completed += 1
+            logging.info(
+                "Daily batch completed: %s (%s)", name, code
+            )
+
+        except Exception as error:
+            failed += 1
+            logging.exception(
+                "Daily batch failed for %s (%s)", name, code
+            )
+
+            save_daily_batch_progress(
+                run_date, code, name, weekly_change,
+                priority, "ERROR",
+                error=str(error)
+            )
+
+    logging.info(
+        "Daily batch finished. Sent=%s Skipped=%s Failed=%s",
+        completed, skipped, failed
+    )
+
+
+
 # --------------------------------------------------
 # Main alert engine
 # --------------------------------------------------
