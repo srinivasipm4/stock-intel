@@ -1669,12 +1669,41 @@ def run_daily_mainwatchlist_batch():
         if not code:
             continue
 
-        # Do not repeat completed work on a resumed run.
+        # Resume safely if analysis was saved but Telegram was not sent.
         today_record = today_by_code.get(code, {})
+
         if today_record.get("status") in (
             "TELEGRAM_SENT", "UNCHANGED", "NO_RELEVANT_NEWS"
         ):
             skipped += 1
+            continue
+
+        if (
+            today_record.get("status") == "ANALYSED"
+            and today_record.get("analysis")
+        ):
+            analysis = today_record["analysis"]
+
+            message = (
+                "📊 DAILY STOCK INTELLIGENCE\n\n"
+                f"Stock: {name}\n"
+                f"Code: {code}\n"
+                f"Weekly % Change: {weekly_change:.2f}%\n"
+                f"Priority: {priority}\n\n"
+                f"📰 AI NEWS ANALYSIS\n{analysis}"
+            )
+
+            send_telegram_message(message)
+
+            save_daily_batch_progress(
+                run_date, code, name, weekly_change,
+                priority, "TELEGRAM_SENT",
+                analysis=analysis,
+                telegram_sent_at=datetime.now(IST).isoformat(),
+                news_fingerprint=today_record.get("newsFingerprint", "")
+            )
+
+            completed += 1
             continue
 
         try:
