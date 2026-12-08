@@ -1675,6 +1675,8 @@ def run_daily_mainwatchlist_batch():
             continue
 
         analysis_saved = False
+        telegram_sent = False
+        telegram_sent_at = None
         try:
             # Resume safely if analysis was saved but Telegram was not sent.
             today_record = today_by_code.get(code, {})
@@ -1690,6 +1692,7 @@ def run_daily_mainwatchlist_batch():
                 and today_record.get("analysis")
             ):
                 analysis = today_record["analysis"]
+                analysis_saved = True
 
                 message = (
                     "📊 DAILY STOCK INTELLIGENCE\n\n"
@@ -1701,12 +1704,14 @@ def run_daily_mainwatchlist_batch():
                 )
 
                 send_telegram_message(message)
+                telegram_sent = True
+                telegram_sent_at = datetime.now(IST).isoformat()
 
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
                     priority, "TELEGRAM_SENT",
                     analysis=analysis,
-                    telegram_sent_at=datetime.now(IST).isoformat(),
+                    telegram_sent_at=telegram_sent_at,
                     news_fingerprint=today_record.get("newsFingerprint", "")
                 )
 
@@ -1766,14 +1771,14 @@ def run_daily_mainwatchlist_batch():
             )
 
             send_telegram_message(message)
-
-            sent_at = datetime.now(IST).isoformat()
+            telegram_sent = True
+            telegram_sent_at = datetime.now(IST).isoformat()
 
             save_daily_batch_progress(
                 run_date, code, name, weekly_change,
                 priority, "TELEGRAM_SENT",
                 analysis=analysis,
-                telegram_sent_at=sent_at,
+                telegram_sent_at=telegram_sent_at,
                 news_fingerprint=fingerprint
             )
 
@@ -1789,10 +1794,17 @@ def run_daily_mainwatchlist_batch():
                 "Daily batch failed for %s (%s)", name, code
             )
 
+            failure_status = (
+                "TELEGRAM_SENT" if telegram_sent
+                else "ANALYSED" if analysis_saved
+                else "ERROR"
+            )
+
             try:
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
-                    priority, "ANALYSED" if analysis_saved else "ERROR",
+                    priority, failure_status,
+                    telegram_sent_at=telegram_sent_at,
                     error=str(error)
                 )
             except Exception as save_error:
