@@ -1105,8 +1105,24 @@ Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 
-The following articles were selected because they appear relevant
-to this company. Relevance does not prove causation.
+The following articles were selected as a mix of direct company,
+specific-sector and broad market context. Each article is labelled
+with its relevance category and reason.
+
+Assess the evidence according to these rules:
+- DIRECT_COMPANY: Give this the highest weight. It names the company,
+  its stock, ticker or a recognised alias.
+- RELATED_SECTOR: Consider whether the specific sector or sub-sector
+  development could materially affect this company. Explain the
+  connection; do not present sector news as company-specific news.
+- MARKET_WIDE: Consider macroeconomic, regulatory, court, geopolitical,
+  disaster or systemic developments only when a plausible transmission
+  path to this company or its sector can be explained.
+- Do not force a connection. An article's inclusion is a screening
+  signal, not proof that it affected this stock.
+- Clearly distinguish direct evidence from sector or market context.
+  Do not claim any item caused the price change unless the supplied
+  evidence explicitly establishes that relationship.
 
 {news_text}
 
@@ -1134,6 +1150,8 @@ Choose one:
 Never invent facts, sources, links, or causal relationships.
 Do not treat an article headline alone as proof of causation.
 If the supplied articles do not support an explanation, say so.
+Respond entirely in English. Do not use Chinese characters or any other
+non-English script. Use clear, professional Indian business English.
 Keep the response concise.
 """
     else:
