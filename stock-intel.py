@@ -718,9 +718,9 @@ def analyze_stock_drop(
     company_name,
     aliases,
     price_change,
-    news_items
-):
-    """Analyse a stock decline using stock-specific news and AI fallbacks."""
+    news_items,
+    change_label="Today's price change"
+):    """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
 
     if not news_items:
@@ -845,7 +845,7 @@ Stock name: {stock_name}
 Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
-Today's price change: {price_change:.2f}%
+{change_label}: {price_change:.2f}%
 
 The following articles were selected because they appear relevant
 to this company. Relevance does not prove causation.
@@ -982,6 +982,26 @@ Keep the response concise.
 
     logging.error("All three AI providers failed")
     return "AI analysis unavailable. No cause has been verified."
+
+def analyze_weekly_stock_change(
+    stock_name,
+    stock_code,
+    company_name,
+    aliases,
+    weekly_change,
+    news_items
+):
+    """Analyse a stock using its Weekly % Change and matched news."""
+
+    return analyze_stock_drop(
+        stock_name,
+        stock_code,
+        company_name,
+        aliases,
+        weekly_change,
+        news_items,
+        change_label="Weekly % Change"
+    )
 
 def analyze_news_sentiment(article):
     test_openrouter_only = os.getenv("TEST_OPENROUTER_ONLY") == "true"
