@@ -1417,7 +1417,27 @@ def get_daily_batch_progress(run_date):
 
     return result.get("records", [])
 
+def get_latest_daily_batch_progress():
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json={
+            "secret": ALERT_API_SECRET,
+            "type": "daily_batch_get_latest"
+        },
+        timeout=30,
+        allow_redirects=True
+    )
 
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("success"):
+        raise RuntimeError(
+            f"Could not retrieve latest daily batch progress: {result}"
+        )
+
+    return result.get("records", [])
 
 def save_daily_batch_progress(
     run_date,
