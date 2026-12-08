@@ -1426,7 +1426,8 @@ def save_daily_batch_progress(
     status,
     analysis=None,
     telegram_sent_at=None,
-    error=""
+    error="",
+    news_fingerprint=None
 ):
     payload = {
         "secret": ALERT_API_SECRET,
@@ -1445,6 +1446,9 @@ def save_daily_batch_progress(
 
     if telegram_sent_at is not None:
         payload["telegramSentAt"] = telegram_sent_at
+
+    if news_fingerprint is not None:
+        payload["newsFingerprint"] = news_fingerprint
 
     response = requests.post(
         ALERT_WEB_APP_URL,
