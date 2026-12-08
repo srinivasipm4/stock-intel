@@ -1431,7 +1431,7 @@ def is_within_news_window(article, now=None):
 # Main alert engine
 # --------------------------------------------------
 
-def main():
+def run_watchlist_monitor():
     logging.info("Starting Indian Stock Intelligence Agent")
     if DAILY_BATCH_RUN:
         logging.info("RUN MODE: Daily MainWatchlist batch")
@@ -1765,6 +1765,21 @@ def main():
         "Agent completed. Notifications sent: %s",
         alerts_sent
     )
+
+
+def main():
+    logging.info("Starting Indian Stock Intelligence Agent")
+
+    if DAILY_BATCH_RUN:
+        logging.info("RUN MODE: Daily MainWatchlist batch")
+        logging.warning(
+            "Daily MainWatchlist batch is not implemented yet. "
+            "Skipping execution safely."
+        )
+        return
+
+    logging.info("RUN MODE: Frequent filtered Watchlist monitor")
+    run_watchlist_monitor()
 
 
 if __name__ == "__main__":
