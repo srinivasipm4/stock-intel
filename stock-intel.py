@@ -1801,11 +1801,6 @@ def run_daily_mainwatchlist_batch():
                     name, code, save_error
                 )
 
-            save_daily_batch_progress(
-                run_date, code, name, weekly_change,
-                priority, "ANALYSED" if analysis_saved else "ERROR",
-                error=str(error)
-            )
 
     logging.info(
         "Daily batch finished. Sent=%s Skipped=%s Failed=%s",
