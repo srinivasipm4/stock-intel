@@ -97,6 +97,40 @@ def get_main_watchlist_stocks(spreadsheet):
     )
 
     return stocks
+
+def prioritise_main_watchlist_stocks(stocks):
+    priority_stocks = []
+    remaining_stocks = []
+
+    for stock in stocks:
+        weekly_change = parse_percentage(
+            stock.get("Weekly % Change")
+        )
+
+        if weekly_change is None:
+            logging.warning(
+                "Missing or invalid Weekly %% Change for %s",
+                stock.get("STOCK", "Unknown stock")
+            )
+            weekly_change = 0.0
+
+        stock["_weekly_change_parsed"] = weekly_change
+
+        if weekly_change <= -20.0:
+            priority_stocks.append(stock)
+        else:
+            remaining_stocks.append(stock)
+
+    ordered_stocks = priority_stocks + remaining_stocks
+
+    logging.info(
+        "MainWatchlist priority order: %s stocks at or below -20%%; "
+        "%s remaining",
+        len(priority_stocks),
+        len(remaining_stocks)
+    )
+
+    return ordered_stocks
 # --------------------------------------------------
 # Read percentage change
 # --------------------------------------------------
