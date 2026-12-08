@@ -1347,7 +1347,7 @@ def get_daily_batch_progress(run_date):
             f"Could not retrieve daily batch progress: {result}"
         )
 
-    return result.get("records", [])
+    return result.get("rows", [])
 
 
 
