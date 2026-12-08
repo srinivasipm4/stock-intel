@@ -1583,7 +1583,11 @@ def collect_daily_batch_news():
         "Daily batch news collection completed: %s unique articles",
         len(all_news)
     )
-
+    if not all_news:
+        raise RuntimeError(
+            "Daily batch aborted: no news articles were collected. "
+            "Check RSS source availability before marking stocks as processed."
+        )
     return all_news
 
 def get_daily_stock_news(stock_row, daily_news):
@@ -1778,11 +1782,24 @@ def run_daily_mainwatchlist_batch():
                 "Daily batch completed: %s (%s)", name, code
             )
 
+
         except Exception as error:
             failed += 1
             logging.exception(
                 "Daily batch failed for %s (%s)", name, code
             )
+
+            try:
+                save_daily_batch_progress(
+                    run_date, code, name, weekly_change,
+                    priority, "ANALYSED" if analysis_saved else "ERROR",
+                    error=str(error)
+                )
+            except Exception as save_error:
+                logging.exception(
+                    "Could not save failure status for %s (%s): %s",
+                    name, code, save_error
+                )
 
             save_daily_batch_progress(
                 run_date, code, name, weekly_change,
