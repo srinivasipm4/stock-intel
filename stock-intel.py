@@ -2344,6 +2344,16 @@ def run_watchlist_monitor():
     today, already_sent = read_existing_alerts(alert_rows)
 
     logging.info(
+        "Existing alert records for today: %s",
+        len(already_sent)
+    )
+    if already_sent:
+        logging.info(
+            "Already-recorded stock/threshold pairs today: %s",
+            sorted(already_sent)
+        )
+
+    logging.info(
         "Read %s watchlist rows and %s volume rows",
         len(watchlist),
         max(0, len(volume_rows) - 1)
@@ -2511,18 +2521,23 @@ def run_watchlist_monitor():
         if not stock:
             continue
 
-        price_change = parse_percentage(
-            stock_row.get("Change")
-        )
+        raw_price_change = stock_row.get("Change")
+        price_change = parse_percentage(raw_price_change)
 
         if price_change is None:
             logging.warning(
-                "Could not read percentage change for %s",
-                stock
+                "Watchlist threshold check: %s (%s) has an invalid Change value: %r",
+                stock_name,
+                stock,
+                raw_price_change
             )
             continue
 
         # Find all newly breached thresholds.
+        already_recorded_levels = [
+            level for _, level in THRESHOLDS
+            if (stock, level) in already_sent
+        ]
         new_levels = [
             (threshold, level)
             for threshold, level in THRESHOLDS
@@ -2530,7 +2545,23 @@ def run_watchlist_monitor():
             and (stock, level) not in already_sent
         ]
 
+        logging.info(
+            "Watchlist threshold check: stock=%s (%s), Change raw=%r, parsed=%.2f%%, "
+            "already_recorded=%s, new_thresholds=%s",
+            stock_name,
+            stock,
+            raw_price_change,
+            price_change,
+            already_recorded_levels,
+            [level for _, level in new_levels]
+        )
+
         if not new_levels:
+            logging.info(
+                "No new Telegram alert for %s (%s): no threshold newly crossed.",
+                stock_name,
+                stock
+            )
             continue
 
         # Search Tavily only for newly triggered -5% or -10% alerts.
@@ -2570,14 +2601,40 @@ def run_watchlist_monitor():
             stock_row.get("ALIASES", "")
         ).strip()
 
-        drop_analysis = analyze_stock_drop(
-            stock_name,
-            stock,
-            company_name,
-            aliases,
-            price_change,
-            (alert_news or []) + tavily_news
-        )
+        # AI news analysis is optional enrichment. It must never prevent
+        # delivery of a price-threshold Telegram alert.
+        try:
+            drop_analysis = analyze_stock_drop(
+                stock_name,
+                stock,
+                company_name,
+                aliases,
+                price_change,
+                (alert_news or []) + tavily_news
+            )
+        except Exception:
+            logging.exception(
+                "AI analysis raised an unexpected error for %s (%s); "
+                "continuing with the price alert.",
+                stock_name,
+                stock
+            )
+            drop_analysis = (
+                "AI analysis unavailable. The price alert is based on the "
+                "Watchlist threshold; no cause has been verified."
+            )
+
+        if not isinstance(drop_analysis, str) or not drop_analysis.strip():
+            logging.warning(
+                "AI analysis returned no usable text for %s (%s); "
+                "continuing with the price alert.",
+                stock_name,
+                stock
+            )
+            drop_analysis = (
+                "AI analysis unavailable. The price alert is based on the "
+                "Watchlist threshold; no cause has been verified."
+            )
         
         message = (
             "🚨 INDIAN STOCK PRICE ALERT\n\n"
@@ -2611,26 +2668,45 @@ def run_watchlist_monitor():
             "\n\n📰 AI NEWS ANALYSIS\n"
             f"{drop_analysis}"
         )
-        # Send Telegram first. Only record alerts after
-        # Telegram confirms successful delivery.
-        send_telegram_message(message)
-
-        for _, level in new_levels:
-            record_alert(
-                today,
-                stock,
-                level,
-                price_change
+        # Attempt Telegram independently for every qualifying stock.
+        # A failed notification or log write for one stock must not stop
+        # the remaining Watchlist alerts from being attempted.
+        try:
+            send_telegram_message(message)
+        except Exception:
+            logging.exception(
+                "Telegram delivery failed for %s (%s); alert not recorded.",
+                stock_name,
+                stock
             )
-            already_sent.add((stock, level))
+            continue
 
         alerts_sent += 1
-
         logging.info(
-            "Alert sent for %s at %s",
+            "Telegram delivery confirmed for %s (%s) at %.2f%%",
+            stock_name,
             stock,
             price_change
         )
+
+        # Record each threshold only after confirmed Telegram delivery.
+        for _, level in new_levels:
+            try:
+                record_alert(
+                    today,
+                    stock,
+                    level,
+                    price_change
+                )
+                already_sent.add((stock, level))
+            except Exception:
+                logging.exception(
+                    "Telegram was delivered for %s (%s), but Alert_Log "
+                    "recording failed for threshold %s.",
+                    stock_name,
+                    stock,
+                    level
+                )
 
     
     logging.info(
