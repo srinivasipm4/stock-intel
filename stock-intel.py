@@ -739,33 +739,57 @@ def search_tavily_stock_news(
         payload = response.json()
 
         articles = []
+        excluded_non_news = 0
 
         for result in payload.get("results", []):
             title = str(result.get("title", "")).strip()
             link = str(result.get("url", "")).strip()
+            published = str(result.get("published_date") or "").strip()
+            description = str(result.get("content") or "").strip()
 
             if not title or not link:
+                excluded_non_news += 1
                 continue
+
+            searchable_result = f"{title} {description}".lower()
+            is_profile_page = (
+                "tavily.com/knowledge/" in link.lower()
+                or bool(re.search(
+                    r"\b(company profile|company overview|company information|"
+                    r"company knowledge page|business profile|business directory)\b",
+                    searchable_result
+                ))
+            )
+
+            # News results must have a publication date and must not be
+            # generic company profiles or search-provider knowledge pages.
+            if is_profile_page or not published:
+                excluded_non_news += 1
+                continue
+
+            source = str(result.get("source") or "").strip()
+            if not source:
+                source_match = re.match(r"https?://([^/]+)", link, re.IGNORECASE)
+                source = (
+                    source_match.group(1).removeprefix("www.")
+                    if source_match else ""
+                )
 
             articles.append({
                 "title": title,
                 "link": link,
-                "published": str(
-                    result.get("published_date") or ""
-                ),
-                "source": str(
-                    result.get("source") or "Tavily"
-                ),
-                "description": str(
-                    result.get("content") or ""
-                )
+                "published": published,
+                "source": source,
+                "description": description
             })
 
         logging.info(
-            "Tavily returned %s results for %s (%s)",
+            "Tavily returned %s usable news articles for %s (%s); "
+            "excluded %s profile, undated or invalid results",
             len(articles),
             stock_name,
-            stock_code
+            stock_code,
+            excluded_non_news
         )
 
         return articles
@@ -1126,32 +1150,40 @@ Assess the evidence according to these rules:
 
 {news_text}
 
-Produce a concise analysis with these sections:
+Write a concise, useful analysis using these rules:
 
-1. CONFIRMED DEVELOPMENTS:
-Include only developments explicitly supported by an identifiable
-official source, such as NSE, BSE, SEBI, RBI, PIB, a government
-department, a court, or a company filing.
-Include the source name and link.
-If none qualify, write "None identified".
+1. RELEVANT DEVELOPMENTS
+- Mention only recent, specific information that is actually present
+  in the supplied article text.
+- Clearly distinguish company news from sector or market context.
+- Add a source name and link only immediately after a useful fact that
+  the source directly supports.
+- Do not cite Tavily, search-provider pages, knowledge pages, company
+  profiles, directories, generic company descriptions or undated pages.
+- Never include a source link merely because a search result was returned.
 
-2. POSSIBLE EXPLANATIONS:
-List plausible explanations suggested by the supplied reports.
-Clearly label them as unconfirmed possibilities.
-Include source names and links.
-Do not claim they caused the price fall.
+2. POSSIBLE IMPACT
+- Explain a plausible connection to this stock only when the supplied
+  evidence supports one.
+- Label an interpretation as possible, not confirmed.
+- Do not claim that any article caused the price movement.
 
-3. OVERALL ASSESSMENT:
-Choose one:
-- Official development identified
-- Possible explanation only
-- No clear explanation found
+3. ASSESSMENT
+- State whether a verified development, a plausible but unconfirmed
+  explanation, or no clear explanation was found.
 
-Never invent facts, sources, links, or causal relationships.
-Do not treat an article headline alone as proof of causation.
-If the supplied articles do not support an explanation, say so.
-Respond entirely in English. Do not use Chinese characters or any other
-non-English script. Use clear, professional Indian business English.
+When no supplied article contains relevant, substantive information,
+respond with this single sentence and nothing else:
+"No relevant company-specific or clearly related sector news was found
+in the latest scan. The available information does not establish a
+reason for the price decline."
+
+Do not add empty source sections, filler, generic company descriptions,
+or source links without useful supporting information.
+Never mention which AI provider or model generated the response, or
+that a backup provider was used.
+Do not use Markdown bold markers or asterisks.
+Respond entirely in English using clear, professional Indian business English.
 Keep the response concise.
 """
     else:
@@ -1169,30 +1201,38 @@ to this company. Relevance does not prove causation.
 
 {news_text}
 
-Produce a concise analysis with these sections:
+Write a concise, useful analysis using these rules:
 
-1. CONFIRMED DEVELOPMENTS:
-Include only developments explicitly supported by an identifiable
-official source, such as NSE, BSE, SEBI, RBI, PIB, a government
-department, a court, or a company filing.
-Include the source name and link.
-If none qualify, write "None identified".
+1. RELEVANT DEVELOPMENTS
+- Mention only recent, specific information that is actually present
+  in the supplied article text.
+- Add a source name and link only after a useful fact that the source
+  directly supports.
+- Do not cite Tavily, search-provider pages, knowledge pages, company
+  profiles, directories, generic company descriptions or undated pages.
+- Never include a source link merely because a search result was returned.
 
-2. POSSIBLE EXPLANATIONS:
-List plausible explanations suggested by the supplied reports.
-Clearly label them as unconfirmed possibilities.
-Include source names and links.
-Do not claim they caused the price fall.
+2. POSSIBLE IMPACT
+- Explain a plausible connection to this stock only when the supplied
+  evidence supports one.
+- Label an interpretation as possible, not confirmed.
+- Do not claim that any article caused the price movement.
 
-3. OVERALL ASSESSMENT:
-Choose one:
-- Official development identified
-- Possible explanation only
-- No clear explanation found
+3. ASSESSMENT
+- State whether a verified development, a plausible but unconfirmed
+  explanation, or no clear explanation was found.
 
-Never invent facts, sources, links, or causal relationships.
-Do not treat an article headline alone as proof of causation.
-If the supplied articles do not support an explanation, say so.
+When no supplied article contains relevant, substantive information,
+respond with this single sentence and nothing else:
+"No relevant company-specific or clearly related sector news was found
+in the latest scan. The available information does not establish a
+reason for the price decline."
+
+Do not add empty source sections, filler, generic company descriptions,
+or source links without useful supporting information.
+Never mention which AI provider or model generated the response, or
+that a backup provider was used.
+Do not use Markdown bold markers or asterisks.
 Keep the response concise.
 """
 
@@ -1243,7 +1283,7 @@ Keep the response concise.
                 prompt
             )
             logging.info("Stock-drop analysis completed using Groq")
-            return "🟡 Backup AI: Groq\n" + result
+            return result
 
         except Exception:
             logging.exception("Groq backup failed")
@@ -1263,7 +1303,7 @@ Keep the response concise.
                 prompt
             )
             logging.info("Stock-drop analysis completed using OpenRouter")
-            return "🟡 Backup AI: OpenRouter\n" + result
+            return result
 
         except Exception:
             logging.exception("OpenRouter backup failed")
@@ -1298,7 +1338,7 @@ Keep the response concise.
             logging.info(
                 "Stock-drop analysis completed using Cloudflare Workers AI"
             )
-            return "🟡 Backup AI: Cloudflare Workers AI\n" + result
+            return result
 
         except Exception:
             logging.exception("Cloudflare Workers AI backup failed")
@@ -1550,6 +1590,32 @@ def edit_telegram_message(message_id, message):
         )
 
     return True
+
+
+
+
+def clean_stock_analysis_output(analysis):
+    """Keep Telegram analysis focused on evidence, not provider metadata."""
+    cleaned = str(analysis or "").strip()
+
+    cleaned = re.sub(
+        r"(?im)^\s*(?:🟡\s*)?Backup AI\s*:\s*.*(?:\r?\n|$)",
+        "",
+        cleaned
+    )
+    cleaned = re.sub(
+        r"(?im)^.*(?:tavily\.com/knowledge/|Tavily knowledge page).*$",
+        "",
+        cleaned
+    )
+    cleaned = re.sub(r"\*\*(.*?)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+    return cleaned or (
+        "No relevant company-specific news was found in the latest scan. "
+        "The available information does not establish a reason for the "
+        "price decline."
+    )
 
 
 # --------------------------------------------------
@@ -2643,31 +2709,31 @@ def run_watchlist_monitor():
         # Deliver the price alert immediately. AI analysis is optional
         # enrichment and runs only after the notification is confirmed.
         message = (
-            "🚨 INDIAN STOCK PRICE ALERT\\n\\n"
-            f"Stock: {stock_name}\\n"
-            f"Code: {stock}\\n"
-            f"Today's price change: {price_change:.2f}%\\n"
-            f"New threshold(s) crossed: {', '.join(breached_levels)}\\n"
+            "🚨 INDIAN STOCK PRICE ALERT\n\n"
+            f"Stock: {stock_name}\n"
+            f"Code: {stock}\n"
+            f"Today's price change: {price_change:.2f}%\n"
+            f"New threshold(s) crossed: {', '.join(breached_levels)}\n"
         )
 
         if day_volume_change is not None:
             message += (
-                f"\\nVolume vs previous session: "
+                f"\nVolume vs previous session: "
                 f"{day_volume_change:+.1f}%"
             )
         else:
             message += (
-                "\\nVolume vs previous session: Not available"
+                "\nVolume vs previous session: Not available"
             )
 
         if average_multiple is not None:
             message += (
-                f"\\nVolume vs 20-day average: "
+                f"\nVolume vs 20-day average: "
                 f"{average_multiple:.2f}x"
             )
         else:
             message += (
-                "\\nVolume vs 20-day average: "
+                "\nVolume vs 20-day average: "
                 "Not enough history"
             )
 
@@ -2676,7 +2742,7 @@ def run_watchlist_monitor():
             "Watchlist price threshold; no cause has been verified."
         )
         message += (
-            "\\n\\n📰 AI NEWS ANALYSIS\\n"
+            "\n\n📰 AI NEWS ANALYSIS\n"
             f"{ai_placeholder}"
         )
 
@@ -2765,9 +2831,11 @@ def run_watchlist_monitor():
                 "Watchlist threshold; no cause has been verified."
             )
 
+        drop_analysis = clean_stock_analysis_output(drop_analysis)
+
         updated_message = alert["message"].replace(
             alert["ai_placeholder"],
-            drop_analysis.strip(),
+            drop_analysis,
             1
         )
 
