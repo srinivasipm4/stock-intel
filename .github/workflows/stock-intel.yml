@@ -2,6 +2,10 @@
 name: Indian Stock Intelligence
 
 on:
+  # Temporary isolated test trigger; removed after this run.
+  push:
+    branches:
+      - test/watchlist-telegram-guarantee-20261209
   workflow_dispatch:
     inputs:
       run_mode:
