@@ -1513,6 +1513,44 @@ def send_telegram_message(message):
     if not result.get("ok"):
         raise RuntimeError("Telegram did not confirm message delivery.")
 
+    sent_message = result.get("result", {})
+    return sent_message.get("message_id")
+
+
+def edit_telegram_message(message_id, message):
+    """Update an already delivered alert with optional AI analysis."""
+    if not message_id:
+        raise RuntimeError(
+            "Telegram did not return a message ID; the delivered alert "
+            "cannot be updated with AI analysis."
+        )
+
+    url = (
+        f"https://api.telegram.org/bot"
+        f"{TELEGRAM_TOKEN}/editMessageText"
+    )
+
+    response = requests.post(
+        url,
+        json={
+            "chat_id": TELEGRAM_CHAT_ID,
+            "message_id": message_id,
+            "text": message
+        },
+        timeout=30
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    if not result.get("ok"):
+        raise RuntimeError(
+            "Telegram did not confirm the alert update."
+        )
+
+    return True
+
 
 # --------------------------------------------------
 # Read existing alert records
@@ -2344,6 +2382,16 @@ def run_watchlist_monitor():
     today, already_sent = read_existing_alerts(alert_rows)
 
     logging.info(
+        "Existing alert records for today: %s",
+        len(already_sent)
+    )
+    if already_sent:
+        logging.info(
+            "Already-recorded stock/threshold pairs today: %s",
+            sorted(already_sent)
+        )
+
+    logging.info(
         "Read %s watchlist rows and %s volume rows",
         len(watchlist),
         max(0, len(volume_rows) - 1)
@@ -2351,6 +2399,7 @@ def run_watchlist_monitor():
 
     
     alerts_sent = 0
+    pending_ai_updates = []
 
     # Collect broad RSS news on every scheduled run.
     # Marketaux is intentionally excluded here to protect its free quota.
@@ -2511,18 +2560,23 @@ def run_watchlist_monitor():
         if not stock:
             continue
 
-        price_change = parse_percentage(
-            stock_row.get("Change")
-        )
+        raw_price_change = stock_row.get("Change")
+        price_change = parse_percentage(raw_price_change)
 
         if price_change is None:
             logging.warning(
-                "Could not read percentage change for %s",
-                stock
+                "Watchlist threshold check: %s (%s) has an invalid Change value: %r",
+                stock_name,
+                stock,
+                raw_price_change
             )
             continue
 
         # Find all newly breached thresholds.
+        already_recorded_levels = [
+            level for _, level in THRESHOLDS
+            if (stock, level) in already_sent
+        ]
         new_levels = [
             (threshold, level)
             for threshold, level in THRESHOLDS
@@ -2530,7 +2584,23 @@ def run_watchlist_monitor():
             and (stock, level) not in already_sent
         ]
 
+        logging.info(
+            "Watchlist threshold check: stock=%s (%s), Change raw=%r, parsed=%.2f%%, "
+            "already_recorded=%s, new_thresholds=%s",
+            stock_name,
+            stock,
+            raw_price_change,
+            price_change,
+            already_recorded_levels,
+            [level for _, level in new_levels]
+        )
+
         if not new_levels:
+            logging.info(
+                "No new Telegram alert for %s (%s): no threshold newly crossed.",
+                stock_name,
+                stock
+            )
             continue
 
         # Search Tavily only for newly triggered -5% or -10% alerts.
@@ -2561,7 +2631,7 @@ def run_watchlist_monitor():
         day_volume_change, average_multiple = (
             calculate_volume_metrics(volume_rows, stock)
         )
-        
+
         company_name = str(
             stock_row.get("COMPANY", "")
         ).strip()
@@ -2570,69 +2640,156 @@ def run_watchlist_monitor():
             stock_row.get("ALIASES", "")
         ).strip()
 
-        drop_analysis = analyze_stock_drop(
-            stock_name,
-            stock,
-            company_name,
-            aliases,
-            price_change,
-            (alert_news or []) + tavily_news
-        )
-        
+        # Deliver the price alert immediately. AI analysis is optional
+        # enrichment and runs only after the notification is confirmed.
         message = (
-            "🚨 INDIAN STOCK PRICE ALERT\n\n"
-            f"Stock: {stock_name}\n"
-            f"Code: {stock}\n"
-            f"Today's price change: {price_change:.2f}%\n"
-            f"New threshold(s) crossed: {', '.join(breached_levels)}\n"
+            "🚨 INDIAN STOCK PRICE ALERT\\n\\n"
+            f"Stock: {stock_name}\\n"
+            f"Code: {stock}\\n"
+            f"Today's price change: {price_change:.2f}%\\n"
+            f"New threshold(s) crossed: {', '.join(breached_levels)}\\n"
         )
 
         if day_volume_change is not None:
             message += (
-                f"\nVolume vs previous session: "
+                f"\\nVolume vs previous session: "
                 f"{day_volume_change:+.1f}%"
             )
         else:
             message += (
-                "\nVolume vs previous session: Not available"
+                "\\nVolume vs previous session: Not available"
             )
 
         if average_multiple is not None:
             message += (
-                f"\nVolume vs 20-day average: "
+                f"\\nVolume vs 20-day average: "
                 f"{average_multiple:.2f}x"
             )
         else:
             message += (
-                "\nVolume vs 20-day average: "
+                "\\nVolume vs 20-day average: "
                 "Not enough history"
             )
-        message += (
-            "\n\n📰 AI NEWS ANALYSIS\n"
-            f"{drop_analysis}"
-        )
-        # Send Telegram first. Only record alerts after
-        # Telegram confirms successful delivery.
-        send_telegram_message(message)
 
-        for _, level in new_levels:
-            record_alert(
-                today,
-                stock,
-                level,
-                price_change
+        ai_placeholder = (
+            "Analysis pending. This alert was triggered by the "
+            "Watchlist price threshold; no cause has been verified."
+        )
+        message += (
+            "\\n\\n📰 AI NEWS ANALYSIS\\n"
+            f"{ai_placeholder}"
+        )
+
+        try:
+            telegram_message_id = send_telegram_message(message)
+        except Exception:
+            logging.exception(
+                "Telegram delivery failed for %s (%s); alert not recorded.",
+                stock_name,
+                stock
             )
-            already_sent.add((stock, level))
+            continue
 
         alerts_sent += 1
-
         logging.info(
-            "Alert sent for %s at %s",
+            "Telegram delivery confirmed for %s (%s) at %.2f%%",
+            stock_name,
             stock,
             price_change
         )
 
-    
+        # Persist each threshold after Telegram has confirmed delivery,
+        # before any optional/slow AI calls are made.
+        for _, level in new_levels:
+            try:
+                record_alert(
+                    today,
+                    stock,
+                    level,
+                    price_change
+                )
+                already_sent.add((stock, level))
+            except Exception:
+                logging.exception(
+                    "Telegram was delivered for %s (%s), but Alert_Log "
+                    "recording failed for threshold %s.",
+                    stock_name,
+                    stock,
+                    level
+                )
+
+        pending_ai_updates.append({
+            "message_id": telegram_message_id,
+            "message": message,
+            "ai_placeholder": ai_placeholder,
+            "stock_name": stock_name,
+            "stock": stock,
+            "company_name": company_name,
+            "aliases": aliases,
+            "price_change": price_change,
+            "news_items": (alert_news or []) + tavily_news
+        })
+
+    # All eligible price alerts have now been sent. Enrich them with AI
+    # independently; a slow or failed provider cannot block any alert.
+    for alert in pending_ai_updates:
+        try:
+            drop_analysis = analyze_stock_drop(
+                alert["stock_name"],
+                alert["stock"],
+                alert["company_name"],
+                alert["aliases"],
+                alert["price_change"],
+                alert["news_items"]
+            )
+        except Exception:
+            logging.exception(
+                "AI analysis raised an unexpected error for %s (%s); "
+                "the delivered Telegram alert will remain valid.",
+                alert["stock_name"],
+                alert["stock"]
+            )
+            drop_analysis = (
+                "AI analysis unavailable. The alert is based on the "
+                "Watchlist threshold; no cause has been verified."
+            )
+
+        if not isinstance(drop_analysis, str) or not drop_analysis.strip():
+            logging.warning(
+                "AI analysis returned no usable text for %s (%s).",
+                alert["stock_name"],
+                alert["stock"]
+            )
+            drop_analysis = (
+                "AI analysis unavailable. The alert is based on the "
+                "Watchlist threshold; no cause has been verified."
+            )
+
+        updated_message = alert["message"].replace(
+            alert["ai_placeholder"],
+            drop_analysis.strip(),
+            1
+        )
+
+        try:
+            edit_telegram_message(
+                alert["message_id"],
+                updated_message
+            )
+            logging.info(
+                "Telegram alert updated with AI analysis for %s (%s).",
+                alert["stock_name"],
+                alert["stock"]
+            )
+        except Exception:
+            logging.exception(
+                "AI analysis could not be added to the existing Telegram "
+                "alert for %s (%s). The original price alert was already "
+                "delivered.",
+                alert["stock_name"],
+                alert["stock"]
+            )
+
     logging.info(
         "Agent completed. Notifications sent: %s",
         alerts_sent
