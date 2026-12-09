@@ -2,10 +2,6 @@
 name: Indian Stock Intelligence
 
 on:
-  # Temporary one-off Watchlist validation branch; not enabled on main.
-  push:
-    branches:
-      - test/watchlist-retest-20261209
   workflow_dispatch:
     inputs:
       run_mode:
