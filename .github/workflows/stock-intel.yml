@@ -2,6 +2,10 @@
 name: Indian Stock Intelligence
 
 on:
+  # Temporary one-off run to validate the committed alert flow on live Watchlist data.
+  push:
+    branches:
+      - test/watchlist-telegram-guarantee-20261209
   workflow_dispatch:
     inputs:
       run_mode:
