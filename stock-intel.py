@@ -777,7 +777,10 @@ def search_tavily_stock_news(
             stock_code,
             error
         )
-        AI_RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
+        return []
+
+
+AI_RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
 AI_MAX_RETRY_ATTEMPTS = 3
 AI_MAX_RETRY_DELAY_SECONDS = 8
 
@@ -941,9 +944,6 @@ def _call_openai_compatible_provider(
         return result
 
     return _call_ai_with_retries(provider_name, make_request)
-
-
-return []
 
 
 def analyze_stock_drop(
