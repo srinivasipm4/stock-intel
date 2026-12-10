@@ -125,3 +125,55 @@ jobs:
               assert not remaining, "Temporary test row was not removed."
               print("Temporary Daily_Batch_Log validation row cleaned up.")
           PY
+
+      - name: Remove only the malformed markdown separator row
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os, gspread
+          from google.oauth2.service_account import Credentials
+
+          credentials = Credentials.from_service_account_info(
+              json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),
+              scopes=["https://www.googleapis.com/auth/spreadsheets"]
+          )
+          spreadsheet = gspread.authorize(credentials).open_by_key(
+              "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+          )
+          sheet = spreadsheet.worksheet("Daily_Batch_Log")
+          rows = sheet.get_all_values()
+          if len(rows) > 1:
+              row = rows[1]
+              first = str(row[0] if row else "").strip()
+              rest_blank = all(not str(value).strip() for value in row[1:])
+              markdown_separator = (
+                  bool(first)
+                  and first.replace("|", "").strip() == ""
+              )
+              if markdown_separator and rest_blank:
+                  sheet.delete_rows(2)
+                  print("Removed the stray Markdown separator from row 2.")
+              else:
+                  print("Row 2 is not a Markdown separator; left unchanged.")
+          else:
+              print("No extra rows to clean.")
+          PY
+
+      - name: Run the corrected Daily MainWatchlist batch
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MARKETAUX_API_KEY: ${{ secrets.MARKETAUX_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TEJ_API_KEY: ${{ secrets.TEJ_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DAILY_BATCH_RUN: "true"
+        run: python stock-intel.py
