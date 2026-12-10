@@ -1,0 +1,122 @@
+name: Temporary Daily Progress Helpers Validation
+
+on:
+  push:
+    branches:
+      - test/daily-progress-fix-20261210
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compile Python
+        run: python -m py_compile stock-intel.py
+
+      - name: Validate Daily_Batch_Log read, append, update and cleanup
+        env:
+          TELEGRAM_BOT_TOKEN: "test-only-not-used"
+          TELEGRAM_CHAT_ID: "test-only-not-used"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          ALERT_API_SECRET: "test-only-not-used"
+          ALERT_WEB_APP_URL: "https://example.invalid/not-called"
+        run: |
+          python - <<'PY'
+          import importlib.util
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          spec = importlib.util.spec_from_file_location("stock_intel", "stock-intel.py")
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+
+          spreadsheet = module.connect_to_spreadsheet()
+          worksheet, columns = module._get_daily_batch_log_worksheet(spreadsheet)
+          records_before = module.get_all_daily_batch_progress(spreadsheet)
+          today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+          today_records = module.get_daily_batch_progress(today, records=records_before)
+          latest = module.get_latest_daily_batch_progress(records=records_before)
+
+          test_date = "2099-01-01"
+          test_code = "__TEST_DAILY_BATCH_PROGRESS__"
+          test_name = "Temporary validation row"
+          appended_row = None
+
+          try:
+              result = module.save_daily_batch_progress(
+                  test_date, test_code, test_name, 0.0, "NORMAL", "TEST_CREATED",
+                  analysis="temporary test only",
+                  news_fingerprint="test-fingerprint",
+                  spreadsheet=spreadsheet
+              )
+              assert result["success"] is True
+              assert result["updated"] is False
+
+              after_create = module.get_all_daily_batch_progress(spreadsheet)
+              created = [
+                  row for row in after_create
+                  if row["runDate"] == test_date and row["stockCode"] == test_code
+              ]
+              assert len(created) == 1
+              assert created[0]["status"] == "TEST_CREATED"
+
+              result = module.save_daily_batch_progress(
+                  test_date, test_code, test_name, 0.0, "NORMAL", "TEST_UPDATED",
+                  telegram_sent_at="2099-01-01T00:00:00+05:30",
+                  spreadsheet=spreadsheet
+              )
+              assert result["success"] is True
+              assert result["updated"] is True
+
+              after_update = module.get_all_daily_batch_progress(spreadsheet)
+              updated = [
+                  row for row in after_update
+                  if row["runDate"] == test_date and row["stockCode"] == test_code
+              ]
+              assert len(updated) == 1
+              assert updated[0]["status"] == "TEST_UPDATED"
+              assert updated[0]["analysis"] == "temporary test only"
+              assert updated[0]["newsFingerprint"] == "test-fingerprint"
+
+              rows = worksheet.get_all_values()
+              for row_number, row in enumerate(rows[1:], start=2):
+                  date_index = columns["rundate"]
+                  code_index = columns["stockcode"]
+                  row_date = module._normalise_daily_log_date(row[date_index]) if date_index < len(row) else ""
+                  row_code = str(row[code_index]).strip() if code_index < len(row) else ""
+                  if row_date == test_date and row_code == test_code:
+                      appended_row = row_number
+                      break
+              assert appended_row is not None
+              print(f"Direct log read passed: {len(records_before)} pre-existing records.")
+              print(f"Today's records: {len(today_records)}; latest-per-stock: {len(latest)}.")
+              print("Daily_Batch_Log append/update checks passed.")
+          finally:
+              rows = worksheet.get_all_values()
+              test_rows = []
+              for row_number, row in enumerate(rows[1:], start=2):
+                  date_index = columns["rundate"]
+                  code_index = columns["stockcode"]
+                  row_date = module._normalise_daily_log_date(row[date_index]) if date_index < len(row) else ""
+                  row_code = str(row[code_index]).strip() if code_index < len(row) else ""
+                  if row_date == test_date and row_code == test_code:
+                      test_rows.append(row_number)
+              for row_number in reversed(test_rows):
+                  worksheet.delete_rows(row_number)
+              remaining = [
+                  row for row in module.get_all_daily_batch_progress(spreadsheet)
+                  if row["runDate"] == test_date and row["stockCode"] == test_code
+              ]
+              assert not remaining, "Temporary test row was not removed."
+              print("Temporary Daily_Batch_Log validation row cleaned up.")
+          PY
