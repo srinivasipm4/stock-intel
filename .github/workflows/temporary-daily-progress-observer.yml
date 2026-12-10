@@ -1,0 +1,50 @@
+name: Temporary Daily Progress Observer
+
+on:
+  push:
+    branches:
+      - test/daily-progress-observe-20261210
+
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Read daily progress summary
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from collections import Counter
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+
+          creds = Credentials.from_service_account_info(
+              json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),
+              scopes=["https://www.googleapis.com/auth/spreadsheets"]
+          )
+          ss = gspread.authorize(creds).open_by_key(
+              "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+          )
+          rows = ss.worksheet("Daily_Batch_Log").get_all_values()
+          today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+          todays = [r for r in rows[1:] if r and str(r[0]).strip()[:10] == today]
+          statuses = Counter(str(r[5]).strip() for r in todays if len(r) > 5)
+          print(f"Today's saved records: {len(todays)}")
+          print(f"Statuses: {dict(statuses)}")
+          print(f"Rows with error text: {sum(1 for r in todays if len(r) > 9 and str(r[9]).strip())}")
+          print("Read-only progress observation completed.")
+          PY
