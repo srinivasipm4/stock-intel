@@ -2505,6 +2505,7 @@ def run_daily_mainwatchlist_batch():
                 name, code, company, aliases,
                 weekly_change, matched_news
             )
+            analysis = clean_stock_analysis_output(analysis)
 
             if not analysis or "AI analysis unavailable" in analysis:
                 raise RuntimeError("AI analysis failed")
