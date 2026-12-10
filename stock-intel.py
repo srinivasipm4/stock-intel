@@ -25,6 +25,7 @@ WATCHLIST_TAB = "Watchlist"
 MAIN_WATCHLIST_TAB = "MainWatchlist"
 VOLUME_TAB = "Volume_History"
 ALERT_LOG_TAB = "Alert_Log"
+DAILY_BATCH_LOG_TAB = "Daily_Batch_Log"
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
@@ -1760,50 +1761,153 @@ def record_news_sentiment(article, sentiment, sentiment_score):
     )
 
 
-def get_daily_batch_progress(run_date):
-    response = requests.post(
-        ALERT_WEB_APP_URL,
-        json={
-            "secret": ALERT_API_SECRET,
-            "type": "daily_batch_get",
-            "runDate": run_date
-        },
-        timeout=30,
-        allow_redirects=True
-    )
+def _normalise_daily_log_date(value):
+    """Convert supported Google Sheets date representations to YYYY-MM-DD."""
+    if isinstance(value, datetime):
+        parsed = value
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(IST)
+        return parsed.strftime("%Y-%m-%d")
 
-    response.raise_for_status()
+    text = str(value or "").strip()
+    if not text:
+        return ""
 
-    result = response.json()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return text
 
-    if not result.get("success"):
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(IST)
+        return parsed.strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError):
+        pass
+
+    for date_format in (
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%Y/%m/%d",
+        "%m/%d/%Y",
+        "%m-%d-%Y"
+    ):
+        try:
+            return datetime.strptime(text, date_format).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+
+    return text[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", text) else ""
+
+
+def _get_daily_batch_log_worksheet(spreadsheet):
+    """Return the progress tab after validating its expected 11-column schema."""
+    worksheet = spreadsheet.worksheet(DAILY_BATCH_LOG_TAB)
+    headers = [
+        re.sub(r"[^a-z0-9]", "", str(value).lower())
+        for value in worksheet.row_values(1)
+    ]
+    expected = [
+        "rundate",
+        "stockcode",
+        "stockname",
+        "weeklychange",
+        "priority",
+        "status",
+        "analysis",
+        "telegramsentat",
+        "updatedat",
+        "error",
+        "newsfingerprint"
+    ]
+    missing = [column for column in expected if column not in headers]
+    if missing:
         raise RuntimeError(
-            f"Could not retrieve daily batch progress: {result}"
+            "Daily_Batch_Log is missing required column(s): "
+            + ", ".join(missing)
         )
+    return worksheet, {name: headers.index(name) for name in expected}
 
-    return result.get("records", [])
 
-def get_latest_daily_batch_progress():
-    response = requests.post(
-        ALERT_WEB_APP_URL,
-        json={
-            "secret": ALERT_API_SECRET,
-            "type": "daily_batch_get_latest"
-        },
-        timeout=30,
-        allow_redirects=True
+def get_all_daily_batch_progress(spreadsheet):
+    """Read all progress rows directly from Google Sheets via gspread."""
+    worksheet, column = _get_daily_batch_log_worksheet(spreadsheet)
+    rows = worksheet.get_all_values()
+    records = []
+
+    for sheet_row_number, row in enumerate(rows[1:], start=2):
+        if not row or not any(str(value).strip() for value in row):
+            continue
+
+        def cell(name):
+            index = column[name]
+            return row[index] if index < len(row) else ""
+
+        run_date = _normalise_daily_log_date(cell("rundate"))
+        stock_code = str(cell("stockcode") or "").strip()
+        if not run_date or not stock_code:
+            logging.warning(
+                "Ignoring malformed Daily_Batch_Log row %s.",
+                sheet_row_number
+            )
+            continue
+
+        records.append({
+            "runDate": run_date,
+            "stockCode": stock_code,
+            "stockName": str(cell("stockname") or "").strip(),
+            "weeklyChange": cell("weeklychange"),
+            "priority": str(cell("priority") or "").strip(),
+            "status": str(cell("status") or "").strip(),
+            "analysis": str(cell("analysis") or ""),
+            "telegramSentAt": cell("telegramsentat"),
+            "updatedAt": cell("updatedat"),
+            "error": str(cell("error") or ""),
+            "newsFingerprint": str(cell("newsfingerprint") or "")
+        })
+
+    logging.info(
+        "Read %s saved progress records from %s.",
+        len(records),
+        DAILY_BATCH_LOG_TAB
     )
+    return records
 
-    response.raise_for_status()
 
-    result = response.json()
+def get_daily_batch_progress(run_date, spreadsheet=None, records=None):
+    """Get progress for one run date directly from Daily_Batch_Log."""
+    if records is None:
+        spreadsheet = spreadsheet or connect_to_spreadsheet()
+        records = get_all_daily_batch_progress(spreadsheet)
 
-    if not result.get("success"):
-        raise RuntimeError(
-            f"Could not retrieve latest daily batch progress: {result}"
+    target_date = _normalise_daily_log_date(run_date)
+    return [
+        row for row in records
+        if _normalise_daily_log_date(row.get("runDate")) == target_date
+    ]
+
+
+def get_latest_daily_batch_progress(spreadsheet=None, records=None):
+    """Get the latest saved record for each stock, without Apps Script."""
+    if records is None:
+        spreadsheet = spreadsheet or connect_to_spreadsheet()
+        records = get_all_daily_batch_progress(spreadsheet)
+
+    latest_by_code = {}
+    for row in records:
+        stock_code = str(row.get("stockCode", "")).strip()
+        if not stock_code:
+            continue
+        current = latest_by_code.get(stock_code)
+        row_date = _normalise_daily_log_date(row.get("runDate"))
+        current_date = (
+            _normalise_daily_log_date(current.get("runDate"))
+            if current else ""
         )
+        if current is None or row_date >= current_date:
+            latest_by_code[stock_code] = row
 
-    return result.get("records", [])
+    return list(latest_by_code.values())
+
 
 def save_daily_batch_progress(
     run_date,
@@ -1815,46 +1919,105 @@ def save_daily_batch_progress(
     analysis=None,
     telegram_sent_at=None,
     error="",
-    news_fingerprint=None
+    news_fingerprint=None,
+    spreadsheet=None
 ):
-    payload = {
-        "secret": ALERT_API_SECRET,
-        "type": "daily_batch_save",
-        "runDate": run_date,
-        "stockCode": stock_code,
-        "stockName": stock_name,
-        "weeklyChange": weekly_change,
-        "priority": priority,
-        "status": status,
-        "error": error
+    """Upsert a stock's daily progress directly into Google Sheets."""
+    if not _normalise_daily_log_date(run_date):
+        raise ValueError("Invalid Daily_Batch_Log run date.")
+    if not str(stock_code or "").strip():
+        raise ValueError("Daily_Batch_Log stock code cannot be empty.")
+    if not str(status or "").strip():
+        raise ValueError("Daily_Batch_Log status cannot be empty.")
+
+    spreadsheet = spreadsheet or connect_to_spreadsheet()
+    worksheet, column = _get_daily_batch_log_worksheet(spreadsheet)
+    values = worksheet.get_all_values()
+
+    target_row = None
+    existing = [""] * 11
+    target_date = _normalise_daily_log_date(run_date)
+    target_code = str(stock_code).strip()
+
+    for row_number, row in enumerate(values[1:], start=2):
+        date_index = column["rundate"]
+        code_index = column["stockcode"]
+        row_date = (
+            _normalise_daily_log_date(row[date_index])
+            if date_index < len(row) else ""
+        )
+        row_code = (
+            str(row[code_index] or "").strip()
+            if code_index < len(row) else ""
+        )
+        if row_date == target_date and row_code == target_code:
+            target_row = row_number
+            existing = (row + [""] * 11)[:11]
+            break
+
+    def old_value(name):
+        index = column[name]
+        return existing[index] if index < len(existing) else ""
+
+    record = {
+        "rundate": target_date,
+        "stockcode": target_code,
+        "stockname": str(stock_name or old_value("stockname") or ""),
+        "weeklychange": (
+            weekly_change
+            if weekly_change is not None
+            else old_value("weeklychange")
+        ),
+        "priority": str(priority or old_value("priority") or ""),
+        "status": str(status).strip(),
+        "analysis": (
+            str(analysis)
+            if analysis is not None
+            else str(old_value("analysis") or "")
+        ),
+        "telegramsentat": (
+            telegram_sent_at
+            if telegram_sent_at is not None
+            else old_value("telegramsentat")
+        ),
+        "updatedat": datetime.now(IST).isoformat(),
+        "error": str(error or ""),
+        "newsfingerprint": (
+            str(news_fingerprint)
+            if news_fingerprint is not None
+            else str(old_value("newsfingerprint") or "")
+        )
     }
 
-    if analysis is not None:
-        payload["analysis"] = analysis
+    row_values = [""] * 11
+    for name, value in record.items():
+        row_values[column[name]] = value
 
-    if telegram_sent_at is not None:
-        payload["telegramSentAt"] = telegram_sent_at
+    if target_row is None:
+        worksheet.append_row(row_values, value_input_option="RAW")
+        action = "appended"
+    else:
+        worksheet.update(
+            range_name=f"A{target_row}:K{target_row}",
+            values=[row_values],
+            value_input_option="RAW"
+        )
+        action = "updated"
 
-    if news_fingerprint is not None:
-        payload["newsFingerprint"] = news_fingerprint
-
-    response = requests.post(
-        ALERT_WEB_APP_URL,
-        json=payload,
-        timeout=30,
-        allow_redirects=True
+    logging.info(
+        "Daily batch progress %s: %s (%s) -> %s.",
+        action,
+        stock_name,
+        target_code,
+        status
     )
 
-    response.raise_for_status()
-
-    result = response.json()
-
-    if not result.get("success"):
-        raise RuntimeError(
-            f"Daily batch save rejected: {result}"
-        )
-
-    return result
+    return {
+        "success": True,
+        "updated": target_row is not None,
+        "stockCode": target_code,
+        "status": status
+    }
 
 
 
@@ -2228,14 +2391,23 @@ def run_daily_mainwatchlist_batch():
     # Collect news once for all 193 stocks.
     daily_news = collect_daily_batch_news()
 
-    # Load previous fingerprints and today's progress.
-    latest_records = get_latest_daily_batch_progress()
+    # Load previous fingerprints and today's progress directly from Sheets.
+    progress_records = get_all_daily_batch_progress(spreadsheet)
+    latest_records = get_latest_daily_batch_progress(records=progress_records)
     previous_by_code = {
         str(row.get("stockCode", "")).strip(): row
         for row in latest_records
     }
 
-    today_records = get_daily_batch_progress(run_date)
+    today_records = get_daily_batch_progress(
+        run_date,
+        records=progress_records
+    )
+    logging.info(
+        "Daily progress loaded: today=%s, latest-per-stock=%s",
+        len(today_records),
+        len(latest_records)
+    )
     today_by_code = {
         str(row.get("stockCode", "")).strip(): row
         for row in today_records
@@ -2294,7 +2466,8 @@ def run_daily_mainwatchlist_batch():
                     priority, "TELEGRAM_SENT",
                     analysis=analysis,
                     telegram_sent_at=telegram_sent_at,
-                    news_fingerprint=today_record.get("newsFingerprint", "")
+                    news_fingerprint=today_record.get("newsFingerprint", ""),
+                    spreadsheet=spreadsheet
                 )
 
                 completed += 1
@@ -2307,7 +2480,8 @@ def run_daily_mainwatchlist_batch():
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
                     priority, "NO_RELEVANT_NEWS",
-                    news_fingerprint=""
+                    news_fingerprint="",
+                    spreadsheet=spreadsheet
                 )
                 skipped += 1
                 continue
@@ -2321,7 +2495,8 @@ def run_daily_mainwatchlist_batch():
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
                     priority, "UNCHANGED",
-                    news_fingerprint=fingerprint
+                    news_fingerprint=fingerprint,
+                    spreadsheet=spreadsheet
                 )
                 skipped += 1
                 continue
@@ -2339,7 +2514,8 @@ def run_daily_mainwatchlist_batch():
                 run_date, code, name, weekly_change,
                 priority, "ANALYSED",
                 analysis=analysis,
-                news_fingerprint=fingerprint
+                news_fingerprint=fingerprint,
+                spreadsheet=spreadsheet
             )
             analysis_saved = True
 
@@ -2361,7 +2537,8 @@ def run_daily_mainwatchlist_batch():
                 priority, "TELEGRAM_SENT",
                 analysis=analysis,
                 telegram_sent_at=telegram_sent_at,
-                news_fingerprint=fingerprint
+                news_fingerprint=fingerprint,
+                spreadsheet=spreadsheet
             )
 
             completed += 1
@@ -2387,7 +2564,8 @@ def run_daily_mainwatchlist_batch():
                     run_date, code, name, weekly_change,
                     priority, failure_status,
                     telegram_sent_at=telegram_sent_at,
-                    error=str(error)
+                    error=str(error),
+                    spreadsheet=spreadsheet
                 )
             except Exception as save_error:
                 logging.exception(
