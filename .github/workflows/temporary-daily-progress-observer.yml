@@ -43,9 +43,24 @@ jobs:
           today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
           todays = [r for r in rows[1:] if r and str(r[0]).strip()[:10] == today]
           statuses = Counter(str(r[5]).strip() for r in todays if len(r) > 5)
+          keys = [(str(r[0]).strip()[:10], str(r[1]).strip()) for r in todays if len(r) > 1]
+          duplicate_keys = [key for key, count in Counter(keys).items() if count > 1]
+          missing_telegram_time = [
+              str(r[1]).strip() for r in todays
+              if len(r) > 5 and str(r[5]).strip() == "TELEGRAM_SENT"
+              and (len(r) < 8 or not str(r[7]).strip())
+          ]
+          missing_analysis = [
+              str(r[1]).strip() for r in todays
+              if len(r) > 5 and str(r[5]).strip() == "TELEGRAM_SENT"
+              and (len(r) < 7 or not str(r[6]).strip())
+          ]
           print(f"Today's saved records: {len(todays)}")
           print(f"Statuses: {dict(statuses)}")
           print(f"Rows with error text: {sum(1 for r in todays if len(r) > 9 and str(r[9]).strip())}")
+          print(f"Duplicate (date, stock) keys: {len(duplicate_keys)}")
+          print(f"TELEGRAM_SENT rows missing sent timestamp: {missing_telegram_time[:10]}")
+          print(f"TELEGRAM_SENT rows missing analysis: {missing_analysis[:10]}")
           for row in todays:
               print(
                   f"STOCK_PROGRESS | {str(row[1]).strip()} | "
@@ -68,5 +83,5 @@ jobs:
           print(f"MainWatchlist rows: {len(main)}")
           print(f"Invalid Weekly % Change values: {len(invalid_weekly)}")
           print(f"Invalid values sample: {invalid_weekly[:12]}")
-          print("Read-only progress observation completed (poll 15).")
+          print("Read-only progress observation completed (poll 16).")
           PY
