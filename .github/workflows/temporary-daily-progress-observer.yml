@@ -46,5 +46,5 @@ jobs:
           print(f"Today's saved records: {len(todays)}")
           print(f"Statuses: {dict(statuses)}")
           print(f"Rows with error text: {sum(1 for r in todays if len(r) > 9 and str(r[9]).strip())}")
-          print("Read-only progress observation completed.")
+          print("Read-only progress observation completed (poll 2).")
           PY
