@@ -42,6 +42,11 @@ jobs:
 
           spreadsheet = module.connect_to_spreadsheet()
           worksheet, columns = module._get_daily_batch_log_worksheet(spreadsheet)
+          raw_rows = worksheet.get_all_values()
+          if len(raw_rows) > 1:
+              row2 = raw_rows[1]
+              print(f"Existing row 2 shape: cells={len(row2)}, non-empty columns={[i + 1 for i, v in enumerate(row2) if str(v).strip()]}")
+              print(f"Existing row 2 values lengths: {[len(str(v)) for v in row2[:11]]}")
           records_before = module.get_all_daily_batch_progress(spreadsheet)
           today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
           today_records = module.get_daily_batch_progress(today, records=records_before)
