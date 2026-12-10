@@ -1,0 +1,87 @@
+name: Temporary Daily Log Read Check
+
+on:
+  push:
+    branches:
+      - test/daily-log-read-20261210
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Read Google Sheets tabs using service account
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from collections import Counter
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import gspread
+          from google.oauth2.service_account import Credentials
+
+          sheet_id = "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+          credentials_info = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+          credentials = Credentials.from_service_account_info(
+              credentials_info,
+              scopes=["https://www.googleapis.com/auth/spreadsheets"]
+          )
+          spreadsheet = gspread.authorize(credentials).open_by_key(sheet_id)
+
+          names = {ws.title for ws in spreadsheet.worksheets()}
+          required_tabs = {"MainWatchlist", "Daily_Batch_Log"}
+          missing = required_tabs - names
+          if missing:
+              raise RuntimeError(f"Missing required sheet tabs: {sorted(missing)}")
+
+          daily = spreadsheet.worksheet("Daily_Batch_Log")
+          rows = daily.get_all_values()
+          if not rows:
+              raise RuntimeError("Daily_Batch_Log is empty; expected header row.")
+
+          expected = [
+              "runDate", "stockCode", "stockName", "weeklyChange", "priority",
+              "status", "analysis", "telegramSentAt", "updatedAt", "error",
+              "newsFingerprint"
+          ]
+          headers = [str(value).strip() for value in rows[0]]
+          if len(headers) < 11:
+              raise RuntimeError(
+                  f"Daily_Batch_Log has {len(headers)} columns; expected 11."
+              )
+
+          today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+          todays = [row for row in rows[1:] if row and str(row[0]).strip()[:10] == today]
+          statuses = Counter(
+              str(row[5]).strip() for row in todays if len(row) > 5
+          )
+
+          main = spreadsheet.worksheet("MainWatchlist").get_all_records()
+          missing_weekly = [
+              str(row.get("CODE") or row.get("STOCK") or "Unknown")
+              for row in main
+              if row.get("Weekly % Change") in (None, "")
+          ]
+
+          print(f"MainWatchlist rows: {len(main)}")
+          print(f"Daily_Batch_Log rows: {len(rows) - 1}")
+          print(f"Daily_Batch_Log headers: {headers[:11]}")
+          print(f"Today's Daily_Batch_Log records ({today}): {len(todays)}")
+          print(f"Today's statuses: {dict(statuses)}")
+          print(f"Missing Weekly % Change values: {len(missing_weekly)}")
+          print(f"Missing-value rows: {missing_weekly[:10]}")
+          print("Google Sheets direct read check passed.")
+          PY
