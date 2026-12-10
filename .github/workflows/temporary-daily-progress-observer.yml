@@ -52,5 +52,21 @@ jobs:
                   f"{str(row[2]).strip()} | {str(row[5]).strip()} | "
                   f"error={bool(len(row) > 9 and str(row[9]).strip())}"
               )
-          print("Read-only progress observation completed (poll 3).")
+          main = ss.worksheet("MainWatchlist").get_all_records()
+          invalid_weekly = []
+          for row in main:
+              value = str(row.get("Weekly % Change") or "").strip().replace("%", "").replace(",", "").replace("−", "-")
+              try:
+                  number = float(value)
+                  if -1 < number < 1 and "%" not in str(row.get("Weekly % Change") or ""):
+                      number *= 100
+              except (TypeError, ValueError):
+                  invalid_weekly.append({
+                      "code": str(row.get("CODE") or row.get("STOCK") or "Unknown"),
+                      "value": str(row.get("Weekly % Change") or "")
+                  })
+          print(f"MainWatchlist rows: {len(main)}")
+          print(f"Invalid Weekly % Change values: {len(invalid_weekly)}")
+          print(f"Invalid values sample: {invalid_weekly[:12]}")
+          print("Read-only progress observation completed (poll 4).")
           PY
