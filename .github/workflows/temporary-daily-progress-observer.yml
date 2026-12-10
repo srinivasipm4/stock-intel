@@ -68,5 +68,5 @@ jobs:
           print(f"MainWatchlist rows: {len(main)}")
           print(f"Invalid Weekly % Change values: {len(invalid_weekly)}")
           print(f"Invalid values sample: {invalid_weekly[:12]}")
-          print("Read-only progress observation completed (poll 4).")
+          print("Read-only progress observation completed (poll 5).")
           PY
