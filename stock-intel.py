@@ -2438,9 +2438,25 @@ def run_daily_mainwatchlist_batch():
 
         previous = previous_by_code.get(code, {})
         previous_change = parse_percentage(previous.get("weeklyChange"))
+        previous_date = _normalise_daily_log_date(previous.get("runDate"))
+        try:
+            previous_is_recent = bool(previous_date) and (
+                datetime.strptime(run_date, "%Y-%m-%d").date()
+                - datetime.strptime(previous_date, "%Y-%m-%d").date()
+            ).days <= 7
+        except ValueError:
+            previous_is_recent = False
+
+        # A recent prior reading below -20% means the stock was already
+        # beyond the threshold; an older/missing reading cannot suppress
+        # a fresh crossing alert.
         crossed_weekly_threshold = (
             weekly_change <= -20.0
-            and (previous_change is None or previous_change > -20.0)
+            and not (
+                previous_is_recent
+                and previous_change is not None
+                and previous_change <= -20.0
+            )
         )
 
         today_record = today_by_code.get(code, {})
