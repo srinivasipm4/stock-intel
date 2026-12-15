@@ -16,8 +16,6 @@ on:
      # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
 
-    # Daily MainWatchlist batch, 7:07 AM IST (01:37 UTC)
-    - cron: "37 1 * * *"
 jobs:
   monitor:
     runs-on: ubuntu-latest
