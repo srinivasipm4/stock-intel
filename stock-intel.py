@@ -2377,44 +2377,52 @@ def create_news_fingerprint(news_items):
 
 
 def run_daily_mainwatchlist_batch():
-    """Process MainWatchlist once, prioritising weekly declines."""
+    """Update every MainWatchlist stock daily; Telegram only on a -20% weekly crossing."""
 
     run_date = datetime.now(IST).strftime("%Y-%m-%d")
-
     logging.info("Starting daily MainWatchlist batch: %s", run_date)
 
     spreadsheet = connect_to_spreadsheet()
     stocks = prioritise_main_watchlist_stocks(
         get_main_watchlist_stocks(spreadsheet)
     )
-
-    # Collect news once for all 193 stocks.
     daily_news = collect_daily_batch_news()
 
-    # Load previous fingerprints and today's progress directly from Sheets.
+    # Reuse existing sheet data. Daily_Batch_Log is the per-stock daily record;
+    # News_History prevents repeated sentiment work; Volume_History enriches alerts.
     progress_records = get_all_daily_batch_progress(spreadsheet)
-    latest_records = get_latest_daily_batch_progress(records=progress_records)
+    prior_records = [
+        row for row in progress_records
+        if _normalise_daily_log_date(row.get("runDate")) < run_date
+    ]
     previous_by_code = {
         str(row.get("stockCode", "")).strip(): row
-        for row in latest_records
+        for row in get_latest_daily_batch_progress(records=prior_records)
     }
-
-    today_records = get_daily_batch_progress(
-        run_date,
-        records=progress_records
-    )
-    logging.info(
-        "Daily progress loaded: today=%s, latest-per-stock=%s",
-        len(today_records),
-        len(latest_records)
-    )
     today_by_code = {
         str(row.get("stockCode", "")).strip(): row
-        for row in today_records
+        for row in get_daily_batch_progress(run_date, records=progress_records)
     }
 
-    completed = 0
+    volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
+    news_history_rows = spreadsheet.worksheet("News_History").get_all_values()
+    analysed_article_urls = {
+        str(row[4]).strip()
+        for row in news_history_rows[1:]
+        if (
+            len(row) >= 13
+            and str(row[4]).strip()
+            and str(row[10]).strip()
+            and str(row[11]).strip()
+            and str(row[12]).strip()
+        )
+    }
+
+    # Archive each selected article once, with all matched MainWatchlist stocks.
+    articles_to_archive = {}
+    processed = 0
     skipped = 0
+    sent = 0
     failed = 0
 
     for stock in stocks:
@@ -2423,143 +2431,150 @@ def run_daily_mainwatchlist_batch():
         company = str(stock.get("COMPANY", "")).strip()
         aliases = str(stock.get("ALIASES", "")).strip()
         weekly_change = stock["_weekly_change_parsed"]
-        priority = "PRIORITY" if weekly_change <= -20 else "NORMAL"
+        priority = "PRIORITY" if weekly_change <= -20.0 else "NORMAL"
 
         if not code:
+            continue
+
+        previous = previous_by_code.get(code, {})
+        previous_change = parse_percentage(previous.get("weeklyChange"))
+        crossed_weekly_threshold = (
+            weekly_change <= -20.0
+            and (previous_change is None or previous_change > -20.0)
+        )
+
+        today_record = today_by_code.get(code, {})
+        if today_record.get("status") == "TELEGRAM_SENT":
+            skipped += 1
             continue
 
         analysis_saved = False
         telegram_sent = False
         telegram_sent_at = None
+        fingerprint = ""
         try:
-            # Resume safely if analysis was saved but Telegram was not sent.
-            today_record = today_by_code.get(code, {})
-
-            if today_record.get("status") in (
-                "TELEGRAM_SENT", "UNCHANGED", "NO_RELEVANT_NEWS"
-            ):
-                skipped += 1
-                continue
-
+            # If this day's analysis already exists, resume without re-running AI.
             if (
-                today_record.get("status") == "ANALYSED"
+                today_record.get("status") in ("ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS")
                 and today_record.get("analysis")
             ):
                 analysis = today_record["analysis"]
+                fingerprint = str(today_record.get("newsFingerprint", "")).strip()
                 analysis_saved = True
+            else:
+                matched_news = get_daily_stock_news(stock, daily_news)
+                fingerprint = create_news_fingerprint(matched_news)
 
+                # Build News_History archive entries while processing every stock.
+                for article in matched_news:
+                    article_url = str(article.get("link", "")).strip()
+                    if not article_url.startswith(("https://", "http://")):
+                        continue
+                    if article_url not in articles_to_archive:
+                        articles_to_archive[article_url] = {
+                            **article,
+                            "matched_stock_codes": set(),
+                            "matched_stock_names": set(),
+                            "relevance_score": 1,
+                            "alert_status": "MATCHED"
+                        }
+                    articles_to_archive[article_url]["matched_stock_codes"].add(code)
+                    if name:
+                        articles_to_archive[article_url]["matched_stock_names"].add(name)
+                    if company:
+                        articles_to_archive[article_url]["matched_stock_names"].add(company)
+
+                old_fingerprint = str(
+                    previous.get("newsFingerprint", "")
+                ).strip()
+                previous_analysis = str(previous.get("analysis", "")).strip()
+
+                if fingerprint and fingerprint == old_fingerprint and previous_analysis:
+                    analysis = previous_analysis
+                    status = "UNCHANGED"
+                elif matched_news:
+                    analysis = clean_stock_analysis_output(
+                        analyze_weekly_stock_change(
+                            name, code, company, aliases,
+                            weekly_change, matched_news
+                        )
+                    )
+                    if not analysis or "AI analysis unavailable" in analysis:
+                        raise RuntimeError("AI analysis failed")
+                    status = "ANALYSED"
+                else:
+                    analysis = (
+                        "No relevant company-specific or clearly related sector "
+                        "news was found in the latest scan. The available information "
+                        "does not establish a reason for the price movement."
+                    )
+                    status = "NO_RELEVANT_NEWS"
+
+                # Save a dated record for every stock, including those without news.
+                save_daily_batch_progress(
+                    run_date, code, name, weekly_change,
+                    priority, status,
+                    analysis=analysis,
+                    news_fingerprint=fingerprint,
+                    spreadsheet=spreadsheet
+                )
+                analysis_saved = True
+                today_by_code[code] = {
+                    "status": status,
+                    "analysis": analysis,
+                    "newsFingerprint": fingerprint
+                }
+
+            # Telegram is strictly a threshold-crossing notification, not a daily report.
+            if crossed_weekly_threshold:
+                day_volume_change, average_multiple = calculate_volume_metrics(
+                    volume_rows, code
+                )
                 message = (
-                    "📊 DAILY STOCK INTELLIGENCE\n\n"
+                    "🚨 MAINWATCHLIST WEEKLY DECLINE ALERT\n\n"
                     f"Stock: {name}\n"
                     f"Code: {code}\n"
                     f"Weekly % Change: {weekly_change:.2f}%\n"
-                    f"Priority: {priority}\n\n"
-                    f"📰 AI NEWS ANALYSIS\n{analysis}"
+                    "Threshold crossed: -20% (weekly)\n"
                 )
+                if day_volume_change is not None:
+                    message += (
+                        f"\nVolume vs previous session: {day_volume_change:+.1f}%"
+                    )
+                if average_multiple is not None:
+                    message += (
+                        f"\nVolume vs 20-day average: {average_multiple:.2f}x"
+                    )
+                message += f"\n\n📰 AI NEWS ANALYSIS\n{analysis}"
 
                 send_telegram_message(message)
                 telegram_sent = True
                 telegram_sent_at = datetime.now(IST).isoformat()
-
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
                     priority, "TELEGRAM_SENT",
                     analysis=analysis,
                     telegram_sent_at=telegram_sent_at,
-                    news_fingerprint=today_record.get("newsFingerprint", ""),
-                    spreadsheet=spreadsheet
-                )
-
-                completed += 1
-                continue
-                
-            matched_news = get_daily_stock_news(stock, daily_news)
-            fingerprint = create_news_fingerprint(matched_news)
-
-            if not matched_news:
-                save_daily_batch_progress(
-                    run_date, code, name, weekly_change,
-                    priority, "NO_RELEVANT_NEWS",
-                    news_fingerprint="",
-                    spreadsheet=spreadsheet
-                )
-                skipped += 1
-                continue
-
-            previous = previous_by_code.get(code, {})
-            old_fingerprint = str(
-                previous.get("newsFingerprint", "")
-            ).strip()
-
-            if fingerprint == old_fingerprint and old_fingerprint:
-                save_daily_batch_progress(
-                    run_date, code, name, weekly_change,
-                    priority, "UNCHANGED",
                     news_fingerprint=fingerprint,
                     spreadsheet=spreadsheet
                 )
-                skipped += 1
-                continue
+                sent += 1
+                logging.info(
+                    "MainWatchlist -20%% weekly threshold crossed: Telegram sent for %s (%s), change=%.2f%%",
+                    name, code, weekly_change
+                )
+            else:
+                logging.info(
+                    "MainWatchlist processed without Telegram: %s (%s), weekly change=%.2f%%",
+                    name, code, weekly_change
+                )
 
-            analysis = analyze_weekly_stock_change(
-                name, code, company, aliases,
-                weekly_change, matched_news
-            )
-            analysis = clean_stock_analysis_output(analysis)
-
-            if not analysis or "AI analysis unavailable" in analysis:
-                raise RuntimeError("AI analysis failed")
-
-            # Save analysis before sending Telegram.
-            save_daily_batch_progress(
-                run_date, code, name, weekly_change,
-                priority, "ANALYSED",
-                analysis=analysis,
-                news_fingerprint=fingerprint,
-                spreadsheet=spreadsheet
-            )
-            analysis_saved = True
-
-            message = (
-                "📊 DAILY STOCK INTELLIGENCE\n\n"
-                f"Stock: {name}\n"
-                f"Code: {code}\n"
-                f"Weekly % Change: {weekly_change:.2f}%\n"
-                f"Priority: {priority}\n\n"
-                f"📰 AI NEWS ANALYSIS\n{analysis}"
-            )
-
-            send_telegram_message(message)
-            telegram_sent = True
-            telegram_sent_at = datetime.now(IST).isoformat()
-
-            save_daily_batch_progress(
-                run_date, code, name, weekly_change,
-                priority, "TELEGRAM_SENT",
-                analysis=analysis,
-                telegram_sent_at=telegram_sent_at,
-                news_fingerprint=fingerprint,
-                spreadsheet=spreadsheet
-            )
-
-            completed += 1
-            logging.info(
-                "Daily batch completed: %s (%s)", name, code
-            )
-
+            processed += 1
 
         except Exception as error:
             failed += 1
-            logging.exception(
-                "Daily batch failed for %s (%s)", name, code
-            )
-
-            failure_status = (
-                "TELEGRAM_SENT" if telegram_sent
-                else "ANALYSED" if analysis_saved
-                else "ERROR"
-            )
-
+            logging.exception("Daily MainWatchlist processing failed for %s (%s)", name, code)
+            failure_status = "TELEGRAM_SENT" if telegram_sent else "ANALYSED" if analysis_saved else "ERROR"
             try:
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
@@ -2568,18 +2583,38 @@ def run_daily_mainwatchlist_batch():
                     error=str(error),
                     spreadsheet=spreadsheet
                 )
-            except Exception as save_error:
-                logging.exception(
-                    "Could not save failure status for %s (%s): %s",
-                    name, code, save_error
+            except Exception:
+                logging.exception("Could not save failure status for %s (%s)", name, code)
+
+    # Reuse News_History and the existing sentiment updater; no duplicate tabs.
+    for article in articles_to_archive.values():
+        article["matched_stock_codes"] = ", ".join(sorted(article["matched_stock_codes"]))
+        article["matched_stock_names"] = ", ".join(sorted(article["matched_stock_names"]))
+        article_url = str(article.get("link", "")).strip()
+        try:
+            record_news_article(article)
+        except Exception as error:
+            logging.warning(
+                "Could not archive MainWatchlist article '%s': %s",
+                article.get("title", "Unknown"), error
+            )
+            continue
+
+        if article_url and article_url not in analysed_article_urls:
+            try:
+                sentiment, sentiment_score = analyze_news_sentiment(article)
+                record_news_sentiment(article, sentiment, sentiment_score)
+                analysed_article_urls.add(article_url)
+            except Exception as error:
+                logging.warning(
+                    "Could not analyse MainWatchlist article '%s': %s",
+                    article.get("title", "Unknown"), error
                 )
 
-
     logging.info(
-        "Daily batch finished. Sent=%s Skipped=%s Failed=%s",
-        completed, skipped, failed
+        "Daily MainWatchlist batch finished. Processed=%s Skipped=%s Telegram sent=%s Failed=%s",
+        processed, skipped, sent, failed
     )
-
 
 
 # --------------------------------------------------
