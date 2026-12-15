@@ -15,6 +15,8 @@ on:
   schedule:
      # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
+    # Daily MainWatchlist news and AI analysis; Telegram filtered in Python to new -20% weekly crossings
+    - cron: "37 1 * * *"
 
 jobs:
   monitor:
