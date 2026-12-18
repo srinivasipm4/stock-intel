@@ -2637,7 +2637,30 @@ def run_daily_mainwatchlist_batch():
 # Main alert engine
 # --------------------------------------------------
 
+def is_market_hours(now=None):
+    """Return True only during the regular NSE weekday session (09:15-15:30 IST)."""
+    current = now or datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    current = current.astimezone(IST)
+
+    minutes_since_midnight = current.hour * 60 + current.minute
+    return (
+        current.weekday() < 5
+        and 9 * 60 + 15 <= minutes_since_midnight < 15 * 60 + 30
+    )
+
+
 def run_watchlist_monitor():
+    now_ist = datetime.now(IST)
+    if not is_market_hours(now_ist):
+        logging.info(
+            "Skipping frequent Watchlist monitor outside NSE market hours "
+            "(09:15-15:30 IST). Current IST time: %s",
+            now_ist.isoformat()
+        )
+        return
+
     logging.info("Starting Indian Stock Intelligence Agent")
     if DAILY_BATCH_RUN:
         logging.info("RUN MODE: Daily MainWatchlist batch")
