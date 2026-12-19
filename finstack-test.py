@@ -15,7 +15,7 @@ SYMBOL = "MTARTECH"
 
 
 def summarize(label, result):
-    print(f"\\n===== {label} =====", flush=True)
+    print(f"\n===== {label} =====", flush=True)
     if result is None:
         print("Result: None", flush=True)
         return
@@ -56,11 +56,11 @@ for label, fetcher in tests:
         if result is not None and (not hasattr(result, "empty") or not result.empty):
             successes += 1
     except Exception as exc:
-        print(f"\\n===== {label} FAILED =====", flush=True)
+        print(f"\n===== {label} FAILED =====", flush=True)
         print(f"{type(exc).__name__}: {exc}", flush=True)
         traceback.print_exc(limit=3)
 
-print(f"\\nFINSTACK PILOT COMPLETE: {successes}/{len(tests)} datasets returned non-empty results",
+print(f"\nFINSTACK PILOT COMPLETE: {successes}/{len(tests)} datasets returned non-empty results",
       flush=True)
 if successes == 0:
     sys.exit(1)
