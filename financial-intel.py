@@ -33,6 +33,7 @@ HEADERS = {
     "Referer": "https://www.nseindia.com/",
 }
 TIMEOUT = 30
+NSE_INTEGRATED_API = "https://www.nseindia.com/api/integrated-filing-results"
 
 FEEDS = {
     "NSE Financial Results": "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml",
@@ -60,6 +61,7 @@ def is_financial_candidate(item):
         "NSE Financial Results",
         "NSE Annual Reports",
         "NSE Integrated Filing Financials",
+        "NSE Integrated Filing API",
         "BSE Financial Results",
     }:
         return True
@@ -169,6 +171,76 @@ def extract_items(root, base_url=""):
     return list(unique.values())
 
 
+def collect_nse_integrated_api(session):
+    """Optional structured NSE fallback; endpoint is undocumented and may be unavailable."""
+    params = {
+        "index": "equities",
+        "type": "Integrated Filing- Financials",
+        "symbol": "",
+        "page": 1,
+        "size": 500,
+    }
+    api_headers = {
+        **HEADERS,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.nseindia.com/companies-listing/corporate-integrated-filing",
+    }
+    try:
+        response = session.get(
+            NSE_INTEGRATED_API, params=params, headers=api_headers, timeout=TIMEOUT
+        )
+        response.raise_for_status()
+        payload = response.json()
+        records = payload.get("data", []) if isinstance(payload, dict) else []
+        items = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            symbol = clean(record.get("symbol") or record.get("symbolName"))
+            company = clean(record.get("cmName") or record.get("companyName") or
+                            record.get("company_name") or record.get("issuer"))
+            xbrl = clean(record.get("xbrl") or record.get("xbrlFile") or
+                         record.get("xbrl_url"))
+            if not symbol or not xbrl:
+                continue
+            quarter = clean(record.get("qe_Date") or record.get("quarterEndDate") or
+                            record.get("period_ended"))
+            basis = clean(record.get("consolidated") or record.get("consolidation") or
+                          record.get("basis"))
+            audited = clean(record.get("audited") or record.get("auditStatus"))
+            submission = clean(record.get("type_Sub") or record.get("submissionType"))
+            title_parts = ["Integrated Filing - Financials"]
+            if quarter:
+                title_parts.append(quarter)
+            if basis:
+                title_parts.append(basis)
+            if audited:
+                title_parts.append(audited)
+            if submission:
+                title_parts.append(submission)
+            items.append({
+                "title": " | ".join(title_parts),
+                "link": urljoin("https://nsearchives.nseindia.com/", xbrl),
+                "published": clean(record.get("creation_Date") or
+                                   record.get("broadcastDate") or
+                                   record.get("broadcast_date")),
+                "description": "NSE structured integrated filing metadata",
+                "symbol": symbol,
+                "company": company,
+                "source": "NSE Integrated Filing API",
+                "reporting_period": quarter,
+                "reporting_basis": basis,
+                "audited_status": audited,
+                "submission_type": submission,
+                "field_names": sorted(record.keys()),
+            })
+        logging.info("NSE Integrated Filing API: parsed %d structured records", len(items))
+        return items
+    except Exception as exc:
+        logging.warning("NSE Integrated Filing API unavailable; RSS fallback retained: %s", exc)
+        return []
+
+
 def collect_filings():
     all_items = []
     # Seed a browser-like session before requesting NSE archive feeds.
@@ -194,6 +266,8 @@ def collect_filings():
             logging.info("%s: parsed %d candidate records", source, len(items))
         except Exception as exc:
             logging.warning("%s feed unavailable or unparseable: %s", source, exc)
+    # Optional structured API adds exact symbols and reporting metadata where available.
+    all_items.extend(collect_nse_integrated_api(session))
     unique = {}
     for item in all_items:
         unique[item["link"]] = item
@@ -348,13 +422,15 @@ def run():
             "Document_Name": clean(item["title"]),
             "Source_URL": url,
             "Filing_Date": filed,
-            "Reporting_Period": "",
-            "Reporting_Basis": "",
+            "Reporting_Period": clean(item.get("reporting_period", "")),
+            "Reporting_Basis": clean(item.get("reporting_basis", "")),
             "Extraction_Date": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
             "Verification_Status": "Discovered",
             "Notes": (
-                f"Discovered via {item['source']}; reporting period and basis "
-                "not yet verified. No figures have been added to Financial_Data."
+                f"Discovered via {item['source']}. "
+                f"Audited status: {clean(item.get('audited_status', 'not supplied')) or 'not supplied'}; "
+                f"submission type: {clean(item.get('submission_type', 'not supplied')) or 'not supplied'}. "
+                "Metadata only; figures have not been added to Financial_Data."
             ),
         }
         additions.append([row_data.get(h, "") for h in headers])
