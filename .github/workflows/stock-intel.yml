@@ -17,12 +17,12 @@ on:
     - cron: "3,13,23,33,43,53 * * * 1-5"
     # Daily MainWatchlist news and AI analysis; existing behaviour is unchanged.
     - cron: "37 1 * * *"
-    # Financial filing discovery, weekdays at 07:47 IST.
-    - cron: "17 2 * * 1-5"
+    # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
+    - cron: "30 15 * * *"
 
 jobs:
   monitor:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') && !(github.event_name == 'schedule' && github.event.schedule == '17 2 * * 1-5') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -57,7 +57,7 @@ jobs:
         run: python stock-intel.py
 
   financial-intel:
-    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 2 * * 1-5') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
