@@ -73,7 +73,13 @@ def clean(value):
 
 
 def norm(value):
-    return re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
+    value = re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
+    # Legal suffixes vary between exchange feeds and the watchlist.
+    value = re.sub(
+        r"\\b(limited|ltd|private|pvt|public|plc|incorporated|inc|"
+        r"company|co|corporation|corp)\\b", " ", value
+    )
+    return re.sub(r"\\s+", " ", value).strip()
 
 
 def stock_identity(row):
@@ -171,32 +177,67 @@ def collect_filings():
 
 
 def match_stock(item, stocks):
-    """Match explicit exchange symbols first, then distinctive company names."""
+    """Match explicit exchange IDs, then exact/near-exact distinctive names."""
+    from difflib import SequenceMatcher
+
     title = norm(item.get("title", ""))
     description = norm(item.get("description", ""))
     symbol = re.sub(r"[^A-Z0-9]", "", clean(item.get("symbol", "")).upper())
     company = norm(item.get("company", ""))
     text_blob = " ".join(part for part in (title, description, company) if part)
-    for row in stocks:
+
+    # Do not match broad market indices as operating companies.
+    eligible = [row for row in stocks
+                if not clean(row.get("CODE", "")).upper().startswith("INDEX")]
+
+    for row in eligible:
         ticker, names = stock_identity(row)
         ticker_clean = re.sub(r"[^A-Z0-9]", "", ticker.upper())
         if ticker_clean and symbol and ticker_clean == symbol:
             return row
-        if ticker and re.search(r"(?<![a-z0-9])" + re.escape(ticker.lower()) +
-                                r"(?![a-z0-9])", text_blob):
+
+    for row in eligible:
+        ticker, _ = stock_identity(row)
+        if ticker and re.search(
+            r"(?<![a-z0-9])" + re.escape(ticker.lower()) + r"(?![a-z0-9])",
+            text_blob
+        ):
             return row
+
+    # Exact phrase matching after legal-suffix normalization.
+    for row in eligible:
+        _, names = stock_identity(row)
         for name in names:
             candidate = norm(name)
-            if not candidate:
-                continue
-            if company and candidate == company:
-                return row
-            # Match a complete distinctive company/name phrase, not a short word.
             if len(candidate) >= 7 and re.search(
                 r"(?<![a-z0-9])" + re.escape(candidate) + r"(?![a-z0-9])",
                 text_blob
             ):
                 return row
+
+    # Exchange feeds sometimes abbreviate "and", legal suffixes, or a long
+    # company name. Permit only a very close, unambiguous name match.
+    scored = []
+    for row in eligible:
+        _, names = stock_identity(row)
+        best = 0.0
+        for name in names:
+            candidate = norm(name)
+            if len(candidate) < 9 or len(candidate.split()) < 2:
+                continue
+            for segment in (title, company):
+                if not segment:
+                    continue
+                score = SequenceMatcher(None, candidate, segment).ratio()
+                if candidate in segment or segment in candidate:
+                    score = max(score, 0.94)
+                best = max(best, score)
+        if best >= 0.88:
+            scored.append((best, row))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    if scored and (len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.08):
+        return scored[0][1]
     return None
 
 
@@ -247,6 +288,7 @@ def run():
     additions = []
     financial_count = 0
     matched_count = 0
+    matched_stocks = set()
     rejected_examples = []
     for item in candidates:
         if not is_financial_candidate(item):
@@ -258,6 +300,7 @@ def run():
                 rejected_examples.append(item)
             continue
         matched_count += 1
+        matched_stocks.add(clean(stock.get("CODE", "")))
         url = clean(item["link"])
         if not url.startswith(("https://", "http://")) or url in existing_urls:
             continue
@@ -291,6 +334,7 @@ def run():
         len(candidates), financial_count, matched_count,
         max(0, matched_count - len(additions))
     )
+    logging.info("Matched MainWatchlist stock codes: %s", sorted(matched_stocks))
     for item in rejected_examples:
         logging.info("Unmatched financial candidate [%s] title=%r symbol=%r company=%r",
                      item.get("source", ""), item.get("title", "")[:180],
