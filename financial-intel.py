@@ -11,7 +11,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import gspread
@@ -34,9 +34,9 @@ FEEDS = {
 }
 
 FINANCIAL_TERMS = re.compile(
-    r"financial result|quarterly result|annual result|audited result|"
-    r"unaudited result|annual report|integrated report|earnings|"
-    r"financial statement|half year|half-year|investor presentation",
+    r"financial|quarterly|annual report|integrated report|earnings|"
+    r"audited|unaudited|results?|outcome|investor presentation|"
+    r"half[ -]?year|nine months|six months",
     re.I,
 )
 
@@ -90,7 +90,8 @@ def local_name(tag):
     return str(tag).split("}")[-1].lower()
 
 
-def extract_items(root):
+def extract_items(root, base_url=""):
+    """Extract RSS/Atom and BSE-style XML records, including namespaced fields."""
     items = []
     for node in root.iter():
         fields = {}
@@ -99,27 +100,28 @@ def extract_items(root):
             val = clean(" ".join(child.itertext()))
             if val and key not in fields:
                 fields[key] = val
-        title = fields.get("title") or fields.get("subject") or fields.get("headline") or ""
-        link = fields.get("link") or fields.get("url") or fields.get("attachment") or ""
-        # Some BSE feeds use attributes for URLs.
-        if not link:
-            for child in list(node):
-                if local_name(child.tag) in ("link", "attachment", "url"):
-                    link = clean(child.attrib.get("href") or child.attrib.get("url"))
-                    if link:
-                        break
+            if key in ("link", "attachment", "url") and not val:
+                val = clean(child.attrib.get("href") or child.attrib.get("url"))
+                if val:
+                    fields[key] = val
+        title = (fields.get("title") or fields.get("subject") or
+                 fields.get("headline") or fields.get("caption") or "")
+        link = (fields.get("link") or fields.get("url") or
+                fields.get("attachment") or fields.get("pdfurl") or
+                fields.get("fileurl") or "")
         if title and link:
             items.append({
-                "title": title,
-                "link": link,
-                "published": fields.get("pubdate") or fields.get("date") or
-                             fields.get("broadcastdate") or fields.get("announcementdate") or "",
-                "symbol": fields.get("symbol") or fields.get("scripcode") or
-                          fields.get("securitycode") or "",
-                "company": fields.get("company") or fields.get("companyname") or
-                           fields.get("securityname") or "",
+                "title": title, "link": urljoin(base_url, link),
+                "published": (fields.get("pubdate") or fields.get("published") or
+                              fields.get("date") or fields.get("broadcastdate") or
+                              fields.get("announcementdate") or ""),
+                "symbol": (fields.get("symbol") or fields.get("scripcode") or
+                           fields.get("securitycode") or fields.get("securityid") or
+                           fields.get("sc_code") or ""),
+                "company": (fields.get("company") or fields.get("companyname") or
+                            fields.get("securityname") or fields.get("scripname") or
+                            fields.get("issuername") or ""),
             })
-    # Deduplicate XML nodes that expose the same article.
     unique = {}
     for item in items:
         unique[item["link"]] = item
@@ -133,7 +135,7 @@ def collect_filings():
             response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
             response.raise_for_status()
             root = ET.fromstring(response.content)
-            items = extract_items(root)
+            items = extract_items(root, url)
             for item in items:
                 item["source"] = source
             all_items.extend(items)
@@ -147,20 +149,27 @@ def collect_filings():
 
 
 def match_stock(item, stocks):
-    title = norm(item["title"])
-    item_symbol = norm(item.get("symbol", "")).upper()
-    item_company = norm(item.get("company", ""))
+    """Match explicit exchange symbols first, then distinctive company names."""
+    title = norm(item.get("title", ""))
+    symbol = re.sub(r"[^A-Z0-9]", "", clean(item.get("symbol", "")).upper())
+    company = norm(item.get("company", ""))
     for row in stocks:
         ticker, names = stock_identity(row)
-        if ticker and item_symbol and ticker == re.sub(r"[^A-Z0-9]", "", item_symbol):
+        ticker_clean = re.sub(r"[^A-Z0-9]", "", ticker.upper())
+        if ticker_clean and symbol and ticker_clean == symbol:
             return row
-        if ticker and re.search(r"\b" + re.escape(ticker.lower()) + r"\b", title):
+        if ticker and re.search(r"(?<![a-z0-9])" + re.escape(ticker.lower()) +
+                                r"(?![a-z0-9])", title):
             return row
         for name in names:
             candidate = norm(name)
-            if candidate and (
-                re.search(r"\b" + re.escape(candidate) + r"\b", title)
-                or (item_company and candidate == item_company)
+            if not candidate:
+                continue
+            if company and candidate == company:
+                return row
+            if len(candidate) >= 5 and re.search(
+                r"(?<![a-z0-9])" + re.escape(candidate) + r"(?![a-z0-9])",
+                title
             ):
                 return row
     return None
@@ -198,13 +207,25 @@ def run():
         if len(row) > headers.index("Source_URL")
     }
     candidates = collect_filings()
+    logging.info("MainWatchlist identity rows loaded: %d", len(stocks))
+    for item in candidates[:12]:
+        logging.info("Feed sample [%s] title=%r symbol=%r company=%r",
+                     item.get("source", ""), item.get("title", "")[:180],
+                     item.get("symbol", ""), item.get("company", ""))
     additions = []
+    financial_count = 0
+    matched_count = 0
+    rejected_examples = []
     for item in candidates:
         if not FINANCIAL_TERMS.search(item["title"]):
             continue
+        financial_count += 1
         stock = match_stock(item, stocks)
         if not stock:
+            if len(rejected_examples) < 12:
+                rejected_examples.append(item)
             continue
+        matched_count += 1
         url = clean(item["link"])
         if not url.startswith(("https://", "http://")) or url in existing_urls:
             continue
@@ -232,6 +253,16 @@ def run():
 
     if additions:
         source_ws.append_rows(additions, value_input_option="USER_ENTERED")
+    logging.info(
+        "Financial discovery diagnostics: feed_records=%d financial_title_records=%d "
+        "matched_stock_records=%d already_saved_or_invalid=%d",
+        len(candidates), financial_count, matched_count,
+        max(0, matched_count - len(additions))
+    )
+    for item in rejected_examples:
+        logging.info("Unmatched financial candidate [%s] title=%r symbol=%r company=%r",
+                     item.get("source", ""), item.get("title", "")[:180],
+                     item.get("symbol", ""), item.get("company", ""))
     logging.info(
         "Financial filing discovery complete: %d feed records, %d new matched filings.",
         len(candidates), len(additions)
