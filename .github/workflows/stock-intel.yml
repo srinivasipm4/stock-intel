@@ -13,6 +13,7 @@ on:
           - daily_mainwatchlist
           - financial_intel
           - finstack_test
+          - upstox_test
   schedule:
     # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
@@ -23,7 +24,7 @@ on:
 
 jobs:
   monitor:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -96,3 +97,24 @@ jobs:
 
       - name: Test Adani Ports financial data (read-only)
         run: python finstack-test.py
+
+  upstox-test:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'upstox_test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependency
+        run: pip install requests
+
+      - name: Test Upstox Company Fundamentals (read-only)
+        env:
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+        run: python upstox-test.py
