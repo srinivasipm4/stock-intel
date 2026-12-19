@@ -34,11 +34,29 @@ FEEDS = {
 }
 
 FINANCIAL_TERMS = re.compile(
-    r"financial|quarterly|annual report|integrated report|earnings|"
-    r"audited|unaudited|results?|outcome|investor presentation|"
-    r"half[ -]?year|nine months|six months",
+    r"financial results?|financial statements?|quarterly results?|"
+    r"annual reports?|integrated reports?|earnings|audited|unaudited|"
+    r"outcome of board meeting|investor presentation|"
+    r"half[ -]?year|nine months|six months|"
+    r"unaudited financial|audited financial",
     re.I,
 )
+
+
+def is_financial_candidate(item):
+    # Dedicated exchange feeds can have company-only titles.
+    source = clean(item.get("source", ""))
+    if source in {
+        "NSE Financial Results",
+        "NSE Annual Reports",
+        "BSE Financial Results",
+    }:
+        return True
+    searchable = " ".join([
+        clean(item.get("title", "")),
+        clean(item.get("description", "")),
+    ])
+    return bool(FINANCIAL_TERMS.search(searchable))
 
 
 def connect_sheet():
@@ -215,6 +233,13 @@ def run():
     }
     candidates = collect_filings()
     logging.info("MainWatchlist identity rows loaded: %d", len(stocks))
+    logging.info("MainWatchlist identity columns: %s", list(stocks[0].keys()))
+    for stock in stocks[:8]:
+        logging.info(
+            "MainWatchlist identity sample: CODE=%r STOCK=%r COMPANY=%r ALIASES=%r",
+            stock.get("CODE", ""), stock.get("STOCK", ""),
+            stock.get("COMPANY", ""), stock.get("ALIASES", "")
+        )
     for item in candidates[:12]:
         logging.info("Feed sample [%s] title=%r symbol=%r company=%r",
                      item.get("source", ""), item.get("title", "")[:180],
@@ -224,7 +249,7 @@ def run():
     matched_count = 0
     rejected_examples = []
     for item in candidates:
-        if not FINANCIAL_TERMS.search(item["title"]):
+        if not is_financial_candidate(item):
             continue
         financial_count += 1
         stock = match_stock(item, stocks)
