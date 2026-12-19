@@ -115,12 +115,21 @@ def parse_date(value):
         return dt.astimezone(IST).strftime("%Y-%m-%d")
     except Exception:
         pass
-    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"):
+    for fmt in (
+        "%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d",
+        "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M",
+        "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M",
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S",
+    ):
         try:
-            return datetime.strptime(value[:10], fmt).strftime("%Y-%m-%d")
+            return datetime.strptime(value[:len(datetime.now().strftime(fmt))], fmt).strftime("%Y-%m-%d")
         except ValueError:
             continue
-    return ""
+    # ISO timestamps with timezone offsets.
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        return ""
 
 
 def local_name(tag):
@@ -266,55 +275,109 @@ def collect_filings():
             logging.info("%s: parsed %d candidate records", source, len(items))
         except Exception as exc:
             logging.warning("%s feed unavailable or unparseable: %s", source, exc)
-    # Optional structured API adds exact symbols and reporting metadata where available.
-    all_items.extend(collect_nse_integrated_api(session))
+    # Disabled: recent sheet audit exposed symbol/company mismatches in the
+    # undocumented API response. RSS discovery remains active until the API
+    # schema is independently validated against official NSE records.
     unique = {}
     for item in all_items:
         unique[item["link"]] = item
     return list(unique.values())
 
 
+def company_name_score(left, right):
+    """Compare issuer names conservatively after removing legal suffixes."""
+    from difflib import SequenceMatcher
+
+    a, b = norm(left), norm(right)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if min(len(a), len(b)) >= 8 and (a in b or b in a):
+        return 0.96
+    return SequenceMatcher(None, a, b).ratio()
+
+
 def match_stock(item, stocks):
-    """Match explicit exchange IDs, then exact/near-exact distinctive names."""
+    """Require company identity to agree with an explicit NSE symbol.
+
+    A conflicting symbol/company pair is rejected rather than allowing a
+    symbol-only match to assign another issuer's filing to a watchlist stock.
+    """
     from difflib import SequenceMatcher
 
     title = norm(item.get("title", ""))
     description = norm(item.get("description", ""))
     symbol = re.sub(r"[^A-Z0-9]", "", clean(item.get("symbol", "")).upper())
-    company = norm(item.get("company", ""))
+    company_raw = clean(item.get("company", ""))
+    company = norm(company_raw)
     text_blob = " ".join(part for part in (title, description, company) if part)
 
-    # Do not match broad market indices as operating companies.
     eligible = [row for row in stocks
                 if not clean(row.get("CODE", "")).upper().startswith("INDEX")]
 
-    for row in eligible:
-        ticker, names = stock_identity(row)
-        ticker_clean = re.sub(r"[^A-Z0-9]", "", ticker.upper())
-        if ticker_clean and symbol and ticker_clean == symbol:
-            return row
+    # Resolve the explicit symbol first, but only accept it when the issuer
+    # name is absent or independently agrees with that same watchlist row.
+    if symbol:
+        symbol_rows = []
+        for row in eligible:
+            ticker, _ = stock_identity(row)
+            ticker_clean = re.sub(r"[^A-Z0-9]", "", ticker.upper())
+            if ticker_clean == symbol:
+                symbol_rows.append(row)
+        if len(symbol_rows) == 1:
+            row = symbol_rows[0]
+            if not company_raw:
+                return row
+            watch_names = [clean(row.get("COMPANY", "")),
+                           clean(row.get("STOCK", ""))]
+            watch_names += [clean(x) for x in str(row.get("ALIASES", "")).split(",")]
+            best = max((company_name_score(company_raw, n) for n in watch_names), default=0)
+            if best >= 0.88:
+                return row
+            logging.warning(
+                "Rejected conflicting issuer identity: feed symbol=%s feed company=%r "
+                "watchlist code=%s watchlist company=%r score=%.3f",
+                symbol, company_raw, clean(row.get("CODE", "")),
+                clean(row.get("COMPANY") or row.get("STOCK", "")), best
+            )
+            return None
+        if len(symbol_rows) > 1:
+            logging.warning("Rejected ambiguous exchange symbol %s (%d watchlist rows)",
+                            symbol, len(symbol_rows))
+            return None
 
-    for row in eligible:
-        ticker, _ = stock_identity(row)
-        if ticker and re.search(
-            r"(?<![a-z0-9])" + re.escape(ticker.lower()) + r"(?![a-z0-9])",
-            text_blob
+    # Without a usable explicit symbol, require a strong company-name match.
+    if company_raw:
+        scored_company = []
+        for row in eligible:
+            names = [clean(row.get("COMPANY", "")), clean(row.get("STOCK", ""))]
+            names += [clean(x) for x in str(row.get("ALIASES", "")).split(",")]
+            best = max((company_name_score(company_raw, n) for n in names), default=0)
+            if best >= 0.90:
+                scored_company.append((best, row))
+        scored_company.sort(key=lambda x: x[0], reverse=True)
+        if scored_company and (
+            len(scored_company) == 1 or
+            scored_company[0][0] - scored_company[1][0] >= 0.08
         ):
-            return row
+            return scored_company[0][1]
+        if scored_company:
+            logging.warning("Rejected ambiguous company-name match %r", company_raw)
+            return None
 
-    # Exact phrase matching after legal-suffix normalization.
-    for row in eligible:
-        _, names = stock_identity(row)
-        for name in names:
-            candidate = norm(name)
-            if len(candidate) >= 7 and re.search(
-                r"(?<![a-z0-9])" + re.escape(candidate) + r"(?![a-z0-9])",
+    # RSS fallback: ticker in title/description is accepted only when no
+    # contradictory company field was supplied.
+    if not company_raw:
+        for row in eligible:
+            ticker, _ = stock_identity(row)
+            if ticker and re.search(
+                r"(?<![a-z0-9])" + re.escape(ticker.lower()) + r"(?![a-z0-9])",
                 text_blob
             ):
                 return row
 
-    # Exchange feeds sometimes abbreviate "and", legal suffixes, or a long
-    # company name. Permit only a very close, unambiguous name match.
+    # Last-resort RSS name matching, with strict score and ambiguity margin.
     scored = []
     for row in eligible:
         _, names = stock_identity(row)
@@ -323,16 +386,15 @@ def match_stock(item, stocks):
             candidate = norm(name)
             if len(candidate) < 9 or len(candidate.split()) < 2:
                 continue
-            for segment in (title, company):
+            for segment in (title, description):
                 if not segment:
                     continue
                 score = SequenceMatcher(None, candidate, segment).ratio()
                 if candidate in segment or segment in candidate:
                     score = max(score, 0.94)
                 best = max(best, score)
-        if best >= 0.88:
+        if best >= 0.92:
             scored.append((best, row))
-
     scored.sort(key=lambda pair: pair[0], reverse=True)
     if scored and (len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.08):
         return scored[0][1]
