@@ -76,10 +76,10 @@ def norm(value):
     value = re.sub(r"[^a-z0-9]+", " ", clean(value).lower()).strip()
     # Legal suffixes vary between exchange feeds and the watchlist.
     value = re.sub(
-        r"\\b(limited|ltd|private|pvt|public|plc|incorporated|inc|"
-        r"company|co|corporation|corp)\\b", " ", value
+        r"\b(limited|ltd|private|pvt|public|plc|incorporated|inc|"
+        r"company|co|corporation|corp)\b", " ", value
     )
-    return re.sub(r"\\s+", " ", value).strip()
+    return re.sub(r"\s+", " ", value).strip()
 
 
 def stock_identity(row):
