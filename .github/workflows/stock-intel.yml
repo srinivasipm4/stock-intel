@@ -23,7 +23,7 @@ on:
 
 jobs:
   monitor:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
