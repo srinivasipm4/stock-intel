@@ -151,6 +151,8 @@ def extract_items(root, base_url=""):
                 "company": (fields.get("company") or fields.get("companyname") or
                             fields.get("securityname") or fields.get("scripname") or
                             fields.get("slongname") or fields.get("issuername") or ""),
+                # Retain field names for diagnostics; feed schemas differ by exchange.
+                "field_names": sorted(fields.keys()),
             })
     unique = {}
     for item in items:
@@ -350,9 +352,15 @@ def run():
     logging.info("Financial candidates by source: %s", financial_by_source)
     logging.info("Matched records by source: %s", matched_by_source)
     for item in rejected_examples:
-        logging.info("Unmatched financial candidate [%s] title=%r symbol=%r company=%r",
-                     item.get("source", ""), item.get("title", "")[:180],
-                     item.get("symbol", ""), item.get("company", ""))
+        parsed_url = urlparse(clean(item.get("link", "")))
+        logging.info(
+            "Unmatched financial candidate [%s] title=%r symbol=%r company=%r "
+            "description=%r url_path=%r fields=%s",
+            item.get("source", ""), item.get("title", "")[:180],
+            item.get("symbol", ""), item.get("company", ""),
+            clean(item.get("description", ""))[:220],
+            parsed_url.path[:180], item.get("field_names", [])
+        )
     logging.info(
         "Financial filing discovery complete: %d feed records, %d new matched filings.",
         len(candidates), len(additions)
