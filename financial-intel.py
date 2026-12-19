@@ -27,6 +27,7 @@ TIMEOUT = 30
 
 FEEDS = {
     "NSE Financial Results": "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml",
+    "NSE Integrated Filing Financials": "https://nsearchives.nseindia.com/content/RSS/Integrated_Filing_Financials.xml",
     "NSE Annual Reports": "https://nsearchives.nseindia.com/content/RSS/Annual_Reports.xml",
     "NSE Corporate Announcements": "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml",
     "BSE Financial Results": "https://www.bseindia.com/Data/XML/FinancialResultsFeed.aspx",
@@ -289,11 +290,15 @@ def run():
     financial_count = 0
     matched_count = 0
     matched_stocks = set()
+    matched_by_source = {}
+    financial_by_source = {}
     rejected_examples = []
     for item in candidates:
         if not is_financial_candidate(item):
             continue
         financial_count += 1
+        source_name = clean(item.get("source", "Unknown"))
+        financial_by_source[source_name] = financial_by_source.get(source_name, 0) + 1
         stock = match_stock(item, stocks)
         if not stock:
             if len(rejected_examples) < 12:
@@ -301,6 +306,12 @@ def run():
             continue
         matched_count += 1
         matched_stocks.add(clean(stock.get("CODE", "")))
+        matched_by_source[source_name] = matched_by_source.get(source_name, 0) + 1
+        logging.info(
+            "Matched filing [%s] %s -> %s",
+            source_name, clean(item.get("title", ""))[:160],
+            clean(stock.get("CODE", ""))
+        )
         url = clean(item["link"])
         if not url.startswith(("https://", "http://")) or url in existing_urls:
             continue
@@ -335,6 +346,8 @@ def run():
         max(0, matched_count - len(additions))
     )
     logging.info("Matched MainWatchlist stock codes: %s", sorted(matched_stocks))
+    logging.info("Financial candidates by source: %s", financial_by_source)
+    logging.info("Matched records by source: %s", matched_by_source)
     for item in rejected_examples:
         logging.info("Unmatched financial candidate [%s] title=%r symbol=%r company=%r",
                      item.get("source", ""), item.get("title", "")[:180],
