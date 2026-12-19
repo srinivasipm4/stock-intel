@@ -94,5 +94,5 @@ jobs:
       - name: Install Finstack company-data package
         run: pip install "finstack[company]"
 
-      - name: Test MTAR Technologies financial data (read-only)
+      - name: Test Adani Ports financial data (read-only)
         run: python finstack-test.py
