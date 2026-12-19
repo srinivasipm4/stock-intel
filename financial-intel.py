@@ -22,7 +22,16 @@ SHEET_ID = "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
 MAIN_WATCHLIST_TAB = "MainWatchlist"
 FINANCIAL_SOURCES_TAB = "Financial_Sources"
 IST = ZoneInfo("Asia/Kolkata")
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; StockIntelligence/1.0)"}
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/rss+xml, application/xml, text/xml, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.nseindia.com/",
+}
 TIMEOUT = 30
 
 FEEDS = {
@@ -162,9 +171,20 @@ def extract_items(root, base_url=""):
 
 def collect_filings():
     all_items = []
+    # Seed a browser-like session before requesting NSE archive feeds.
+    # NSE's web infrastructure may reject bare server-to-server requests.
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    try:
+        home = session.get("https://www.nseindia.com/", timeout=TIMEOUT)
+        logging.info("NSE session bootstrap: HTTP %s", home.status_code)
+    except requests.RequestException as exc:
+        logging.warning("NSE session bootstrap failed: %s", exc)
+
     for source, url in FEEDS.items():
         try:
-            response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+            client = session if source.startswith("NSE ") else requests
+            response = client.get(url, headers=HEADERS, timeout=TIMEOUT)
             response.raise_for_status()
             root = ET.fromstring(response.content)
             items = extract_items(root, url)
