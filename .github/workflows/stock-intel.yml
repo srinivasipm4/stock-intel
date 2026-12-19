@@ -1,4 +1,3 @@
-
 name: Indian Stock Intelligence
 
 on:
@@ -12,14 +11,18 @@ on:
         options:
           - watchlist
           - daily_mainwatchlist
+          - financial_intel
   schedule:
-     # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
+    # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
-    # Daily MainWatchlist news and AI analysis; Telegram filtered in Python to new -20% weekly crossings
+    # Daily MainWatchlist news and AI analysis; existing behaviour is unchanged.
     - cron: "37 1 * * *"
+    # Financial filing discovery, weekdays at 07:47 IST.
+    - cron: "17 2 * * 1-5"
 
 jobs:
   monitor:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') && !(github.event_name == 'schedule' && github.event.schedule == '17 2 * * 1-5') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -49,7 +52,27 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Scheduled daily batch OR manual Daily MainWatchlist selection.
-          # Manual runs default to Watchlist when the dropdown is left at its default.
+          # Existing daily MainWatchlist selection remains unchanged.
           DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '37 1 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
+
+  financial-intel:
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 2 * * 1-5') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Discover NSE and BSE financial filings
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python financial-intel.py
