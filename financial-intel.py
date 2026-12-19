@@ -50,6 +50,7 @@ def is_financial_candidate(item):
     if source in {
         "NSE Financial Results",
         "NSE Annual Reports",
+        "NSE Integrated Filing Financials",
         "BSE Financial Results",
     }:
         return True
