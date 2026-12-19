@@ -432,6 +432,31 @@ def run():
         for row in existing_rows[1:]
         if len(row) > headers.index("Source_URL")
     }
+
+    # Quarantine all records previously inserted by the undocumented NSE API.
+    # Keep the rows for auditability, but prevent downstream use until their
+    # issuer identity has been independently checked.
+    status_col = headers.index("Verification_Status") + 1
+    notes_col = headers.index("Notes") + 1
+    quarantine_updates = []
+    for row_num, values in enumerate(existing_rows[1:], start=2):
+        if len(values) < max(status_col, notes_col):
+            continue
+        notes = clean(values[notes_col - 1])
+        status = clean(values[status_col - 1])
+        if "Discovered via NSE Integrated Filing API" in notes and not status.startswith("Quarantined"):
+            quarantine_updates.append({
+                "range": gspread.utils.rowcol_to_a1(row_num, status_col),
+                "values": [["Quarantined - issuer identity review"]],
+            })
+            quarantine_updates.append({
+                "range": gspread.utils.rowcol_to_a1(row_num, notes_col),
+                "values": [[notes + " | Quarantined because the prior API symbol/company mapping was not validated."]],
+            })
+    if quarantine_updates:
+        source_ws.batch_update(quarantine_updates, value_input_option="USER_ENTERED")
+        logging.warning("Quarantined %d legacy NSE API filing rows for issuer review",
+                        len(quarantine_updates) // 2)
     candidates = collect_filings()
     logging.info("MainWatchlist identity rows loaded: %d", len(stocks))
     logging.info("MainWatchlist identity columns: %s", list(stocks[0].keys()))
