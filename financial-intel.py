@@ -394,58 +394,103 @@ def source_id(stock_code, url):
 
 
 def inspect_xbrl_source(url):
-    """Read XBRL metadata only; never writes financial figures to the workbook."""
+    """Inspect XBRL identity, contexts, dimensions and sample facts; read-only."""
     try:
         response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
         response.raise_for_status()
         root = ET.fromstring(response.content)
-        contexts = []
-        units = set()
-        numeric_facts = 0
+
+        def child_text(node, wanted):
+            for child in node.iter():
+                if local_name(child.tag) == wanted:
+                    return clean("".join(child.itertext()))
+            return ""
+
+        units = {}
         for node in root.iter():
-            tag = local_name(node.tag)
-            if tag == "context":
-                period = next((x for x in node.iter()
-                               if local_name(x.tag) in ("startdate", "enddate", "instant")), None)
-                if period is not None:
-                    contexts.append({
-                        "id": clean(node.attrib.get("id", "")),
-                        "period_type": local_name(period.tag),
-                        "period_date": clean("".join(period.itertext())),
+            if local_name(node.tag) == "unit":
+                unit_id = clean(node.attrib.get("id", ""))
+                measures = [clean("".join(x.itertext())) for x in node.iter()
+                            if local_name(x.tag) == "measure"]
+                if unit_id:
+                    units[unit_id] = measures
+
+        contexts = {}
+        entity_ids = set()
+        context_summaries = []
+        for node in root.iter():
+            if local_name(node.tag) != "context":
+                continue
+            context_id = clean(node.attrib.get("id", ""))
+            identifier = child_text(node, "identifier")
+            if identifier:
+                entity_ids.add(identifier)
+            period = {}
+            for part in node.iter():
+                name = local_name(part.tag)
+                if name in ("startdate", "enddate", "instant"):
+                    period[name] = clean("".join(part.itertext()))
+            dimensions = []
+            for part in node.iter():
+                if local_name(part.tag) == "explicitmember":
+                    dimensions.append({
+                        "dimension": clean(part.attrib.get("dimension", "")),
+                        "member": clean("".join(part.itertext())),
                     })
-            elif tag == "unit":
-                unit_text = " ".join(clean(x.text) for x in node.iter()
-                                     if x is not node and clean(x.text))
-                if unit_text:
-                    units.add(unit_text)
-            elif node.text and clean(node.text):
-                # XBRL facts are generally namespaced elements with contextRef.
-                if node.attrib.get("contextRef"):
-                    try:
-                        float(clean(node.text).replace(",", ""))
-                        numeric_facts += 1
-                    except ValueError:
-                        pass
-        ends = sorted({x["period_date"] for x in contexts
-                       if x["period_type"] in ("enddate", "instant")})
-        starts = sorted({x["period_date"] for x in contexts
-                         if x["period_type"] == "startdate"})
-        context_ids = sorted({x["id"] for x in contexts if x["id"]})
+                elif local_name(part.tag) == "typedmember":
+                    dimensions.append({
+                        "dimension": clean(part.attrib.get("dimension", "")),
+                        "member": clean(" ".join(part.itertext())),
+                    })
+            record = {
+                "id": context_id, "entity": identifier,
+                "period": period, "dimensions": dimensions,
+            }
+            if context_id:
+                contexts[context_id] = record
+            context_summaries.append(record)
+
+        facts = []
+        numeric_fact_count = 0
+        for node in root.iter():
+            context_ref = clean(node.attrib.get("contextRef", ""))
+            if not context_ref or node is root or len(list(node)) > 0:
+                continue
+            raw = clean("".join(node.itertext()))
+            if not raw:
+                continue
+            try:
+                numeric_value = float(raw.replace(",", ""))
+            except ValueError:
+                continue
+            numeric_fact_count += 1
+            if len(facts) < 45:
+                facts.append({
+                    "name": str(node.tag).split("}")[-1],
+                    "value": raw[:80],
+                    "contextRef": context_ref,
+                    "period": contexts.get(context_ref, {}).get("period", {}),
+                    "dimensions": contexts.get(context_ref, {}).get("dimensions", []),
+                    "unitRef": clean(node.attrib.get("unitRef", "")),
+                    "unit": units.get(clean(node.attrib.get("unitRef", "")), []),
+                    "decimals": clean(node.attrib.get("decimals", "")),
+                })
+
         logging.info(
-            "XBRL metadata inspection: url=%s http=%s bytes=%d root=%s "
-            "contexts=%d period_starts=%s period_ends_or_instants=%s "
-            "units=%s numeric_facts=%d context_ids_sample=%s",
-            url, response.status_code, len(response.content),
-            local_name(root.tag), len(contexts), starts[:8], ends[:12],
-            sorted(units)[:12], numeric_facts, context_ids[:12]
+            "XBRL identity inspection: url=%s entity_identifiers=%s "
+            "contexts=%d numeric_facts=%d unit_definitions=%s",
+            url, sorted(entity_ids), len(contexts), numeric_fact_count, units
         )
+        logging.info("XBRL context samples: %s", context_summaries[:12])
+        logging.info("XBRL numeric fact samples (first 45): %s", facts)
         return {
-            "ok": bool(contexts and numeric_facts),
+            "ok": bool(contexts and numeric_fact_count),
+            "entity_identifiers": sorted(entity_ids),
             "context_count": len(contexts),
-            "period_starts": starts,
-            "period_ends": ends,
-            "units": sorted(units),
-            "numeric_facts": numeric_facts,
+            "numeric_facts": numeric_fact_count,
+            "units": units,
+            "contexts": context_summaries,
+            "fact_samples": facts,
         }
     except Exception as exc:
         logging.warning("XBRL metadata inspection failed for %s: %s", url, exc)
