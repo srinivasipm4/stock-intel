@@ -12,6 +12,7 @@ on:
           - watchlist
           - daily_mainwatchlist
           - financial_intel
+          - finstack_test
   schedule:
     # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
@@ -76,3 +77,22 @@ jobs:
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python financial-intel.py
+
+  finstack-test:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'finstack_test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Finstack company-data package
+        run: pip install "finstack[company]"
+
+      - name: Test MTAR Technologies financial data (read-only)
+        run: python finstack-test.py
