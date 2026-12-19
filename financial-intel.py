@@ -369,6 +369,23 @@ def match_stock(item, stocks):
             )
     return None
 
+def source_company_name(item, stock):
+    """Prefer the verified stock name when the feed title identifies that issuer."""
+    title = clean(item.get("title", "")).split("(")[0].strip()
+    title_norm = norm(title)
+    stock_name = clean(stock.get("STOCK", ""))
+    aliases = [clean(x) for x in str(stock.get("ALIASES", "")).split(",")]
+    if title_norm and title_norm in {norm(stock_name), *(norm(x) for x in aliases)}:
+        return stock_name or clean(stock.get("COMPANY", ""))
+    feed_company = clean(item.get("company", ""))
+    if feed_company and norm(feed_company) in {
+        norm(stock_name), norm(stock.get("COMPANY", "")),
+        *(norm(x) for x in aliases)
+    }:
+        return feed_company
+    return clean(stock.get("COMPANY") or stock_name or stock.get("CODE", ""))
+
+
 def source_id(stock_code, url):
     digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12].upper()
     ticker = re.sub(r"[^A-Z0-9]", "", stock_code.upper())[:12] or "STOCK"
@@ -438,6 +455,38 @@ def run():
         logging.info("Feed sample [%s] title=%r symbol=%r company=%r",
                      item.get("source", ""), item.get("title", "")[:180],
                      item.get("symbol", ""), item.get("company", ""))
+    # Repair legacy rows where the matched ticker was correct but the displayed
+    # company name was copied from a conflicting MainWatchlist COMPANY cell.
+    stock_by_code = {
+        clean(row.get("CODE", "")): row for row in stocks
+        if clean(row.get("CODE", ""))
+    }
+    company_col = headers.index("Company") + 1
+    document_col = headers.index("Document_Name")
+    code_col = headers.index("Stock_Code")
+    repair_updates = []
+    for row_num, values in enumerate(existing_rows[1:], start=2):
+        if len(values) <= max(document_col, code_col, company_col - 1):
+            continue
+        stock = stock_by_code.get(clean(values[code_col]))
+        if not stock:
+            continue
+        document_name = clean(values[document_col]).split("(")[0].strip()
+        stock_name = clean(stock.get("STOCK", ""))
+        aliases = [clean(x) for x in str(stock.get("ALIASES", "")).split(",")]
+        if norm(document_name) in {norm(stock_name), *(norm(x) for x in aliases)}:
+            correct_name = stock_name or clean(stock.get("COMPANY", ""))
+            current_name = clean(values[company_col - 1])
+            if correct_name and current_name != correct_name:
+                repair_updates.append({
+                    "range": gspread.utils.rowcol_to_a1(row_num, company_col),
+                    "values": [[correct_name]],
+                })
+    if repair_updates:
+        source_ws.batch_update(repair_updates, value_input_option="USER_ENTERED")
+        logging.info("Corrected existing Financial_Sources company labels: %d",
+                     len(repair_updates))
+
     additions = []
     financial_count = 0
     matched_count = 0
@@ -468,7 +517,7 @@ def run():
         if not url.startswith(("https://", "http://")) or url in existing_urls:
             continue
         code = clean(stock.get("CODE", ""))
-        company = clean(stock.get("COMPANY") or stock.get("STOCK") or code)
+        company = source_company_name(item, stock) or code
         filed = parse_date(item.get("published"))
         row_data = {
             "Source_ID": source_id(code, url),
