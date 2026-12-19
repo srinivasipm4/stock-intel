@@ -1,4 +1,4 @@
-"""Read-only Finstack pilot for MTAR Technologies.
+"""Read-only Finstack pilot for Adani Ports.
 
 Fetches a small sample of financial datasets and prints diagnostics to the
 GitHub Actions log. Does not access Google Sheets or change project data.
@@ -11,7 +11,7 @@ import traceback
 import finstack as fs
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-SYMBOL = "MTARTECH"
+SYMBOL = "ADANIPORTS"
 
 
 def summarize(label, result):
