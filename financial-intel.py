@@ -105,22 +105,26 @@ def extract_items(root, base_url=""):
                 if val:
                     fields[key] = val
         title = (fields.get("title") or fields.get("subject") or
-                 fields.get("headline") or fields.get("caption") or "")
+                 fields.get("headline") or fields.get("caption") or
+                 fields.get("newssub") or fields.get("news_subject") or "")
         link = (fields.get("link") or fields.get("url") or
                 fields.get("attachment") or fields.get("pdfurl") or
-                fields.get("fileurl") or "")
+                fields.get("fileurl") or fields.get("newsurl") or
+                fields.get("news_url") or "")
         if title and link:
             items.append({
                 "title": title, "link": urljoin(base_url, link),
                 "published": (fields.get("pubdate") or fields.get("published") or
-                              fields.get("date") or fields.get("broadcastdate") or
+                              fields.get("date") or fields.get("dt_tm") or
+                              fields.get("news_dt") or fields.get("broadcastdate") or
                               fields.get("announcementdate") or ""),
-                "symbol": (fields.get("symbol") or fields.get("scripcode") or
+                "description": (fields.get("description") or fields.get("summary") or ""),
+                "symbol": (fields.get("symbol") or fields.get("scripcode") or fields.get("scrip_cd") or
                            fields.get("securitycode") or fields.get("securityid") or
                            fields.get("sc_code") or ""),
                 "company": (fields.get("company") or fields.get("companyname") or
                             fields.get("securityname") or fields.get("scripname") or
-                            fields.get("issuername") or ""),
+                            fields.get("slongname") or fields.get("issuername") or ""),
             })
     unique = {}
     for item in items:
@@ -151,15 +155,17 @@ def collect_filings():
 def match_stock(item, stocks):
     """Match explicit exchange symbols first, then distinctive company names."""
     title = norm(item.get("title", ""))
+    description = norm(item.get("description", ""))
     symbol = re.sub(r"[^A-Z0-9]", "", clean(item.get("symbol", "")).upper())
     company = norm(item.get("company", ""))
+    text_blob = " ".join(part for part in (title, description, company) if part)
     for row in stocks:
         ticker, names = stock_identity(row)
         ticker_clean = re.sub(r"[^A-Z0-9]", "", ticker.upper())
         if ticker_clean and symbol and ticker_clean == symbol:
             return row
         if ticker and re.search(r"(?<![a-z0-9])" + re.escape(ticker.lower()) +
-                                r"(?![a-z0-9])", title):
+                                r"(?![a-z0-9])", text_blob):
             return row
         for name in names:
             candidate = norm(name)
@@ -167,9 +173,10 @@ def match_stock(item, stocks):
                 continue
             if company and candidate == company:
                 return row
-            if len(candidate) >= 5 and re.search(
+            # Match a complete distinctive company/name phrase, not a short word.
+            if len(candidate) >= 7 and re.search(
                 r"(?<![a-z0-9])" + re.escape(candidate) + r"(?![a-z0-9])",
-                title
+                text_blob
             ):
                 return row
     return None
