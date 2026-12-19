@@ -392,6 +392,66 @@ def source_id(stock_code, url):
     return f"DISC_{ticker}_{digest}"
 
 
+
+def inspect_xbrl_source(url):
+    """Read XBRL metadata only; never writes financial figures to the workbook."""
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+        contexts = []
+        units = set()
+        numeric_facts = 0
+        for node in root.iter():
+            tag = local_name(node.tag)
+            if tag == "context":
+                period = next((x for x in node.iter()
+                               if local_name(x.tag) in ("startdate", "enddate", "instant")), None)
+                if period is not None:
+                    contexts.append({
+                        "id": clean(node.attrib.get("id", "")),
+                        "period_type": local_name(period.tag),
+                        "period_date": clean("".join(period.itertext())),
+                    })
+            elif tag == "unit":
+                unit_text = " ".join(clean(x.text) for x in node.iter()
+                                     if x is not node and clean(x.text))
+                if unit_text:
+                    units.add(unit_text)
+            elif node.text and clean(node.text):
+                # XBRL facts are generally namespaced elements with contextRef.
+                if node.attrib.get("contextRef"):
+                    try:
+                        float(clean(node.text).replace(",", ""))
+                        numeric_facts += 1
+                    except ValueError:
+                        pass
+        ends = sorted({x["period_date"] for x in contexts
+                       if x["period_type"] in ("enddate", "instant")})
+        starts = sorted({x["period_date"] for x in contexts
+                         if x["period_type"] == "startdate"})
+        context_ids = sorted({x["id"] for x in contexts if x["id"]})
+        logging.info(
+            "XBRL metadata inspection: url=%s http=%s bytes=%d root=%s "
+            "contexts=%d period_starts=%s period_ends_or_instants=%s "
+            "units=%s numeric_facts=%d context_ids_sample=%s",
+            url, response.status_code, len(response.content),
+            local_name(root.tag), len(contexts), starts[:8], ends[:12],
+            sorted(units)[:12], numeric_facts, context_ids[:12]
+        )
+        return {
+            "ok": bool(contexts and numeric_facts),
+            "context_count": len(contexts),
+            "period_starts": starts,
+            "period_ends": ends,
+            "units": sorted(units),
+            "numeric_facts": numeric_facts,
+        }
+    except Exception as exc:
+        logging.warning("XBRL metadata inspection failed for %s: %s", url, exc)
+        return {"ok": False, "error": str(exc)}
+
+
 def run():
     spreadsheet = connect_sheet()
     stocks = spreadsheet.worksheet(MAIN_WATCHLIST_TAB).get_all_records()
@@ -442,6 +502,19 @@ def run():
         source_ws.batch_update(quarantine_updates, value_input_option="USER_ENTERED")
     logging.warning("Legacy NSE API rows quarantined in this run: %d",
                     len(quarantine_updates) // 2)
+    # First validation pilot: inspect existing MTAR Technologies NSE XBRL
+    # source only. This is diagnostic metadata inspection; no sheet values change.
+    mtar_rows = [
+        row for row in existing_rows[1:]
+        if len(row) > max(headers.index("Stock_Code"), headers.index("Source_URL"),
+                          headers.index("Document_Name"), headers.index("Verification_Status"))
+        and clean(row[headers.index("Stock_Code")]) == "NSE:MTARTECH"
+        and clean(row[headers.index("Verification_Status")]).startswith("Discovered")
+        and clean(row[headers.index("Source_URL")]).lower().endswith(".xml")
+    ]
+    logging.info("MTAR XBRL validation pilot: %d discovered XML source(s)", len(mtar_rows))
+    for row in mtar_rows:
+        inspect_xbrl_source(clean(row[headers.index("Source_URL")]))
     candidates = collect_filings()
     logging.info("MainWatchlist identity rows loaded: %d", len(stocks))
     logging.info("MainWatchlist identity columns: %s", list(stocks[0].keys()))
