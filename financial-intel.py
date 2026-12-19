@@ -332,7 +332,19 @@ def match_stock(item, stocks):
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
-            logging.warning("Rejected ambiguous exact company match %r", company_raw)
+            logging.warning(
+                "Rejected ambiguous exact company match %r; watchlist candidates=%s",
+                company_raw,
+                [
+                    {
+                        "CODE": clean(row.get("CODE", "")),
+                        "STOCK": clean(row.get("STOCK", "")),
+                        "COMPANY": clean(row.get("COMPANY", "")),
+                        "ALIASES": clean(row.get("ALIASES", "")),
+                    }
+                    for row in matches
+                ],
+            )
         return None
 
     # RSS title fallback is exact only. Never compare a company name with a
@@ -342,7 +354,19 @@ def match_stock(item, stocks):
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
-            logging.warning("Rejected ambiguous exact title match %r", title_raw)
+            logging.warning(
+                "Rejected ambiguous exact title match %r; watchlist candidates=%s",
+                title_raw,
+                [
+                    {
+                        "CODE": clean(row.get("CODE", "")),
+                        "STOCK": clean(row.get("STOCK", "")),
+                        "COMPANY": clean(row.get("COMPANY", "")),
+                        "ALIASES": clean(row.get("ALIASES", "")),
+                    }
+                    for row in matches
+                ],
+            )
     return None
 
 def source_id(stock_code, url):
