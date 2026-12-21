@@ -812,11 +812,11 @@ def match_news_to_stock(stock_row, news_items):
 
 
 MARKET_CONTEXT_PATTERN = re.compile(
-    r"\\b(?:nifty|sensex|nse|bse|rbi|sebi|rupee|indian rupee|"
+    r"\b(?:nifty|sensex|nse|bse|rbi|sebi|rupee|indian rupee|"
     r"crude oil|oil prices|fii|dii|foreign institutional investors|"
     r"bond yields|india vix|india volatility index|inflation|"
     r"fed rate|federal reserve|global markets|indian markets|"
-    r"indian economy|gdp growth|monetary policy)\\b",
+    r"indian economy|gdp growth|monetary policy)\b",
     re.IGNORECASE
 )
 
@@ -855,12 +855,12 @@ def select_watchlist_context(stock_row, news_items, limit=8):
             continue
 
         is_direct = any(
-            re.search(r"\\b" + re.escape(name) + r"\\b", searchable)
+            re.search(r"\b" + re.escape(name) + r"\b", searchable)
             for name in identity_names
         )
         if ticker and len(ticker) >= 3:
             is_direct = is_direct or bool(
-                re.search(r"\\b" + re.escape(ticker) + r"\\b", searchable)
+                re.search(r"\b" + re.escape(ticker) + r"\b", searchable)
             )
 
         if is_direct:
@@ -871,7 +871,7 @@ def select_watchlist_context(stock_row, news_items, limit=8):
             continue
 
         sector_hit = any(
-            re.search(r"\\b" + re.escape(term) + r"\\b", searchable)
+            re.search(r"\b" + re.escape(term) + r"\b", searchable)
             for term in sector_terms
         )
         if sector_hit:
