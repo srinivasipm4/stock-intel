@@ -14,6 +14,7 @@ on:
           - financial_intel
           - finstack_test
           - upstox_test
+          - dalal_fincrux_test
   schedule:
     # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
@@ -24,7 +25,7 @@ on:
 
 jobs:
   monitor:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -118,3 +119,25 @@ jobs:
         env:
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
         run: python upstox-test.py
+
+  dalal-fincrux-test:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'dalal_fincrux_test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependency
+        run: pip install requests
+
+      - name: Test DalalOS and Fincrux company financials (read-only)
+        env:
+          DALAL_API_KEY: ${{ secrets.DALAL_API_KEY }}
+          FINCRUX_API_KEY: ${{ secrets.FINCRUX_API_KEY }}
+        run: python fundamentals-api-test.py
