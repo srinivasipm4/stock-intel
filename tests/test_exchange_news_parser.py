@@ -10,8 +10,14 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context"}
 ]
+MARKET_PATTERN_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "MARKET_CONTEXT_PATTERN" for target in node.targets)
+)
+HELPERS.append(MARKET_PATTERN_NODE)
 NAMESPACE = {"re": re}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
@@ -110,3 +116,45 @@ class NewsLookbackWindowTests(unittest.TestCase):
     def test_future_article_is_excluded(self):
         article = {"published": "2026-12-22T12:00:00+05:30"}
         self.assertFalse(is_within_news_window(article, now=self.now))
+
+
+select_watchlist_context = NAMESPACE["select_watchlist_context"]
+
+
+class WatchlistContextSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.stock = {
+            "STOCK": "ABC Bank", "COMPANY": "ABC Bank Limited",
+            "CODE": "NSE:ABCBANK", "ALIASES": "ABC Bank",
+            "Sector": "Financial Services - Banking"
+        }
+
+    def test_direct_company_news_is_prioritised_and_labelled(self):
+        articles = [
+            {"title": "RBI changes banking policy", "link": "https://x.test/rbi"},
+            {"title": "ABC Bank wins major project", "link": "https://x.test/abc"}
+        ]
+        selected = select_watchlist_context(self.stock, articles)
+        self.assertEqual(selected[0]["watchlist_relevance"], "DIRECT_COMPANY")
+        self.assertEqual(selected[0]["link"], "https://x.test/abc")
+
+    def test_sector_article_is_context_not_company_news(self):
+        articles = [{"title": "Banking sector faces tighter liquidity", "link": "https://x.test/sector"}]
+        selected = select_watchlist_context(self.stock, articles)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["watchlist_relevance"], "RELATED_SECTOR")
+
+    def test_market_article_is_labelled_as_market_wide_context(self):
+        articles = [{"title": "Nifty falls as foreign investors sell shares", "link": "https://x.test/market"}]
+        selected = select_watchlist_context(self.stock, articles)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["watchlist_relevance"], "MARKET_WIDE")
+
+    def test_sector_article_is_not_matched_without_sector_data(self):
+        stock = {**self.stock, "Sector": ""}
+        articles = [{"title": "Banking sector faces tighter liquidity", "link": "https://x.test/sector"}]
+        self.assertEqual(select_watchlist_context(stock, articles), [])
+
+    def test_irrelevant_article_is_excluded(self):
+        articles = [{"title": "New movie released this Friday", "link": "https://x.test/movie"}]
+        self.assertEqual(select_watchlist_context(self.stock, articles), [])
