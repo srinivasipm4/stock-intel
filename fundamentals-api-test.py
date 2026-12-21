@@ -98,15 +98,7 @@ def inspect_period(period):
 MANUAL_REVIEW_FIELDS = {
     "HDFCBANK": {
         "total_revenue": "Bank field represents total income; do not compare with non-bank revenue.",
-        "pretax_income": "Document/XBRL reconciliation conflict in the pilot.",
-        "net_income": "Document/XBRL reconciliation conflict in the pilot.",
         "total_liabilities": "Field was absent in the pilot response.",
-    },
-    "BAJFINANCE": {
-        "pretax_income": "Document/XBRL reconciliation difference in the pilot.",
-    },
-    "APLLTD": {
-        "net_income": "Confirm whether this is profit before or after non-controlling interest.",
     },
     "ADANIPORTS": {
         "pretax_income": "Confirm treatment of associates/JVs and exceptional items before comparison.",
