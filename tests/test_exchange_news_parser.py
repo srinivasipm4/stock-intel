@@ -59,3 +59,54 @@ class ExchangeFeedParserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Extract the production date-window function without importing the full
+# monitor (which intentionally requires live service credentials at import).
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+
+def _parse_test_datetime(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+date_function = next(
+    node for node in TREE.body
+    if isinstance(node, ast.FunctionDef)
+    and node.name == "is_within_news_window"
+)
+date_namespace = {
+    "datetime": datetime,
+    "timedelta": timedelta,
+    "ZoneInfo": ZoneInfo,
+    "parse_news_datetime": _parse_test_datetime,
+}
+exec(
+    compile(ast.Module(body=[date_function], type_ignores=[]), "stock-intel.py", "exec"),
+    date_namespace
+)
+is_within_news_window = date_namespace["is_within_news_window"]
+
+
+class NewsLookbackWindowTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime.fromisoformat("2026-12-21T12:00:00+05:30")
+
+    def test_watchlist_seven_day_window_includes_six_day_article(self):
+        article = {"published": "2026-12-15T12:00:00+05:30"}
+        self.assertTrue(is_within_news_window(article, now=self.now, hours=168))
+
+    def test_watchlist_seven_day_window_excludes_eight_day_article(self):
+        article = {"published": "2026-12-13T12:00:00+05:30"}
+        self.assertFalse(is_within_news_window(article, now=self.now, hours=168))
+
+    def test_daily_default_remains_48_hours(self):
+        recent = {"published": "2026-12-20T12:00:00+05:30"}
+        older = {"published": "2026-12-18T12:00:00+05:30"}
+        self.assertTrue(is_within_news_window(recent, now=self.now))
+        self.assertFalse(is_within_news_window(older, now=self.now))
+
+    def test_future_article_is_excluded(self):
+        article = {"published": "2026-12-22T12:00:00+05:30"}
+        self.assertFalse(is_within_news_window(article, now=self.now))
