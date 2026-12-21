@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -159,3 +159,21 @@ class WatchlistContextSelectionTests(unittest.TestCase):
     def test_irrelevant_article_is_excluded(self):
         articles = [{"title": "New movie released this Friday", "link": "https://x.test/movie"}]
         self.assertEqual(select_watchlist_context(self.stock, articles), [])
+
+
+format_volume_context = NAMESPACE["format_volume_context"]
+
+
+class VolumeContextFormattingTests(unittest.TestCase):
+    def test_available_volume_metrics_are_formatted(self):
+        result = format_volume_context({
+            "day_volume_change": -78.0, "average_multiple": 0.47
+        })
+        self.assertIn("-78.0%", result)
+        self.assertIn("0.47x", result)
+        self.assertIn("supporting indicators only", result)
+
+    def test_missing_volume_metrics_are_reported_as_unavailable(self):
+        result = format_volume_context({})
+        self.assertIn("previous session: unavailable", result)
+        self.assertIn("20-session average: unavailable", result)
