@@ -1383,6 +1383,12 @@ Assess the evidence according to these rules:
 - Clearly distinguish direct evidence from sector or market context.
   Do not claim any item caused the price change unless the supplied
   evidence explicitly establishes that relationship.
+- Use the volume indicators only as supporting evidence. A sharp rise
+  or fall in volume may indicate participation or trading intensity,
+  but it does not identify the reason for the move or prove buying/selling
+  by any particular investor group.
+- Do not infer delivery volume, institutional activity, accumulation,
+  distribution or operator activity from the supplied volume metrics.
 
 {news_text}
 
@@ -1401,6 +1407,7 @@ Write a concise, useful analysis using these rules:
 2. POSSIBLE IMPACT
 - Explain a plausible connection to this stock only when the supplied
   evidence supports one.
+- Use price and volume indicators as context, not as proof of a catalyst.
 - Label an interpretation as possible, not confirmed.
 - Do not claim that any article caused the price movement.
 
