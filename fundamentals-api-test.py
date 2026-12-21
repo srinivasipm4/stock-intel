@@ -35,9 +35,12 @@ def summarize(label, response):
                 if isinstance(value, list):
                     print(f"{key}: {len(value)} rows", flush=True)
                     if value:
-                        print("Sample:", json.dumps(value[0], ensure_ascii=False, default=str)[:1800], flush=True)
+                        for row in value[:5]:
+                            print(f"{key} row:", json.dumps(row, ensure_ascii=False, default=str)[:1800], flush=True)
                 elif isinstance(value, dict):
                     print(f"{key} keys:", list(value.keys())[:35], flush=True)
+                    if key in ("income", "balance_sheet", "cash_flow", "cash_flows"):
+                        print(f"{key} sample:", json.dumps(value, ensure_ascii=False, default=str)[:1800], flush=True)
             return response.ok and payload.get("status", "success") == "success" and payload.get("success", "true") in (True, "true", "success")
         print("Data sample:", json.dumps(data, ensure_ascii=False, default=str)[:2500], flush=True)
         return response.ok
@@ -69,7 +72,7 @@ def run_fincrux():
     try:
         r = requests.get(
             url,
-            params={"api_key": fincrux_key},
+            params={"api_key": fincrux_key, "statement_type": "consolidated"},
             headers={"Accept": "application/json"},
             timeout=TIMEOUT,
         )
