@@ -118,10 +118,47 @@ def period_quality(period):
     check = period.get("document_check")
     status = check.get("status") if isinstance(check, dict) else None
     if status == "confirmed":
-        return "ACCEPTED", "DalalOS document check confirmed; not an independent audit."
+        return "ACCEPTED", "DalalOS document check confirmed at period level; not an independent audit."
     if status == "conflict":
-        return "REVIEW", "DalalOS reports a document/XBRL reconciliation conflict."
+        return "REVIEW", "DalalOS reports one or more document/XBRL reconciliation conflicts."
     return "UNVERIFIED", "No confirmed document check is available."
+
+
+def metric_quality(symbol, period, section_name, field):
+    check = period.get("document_check")
+    check = check if isinstance(check, dict) else {}
+    doc_status = check.get("status")
+    conflicts = check.get("conflicts") or []
+    conflict_fields = {
+        item.get("field") for item in conflicts if isinstance(item, dict)
+    }
+    failed_checks = check.get("xbrl_checks_failed") or []
+
+    manual_reason = MANUAL_REVIEW_FIELDS.get(symbol, {}).get(field)
+    if manual_reason:
+        return "REVIEW", manual_reason
+
+    if field in conflict_fields:
+        return "REVIEW", "This metric is explicitly listed in DalalOS document/XBRL conflicts."
+
+    income = period.get("income") if isinstance(period.get("income"), dict) else {}
+    attribution = income.get("attribution_status")
+    if field in ("net_income", "net_income_owners", "net_income_nci"):
+        if attribution and attribution not in ("reconciled", "verified"):
+            return "REVIEW", f"Profit attribution status is {attribution}; confirm owners/NCI treatment."
+
+    if field == "pretax_income" and income.get("pretax_basis") == "before_associates":
+        return "REVIEW", "PBT is before associates/JVs; compare with the after-associates measure when appropriate."
+
+    if doc_status == "conflict":
+        if failed_checks:
+            return "UNVERIFIED", "Period-level reconciliation failed; this field is not named in the explicit conflict list."
+        return "UNVERIFIED", "Period document check is conflicted; this field was not individually confirmed."
+
+    if doc_status == "confirmed":
+        return "ACCEPTED", "Period document check confirmed; field definition and accounting basis must still be respected."
+
+    return "UNVERIFIED", "No confirmed document check is available for this period."
 
 
 def print_quality_summary(symbol, period):
@@ -132,35 +169,23 @@ def print_quality_summary(symbol, period):
     cash = period.get("cash_flow", period.get("cash_flows", {}))
     cash = cash if isinstance(cash, dict) else {}
     ratios = period.get("ratios") if isinstance(period.get("ratios"), dict) else {}
-    values = {}
+
     for section_name, section in (
         ("income", income), ("balance_sheet", balance),
         ("cash_flow", cash), ("ratios", ratios)
     ):
-        for key, value in section.items():
-            if key in AMOUNT_FIELDS or key in RATIO_FIELDS:
-                values[f"{section_name}.{key}"] = value
+        for field, value in section.items():
+            if value is None or (field not in AMOUNT_FIELDS and field not in RATIO_FIELDS):
+                continue
+            field_status, reason = metric_quality(symbol, period, section_name, field)
+            print(
+                f"    METRIC {section_name}.{field}: {field_status} | "
+                f"{fmt_value(field, value)} | {reason}",
+                flush=True,
+            )
 
-    cautions = MANUAL_REVIEW_FIELDS.get(symbol, {})
-    for full_key, value in values.items():
-        field = full_key.split(".", 1)[1]
-        if value is None:
-            continue
-        if field in cautions:
-            field_status = "REVIEW"
-            reason = cautions[field]
-        elif overall == "ACCEPTED":
-            field_status = "ACCEPTED"
-            reason = "DalalOS document check confirmed; verify field definition before modelling."
-        elif overall == "REVIEW":
-            field_status = "REVIEW"
-            reason = overall_reason
-        else:
-            field_status = "UNVERIFIED"
-            reason = overall_reason
-        print(f"    METRIC {full_key}: {field_status} | {fmt_value(field, value)} | {reason}", flush=True)
-
-    print("  QUALITY RULE: API availability is separate from metric quality; "
+    print("  QUALITY RULE: period status is not copied blindly to every metric. "
+          "Explicit conflicts and accounting-definition cautions take priority. "
           "UNVERIFIED does not mean incorrect.", flush=True)
 
 def request_company(symbol, company):
