@@ -92,6 +92,77 @@ def inspect_period(period):
                 print(f"    {section_name}_quality_flags={json.dumps(flags, ensure_ascii=False, default=str)}")
 
 
+
+# Company/metric mapping cautions identified during the pilot.
+# These flags prevent ambiguous values from being treated as clean inputs.
+MANUAL_REVIEW_FIELDS = {
+    "HDFCBANK": {
+        "total_revenue": "Bank field represents total income; do not compare with non-bank revenue.",
+        "pretax_income": "Document/XBRL reconciliation conflict in the pilot.",
+        "net_income": "Document/XBRL reconciliation conflict in the pilot.",
+        "total_liabilities": "Field was absent in the pilot response.",
+    },
+    "BAJFINANCE": {
+        "pretax_income": "Document/XBRL reconciliation difference in the pilot.",
+    },
+    "APLLTD": {
+        "net_income": "Confirm whether this is profit before or after non-controlling interest.",
+    },
+    "ADANIPORTS": {
+        "pretax_income": "Confirm treatment of associates/JVs and exceptional items before comparison.",
+    },
+}
+
+
+def period_quality(period):
+    check = period.get("document_check")
+    status = check.get("status") if isinstance(check, dict) else None
+    if status == "confirmed":
+        return "ACCEPTED", "DalalOS document check confirmed; not an independent audit."
+    if status == "conflict":
+        return "REVIEW", "DalalOS reports a document/XBRL reconciliation conflict."
+    return "UNVERIFIED", "No confirmed document check is available."
+
+
+def print_quality_summary(symbol, period):
+    overall, overall_reason = period_quality(period)
+    print(f"  QUALITY SUMMARY: period={overall} | reason={overall_reason}", flush=True)
+    income = period.get("income") if isinstance(period.get("income"), dict) else {}
+    balance = period.get("balance_sheet") if isinstance(period.get("balance_sheet"), dict) else {}
+    cash = period.get("cash_flow", period.get("cash_flows", {}))
+    cash = cash if isinstance(cash, dict) else {}
+    ratios = period.get("ratios") if isinstance(period.get("ratios"), dict) else {}
+    values = {}
+    for section_name, section in (
+        ("income", income), ("balance_sheet", balance),
+        ("cash_flow", cash), ("ratios", ratios)
+    ):
+        for key, value in section.items():
+            if key in AMOUNT_FIELDS or key in RATIO_FIELDS:
+                values[f"{section_name}.{key}"] = value
+
+    cautions = MANUAL_REVIEW_FIELDS.get(symbol, {})
+    for full_key, value in values.items():
+        field = full_key.split(".", 1)[1]
+        if value is None:
+            continue
+        if field in cautions:
+            field_status = "REVIEW"
+            reason = cautions[field]
+        elif overall == "ACCEPTED":
+            field_status = "ACCEPTED"
+            reason = "DalalOS document check confirmed; verify field definition before modelling."
+        elif overall == "REVIEW":
+            field_status = "REVIEW"
+            reason = overall_reason
+        else:
+            field_status = "UNVERIFIED"
+            reason = overall_reason
+        print(f"    METRIC {full_key}: {field_status} | {fmt_value(field, value)} | {reason}", flush=True)
+
+    print("  QUALITY RULE: API availability is separate from metric quality; "
+          "UNVERIFIED does not mean incorrect.", flush=True)
+
 def request_company(symbol, company):
     print(f"\n===== {company} ({symbol}) =====", flush=True)
     if not DALAL_KEY:
@@ -136,6 +207,7 @@ def request_company(symbol, company):
     print(f"Returned periods: {len(periods)}", flush=True)
     for period in periods:
         inspect_period(period)
+        print_quality_summary(symbol, period)
 
     print("Company-level bank ratios:", json.dumps(data.get("bank_ratios"), ensure_ascii=False, default=str), flush=True)
     print("Company-level definitions:", json.dumps(data.get("definitions"), ensure_ascii=False, default=str)[:3500], flush=True)
