@@ -475,14 +475,14 @@ def _extract_exchange_feed_items(root, feed_name):
     """
     entry_tags = {"item", "entry", "announcement", "record", "row"}
     title_tags = {"title", "headline", "subject", "newsheadline"}
-    link_tags = {"link", "url", "newsurl", "attachment", "attachmenturl"}
+    link_tags = {"link", "url", "newsurl", "nsurl", "attachment", "attachmenturl"}
     date_tags = {
         "pubdate", "published", "updated", "date", "newsdate",
         "newsdt", "announcementdate", "broadcastdate", "timestamp"
     }
     company_tags = {
         "company", "companyname", "securityname", "scripname",
-        "issuername", "name"
+        "issuername", "slongname", "companylongname", "scriplongname", "name"
     }
     code_tags = {
         "scripcode", "scripcd", "symbol", "ticker", "securitycode",
