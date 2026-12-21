@@ -26,4 +26,4 @@ jobs:
       - name: Compile production script
         run: python -m py_compile stock-intel.py
       - name: Run exchange feed parser tests
-        run: python -m unittest discover -s tests -p "test_exchange_news_parser.py" -v
+        run: python -m unittest discover -s tests -p "test_*.py" -v
