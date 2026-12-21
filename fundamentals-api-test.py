@@ -1,4 +1,4 @@
-"""DalalOS five-company financial-field and data-quality validation.
+"""DalalOS ten-company cross-sector financial-field and data-quality validation.
 
 Read-only diagnostic: no Google Sheets, Telegram, or production monitor writes.
 """
@@ -13,6 +13,11 @@ COMPANIES = [
     ("ACCELYA", "Accelya Solutions India"),
     ("APLLTD", "Alembic Pharmaceuticals"),
     ("ADANIPORTS", "Adani Ports"),
+    ("TCS", "Tata Consultancy Services"),
+    ("LARSEN", "Larsen & Toubro"),
+    ("MARUTI", "Maruti Suzuki India"),
+    ("NTPC", "NTPC"),
+    ("SBILIFE", "SBI Life Insurance"),
 ]
 TIMEOUT = 30
 DALAL_KEY = os.environ.get("DALAL_API_KEY", "").strip()
@@ -232,8 +237,9 @@ def request_company(symbol, company):
 
 
 print("DALALOS FINANCIAL FIELD VALIDATION - READ ONLY", flush=True)
-print("Five pilot companies; consolidated quarterly statements; up to four periods each.", flush=True)
+print("Ten cross-sector pilot companies; consolidated quarterly statements; up to four periods each.", flush=True)
 print("Amounts are shown both as returned in INR and converted to crore for readability.", flush=True)
+print("Sector sample: banking, finance, IT, diversified manufacturing/infrastructure, automobiles, energy/utilities, insurance, pharma, logistics, and business services.", flush=True)
 print("No Fincrux calls, Google Sheets writes, Telegram messages, or production monitor changes.", flush=True)
 
 results = {}
