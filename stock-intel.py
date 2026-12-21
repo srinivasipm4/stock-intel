@@ -848,7 +848,7 @@ def search_tavily_stock_news(
                 "query": query,
                 "topic": "news",
                 "search_depth": "basic",
-                "days": 2,
+                "days": 7,
                 "max_results": 5,
                 "include_answer": False,
                 "include_raw_content": False
@@ -2159,9 +2159,12 @@ def parse_news_datetime(value):
 
     return published_dt.astimezone(IST)
 
-#48-hour news date checker
+# Frequent Watchlist analysis looks back seven days.
+# The daily MainWatchlist batch retains the default 48-hour window.
+WATCHLIST_NEWS_LOOKBACK_HOURS = 24 * 7
 
-def is_within_news_window(article, now=None):
+
+def is_within_news_window(article, now=None, hours=48):
     published = str(article.get("published", "")).strip()
 
     if not published:
@@ -2184,7 +2187,7 @@ def is_within_news_window(article, now=None):
 
     age = current.astimezone(ist) - published_dt.astimezone(ist)
 
-    return timedelta(0) <= age <= timedelta(hours=48)
+    return timedelta(0) <= age <= timedelta(hours=hours)
 
 def collect_daily_batch_news():
     """Collect recent news once for the MainWatchlist daily batch."""
@@ -2856,15 +2859,19 @@ def run_watchlist_monitor():
             collected = collector()
             recent_news = [
                 article for article in collected
-                if is_within_news_window(article)
+                if is_within_news_window(
+                    article,
+                    hours=WATCHLIST_NEWS_LOOKBACK_HOURS
+                )
             ]
             alert_news.extend(recent_news)
-            
+
             logging.info(
-                "%s: %s articles collected, %s within 48 hours",
+                "%s: %s articles collected, %s within %s days",
                 collector.__name__,
                 len(collected),
-                len(recent_news)
+                len(recent_news),
+                WATCHLIST_NEWS_LOOKBACK_HOURS // 24
             )
                         
             if collector.__name__ == "collect_google_news_rss":
