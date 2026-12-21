@@ -1313,7 +1313,7 @@ def analyze_stock_drop(
             len(relevant_news), len(news_items), stock_code
         )
 
-    if include_daily_context:
+    if include_daily_context or include_watchlist_context:
         news_text = "\n\n".join(
             f"Relevance category: {str(item.get('daily_relevance', ''))[:40]}\n"
             f"Why included: {str(item.get('daily_relevance_reason', ''))[:240]}\n"
