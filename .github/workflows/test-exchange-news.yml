@@ -1,0 +1,29 @@
+name: Test NSE BSE Exchange News Parser
+
+on:
+  push:
+    branches:
+      - "test/improve-exchange-news-collector"
+    paths:
+      - "stock-intel.py"
+      - "tests/test_exchange_news_parser.py"
+      - ".github/workflows/test-exchange-news.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parser-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile production script
+        run: python -m py_compile stock-intel.py
+      - name: Run exchange feed parser tests
+        run: python -m unittest discover -s tests -p "test_exchange_news_parser.py" -v
