@@ -18,7 +18,8 @@ MARKET_PATTERN_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "MARKET_CONTEXT_PATTERN" for target in node.targets)
 )
 HELPERS.append(MARKET_PATTERN_NODE)
-NAMESPACE = {"re": re}
+import logging
+NAMESPACE = {"re": re, "logging": logging}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
 
