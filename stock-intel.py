@@ -453,7 +453,137 @@ def collect_media_rss():
 # Common NSE and BSE RSS feed collector
 # --------------------------------------------------
 
+def _xml_local_name(tag):
+    """Return an XML tag name without its namespace or punctuation."""
+    return re.sub(r"[^a-z0-9]", "", str(tag).split("}")[-1].lower())
+
+
+def _xml_element_text(element):
+    """Read all text nested inside an XML element."""
+    return " ".join(
+        part.strip()
+        for part in element.itertext()
+        if part and part.strip()
+    )
+
+
+def _extract_exchange_feed_items(root, feed_name):
+    """
+    Normalize RSS, Atom and common NSE/BSE tabular XML records.
+    Keep announcement metadata in description/entities so downstream
+    matching and AI analysis can use company names, scrip codes and subjects.
+    """
+    entry_tags = {"item", "entry", "announcement", "record", "row"}
+    title_tags = {"title", "headline", "subject", "newsheadline"}
+    link_tags = {"link", "url", "newsurl", "attachment", "attachmenturl"}
+    date_tags = {
+        "pubdate", "published", "updated", "date", "newsdate",
+        "newsdt", "announcementdate", "broadcastdate", "timestamp"
+    }
+    company_tags = {
+        "company", "companyname", "securityname", "scripname",
+        "issuername", "name"
+    }
+    code_tags = {
+        "scripcode", "scripcd", "symbol", "ticker", "securitycode",
+        "symbolname", "sc_code"
+    }
+
+    candidates = []
+    for element in root.iter():
+        if element is root:
+            continue
+        tag_name = _xml_local_name(element.tag)
+        child_names = {
+            _xml_local_name(child.tag)
+            for child in list(element)
+        }
+        if tag_name in entry_tags or child_names.intersection(title_tags):
+            candidates.append(element)
+
+    # Prefer the outermost entry-like records; nested metadata nodes should
+    # not become duplicate articles.
+    selected = []
+    selected_ids = set()
+    for element in candidates:
+        if any(parent is element for parent in selected):
+            continue
+        fields = {}
+        for child in list(element):
+            key = _xml_local_name(child.tag)
+            value = _xml_element_text(child)
+            if key and value:
+                fields.setdefault(key, value)
+        if not fields:
+            continue
+        if not any(key in fields for key in title_tags):
+            continue
+        selected.append(element)
+        selected_ids.add(id(element))
+
+    normalized = []
+    for element in selected:
+        fields = {}
+        for child in list(element):
+            key = _xml_local_name(child.tag)
+            value = _xml_element_text(child)
+            if key and value:
+                fields.setdefault(key, value)
+
+        title = next(
+            (fields[key] for key in title_tags if fields.get(key)),
+            ""
+        ).strip()
+
+        link = next(
+            (fields[key] for key in link_tags if fields.get(key)),
+            ""
+        ).strip()
+
+        # Atom commonly stores its URL in an href attribute.
+        if not link:
+            for child in list(element):
+                if _xml_local_name(child.tag) == "link":
+                    link = str(child.attrib.get("href", "")).strip()
+                    if link:
+                        break
+
+        published = next(
+            (fields[key] for key in date_tags if fields.get(key)),
+            ""
+        ).strip()
+
+        company_names = [
+            value for key, value in fields.items()
+            if key in company_tags
+        ]
+        security_codes = [
+            value for key, value in fields.items()
+            if key in code_tags
+        ]
+
+        metadata = [
+            value for key, value in fields.items()
+            if key not in title_tags and key not in link_tags
+            and key not in date_tags
+        ]
+
+        normalized.append({
+            "title": title,
+            "link": link,
+            "published": published,
+            "source": feed_name,
+            "description": " | ".join(metadata),
+            "entities": company_names + security_codes,
+            "company_names": company_names,
+            "security_codes": security_codes
+        })
+
+    return normalized
+
+
 def collect_exchange_rss():
+    """Collect and normalize NSE/BSE RSS and XML disclosure feeds."""
     all_news = []
 
     feeds = {
@@ -462,7 +592,7 @@ def collect_exchange_rss():
     }
 
     headers = {
-        "User-Agent": "Mozilla/5.0"
+        "User-Agent": "Mozilla/5.0 (compatible; StockIntelligence/1.0)"
     }
 
     for feed_name, feed_url in feeds.items():
@@ -472,32 +602,16 @@ def collect_exchange_rss():
                 headers=headers,
                 timeout=30
             )
-
             response.raise_for_status()
 
             root = ET.fromstring(response.content)
-
-            items = root.findall(".//item")
-
-            for item in items:
-                title = item.findtext("title", default="").strip()
-                link = item.findtext("link", default="").strip()
-                published = item.findtext("pubDate", default="").strip()
-
-                if not title:
-                    continue
-
-                all_news.append({
-                    "title": title,
-                    "link": link,
-                    "published": published,
-                    "source": feed_name
-                })
+            feed_items = _extract_exchange_feed_items(root, feed_name)
+            all_news.extend(feed_items)
 
             logging.info(
-                "%s: Retrieved %s items",
+                "%s: Retrieved %s normalized disclosure records",
                 feed_name,
-                len(items)
+                len(feed_items)
             )
 
         except Exception as error:
@@ -508,7 +622,7 @@ def collect_exchange_rss():
             )
 
     logging.info(
-        "Total NSE and BSE RSS items collected: %s",
+        "Total NSE and BSE disclosure records collected: %s",
         len(all_news)
     )
 
