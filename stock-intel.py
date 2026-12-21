@@ -901,6 +901,24 @@ def select_watchlist_context(stock_row, news_items, limit=8):
     )
     return selected
 
+
+def format_volume_context(volume_metrics=None):
+    """Format available price/volume indicators for the AI prompt."""
+    metrics = volume_metrics or {}
+    day_change = metrics.get("day_volume_change")
+    average_multiple = metrics.get("average_multiple")
+    lines = []
+    if day_change is None:
+        lines.append("Volume change versus previous session: unavailable")
+    else:
+        lines.append(f"Volume change versus previous session: {float(day_change):+.1f}%")
+    if average_multiple is None:
+        lines.append("Volume versus previous 20-session average: unavailable")
+    else:
+        lines.append(f"Volume versus previous 20-session average: {float(average_multiple):.2f}x")
+    lines.append("These are supporting indicators only; volume does not establish the reason for a price move.")
+    return "\\n".join(lines)
+
 # --------------------------------------------------
 # Tavily search for event-triggered stock news
 # --------------------------------------------------
@@ -1191,7 +1209,8 @@ def analyze_stock_drop(
     news_items,
     change_label="Today's price change",
     include_daily_context=False,
-    include_watchlist_context=False
+    include_watchlist_context=False,
+    volume_metrics=None
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
@@ -1313,6 +1332,8 @@ def analyze_stock_drop(
             len(relevant_news), len(news_items), stock_code
         )
 
+    volume_context = format_volume_context(volume_metrics)
+
     if include_daily_context or include_watchlist_context:
         news_text = "\n\n".join(
             f"Relevance category: {str(item.get('daily_relevance', ''))[:40]}\n"
@@ -1341,6 +1362,9 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
+
+Volume indicators (supporting context only):
+{volume_context}
 
 The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
@@ -1407,6 +1431,9 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
+
+Volume indicators (supporting context only):
+{volume_context}
 
 The following articles were selected because they appear relevant
 to this company. Relevance does not prove causation.
@@ -3264,6 +3291,10 @@ def run_watchlist_monitor():
             "company_name": company_name,
             "aliases": aliases,
             "price_change": price_change,
+            "volume_metrics": {
+                "day_volume_change": day_volume_change,
+                "average_multiple": average_multiple
+            },
             "news_items": select_watchlist_context(
                 stock_row, (alert_news or []) + tavily_news
             )
@@ -3280,7 +3311,8 @@ def run_watchlist_monitor():
                 alert["aliases"],
                 alert["price_change"],
                 alert["news_items"],
-                include_watchlist_context=True
+                include_watchlist_context=True,
+                volume_metrics=alert["volume_metrics"]
             )
         except Exception:
             logging.exception(
