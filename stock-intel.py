@@ -498,7 +498,13 @@ def _extract_exchange_feed_items(root, feed_name):
             _xml_local_name(child.tag)
             for child in list(element)
         }
-        if tag_name in entry_tags or child_names.intersection(title_tags):
+        if (
+            tag_name in entry_tags
+            or (
+                tag_name not in {"rss", "channel", "feed"}
+                and child_names.intersection(title_tags)
+            )
+        ):
             candidates.append(element)
 
     # Prefer the outermost entry-like records; nested metadata nodes should
