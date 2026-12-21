@@ -810,6 +810,97 @@ def match_news_to_stock(stock_row, news_items):
     ]
 
 
+
+MARKET_CONTEXT_PATTERN = re.compile(
+    r"\\b(?:nifty|sensex|nse|bse|rbi|sebi|rupee|indian rupee|"
+    r"crude oil|oil prices|fii|dii|foreign institutional investors|"
+    r"bond yields|india vix|india volatility index|inflation|"
+    r"fed rate|federal reserve|global markets|indian markets|"
+    r"indian economy|gdp growth|monetary policy)\\b",
+    re.IGNORECASE
+)
+
+def select_watchlist_context(stock_row, news_items, limit=8):
+    """Select direct, sector and broad-market articles with explicit labels."""
+    def normalise(value):
+        return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+    identity_names = [
+        normalise(stock_row.get("STOCK", "")),
+        normalise(stock_row.get("COMPANY", "")),
+        *[normalise(x) for x in str(stock_row.get("ALIASES", "")).split(",")]
+    ]
+    identity_names = [name for name in identity_names if name]
+    code_parts = normalise(stock_row.get("CODE", "")).split()
+    ticker = code_parts[-1] if code_parts else ""
+
+    sector = str(stock_row.get("Sector", "") or "")
+    sector_terms = {
+        normalise(part) for part in re.split(r"[-,/]", sector)
+        if len(normalise(part)) >= 4
+    }
+    if len(normalise(sector)) >= 4:
+        sector_terms.add(normalise(sector))
+
+    direct, sector_matches, market_matches = [], [], []
+    seen = set()
+    for article in news_items:
+        searchable = normalise(" ".join(str(article.get(key, "")) for key in (
+            "title", "description", "summary", "content", "entities",
+            "matched_entities", "company_names", "security_codes", "link"
+        )))
+        url = str(article.get("link", "")).strip()
+        key = url or str(article.get("title", ""))
+        if not key or key in seen:
+            continue
+
+        is_direct = any(
+            re.search(r"\\b" + re.escape(name) + r"\\b", searchable)
+            for name in identity_names
+        )
+        if ticker and len(ticker) >= 3:
+            is_direct = is_direct or bool(
+                re.search(r"\\b" + re.escape(ticker) + r"\\b", searchable)
+            )
+
+        if is_direct:
+            tagged = {**article, "watchlist_relevance": "DIRECT_COMPANY",
+                      "watchlist_relevance_reason": "Company name, alias or ticker appears in the article."}
+            direct.append(tagged)
+            seen.add(key)
+            continue
+
+        sector_hit = any(
+            re.search(r"\\b" + re.escape(term) + r"\\b", searchable)
+            for term in sector_terms
+        )
+        if sector_hit:
+            tagged = {**article, "watchlist_relevance": "RELATED_SECTOR",
+                      "watchlist_relevance_reason": "Article matches the stock's recorded sector; this is context, not company-specific evidence."}
+            sector_matches.append(tagged)
+            seen.add(key)
+            continue
+
+        if MARKET_CONTEXT_PATTERN.search(searchable):
+            tagged = {**article, "watchlist_relevance": "MARKET_WIDE",
+                      "watchlist_relevance_reason": "Article contains a recognised Indian or global market/macro indicator; relevance to this stock must be assessed, not assumed."}
+            market_matches.append(tagged)
+            seen.add(key)
+
+    selected = direct[:limit]
+    remaining = limit - len(selected)
+    if remaining > 0:
+        selected.extend(sector_matches[:min(3, remaining)])
+    remaining = limit - len(selected)
+    if remaining > 0:
+        selected.extend(market_matches[:min(2, remaining)])
+
+    logging.info(
+        "Watchlist context selected for %s: direct=%s, sector=%s, market=%s",
+        stock_row.get("CODE", ""), len(direct), len(sector_matches), len(market_matches)
+    )
+    return selected
+
 # --------------------------------------------------
 # Tavily search for event-triggered stock news
 # --------------------------------------------------
@@ -1099,7 +1190,8 @@ def analyze_stock_drop(
     price_change,
     news_items,
     change_label="Today's price change",
-    include_daily_context=False
+    include_daily_context=False,
+    include_watchlist_context=False
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
@@ -1195,13 +1287,13 @@ def analyze_stock_drop(
         if score > 0:
             matched_articles.append((score, item))
 
-    if include_daily_context:
-        # Daily MainWatchlist articles have already been selected into
+    if include_daily_context or include_watchlist_context:
+        # MainWatchlist daily and Watchlist frequent context are pre-screened into
         # direct-company, specific-sector and market-wide context groups.
         relevant_news = list(news_items[:8])
 
         logging.info(
-            "Selected %s pre-screened daily context articles for %s",
+            "Selected %s pre-screened context articles for %s",
             len(relevant_news), stock_code
         )
     else:
@@ -1240,7 +1332,7 @@ def analyze_stock_drop(
             for item in relevant_news
         )
 
-    if include_daily_context:
+    if include_daily_context or include_watchlist_context:
         prompt = f"""
 You are an Indian stock market news analyst.
 
@@ -1250,9 +1342,8 @@ Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 
-The following articles were selected as a mix of direct company,
-specific-sector and broad market context. Each article is labelled
-with its relevance category and reason.
+The following articles were pre-screened as direct company, related-sector,
+or broad market context. Each is labelled with its relevance category and reason.
 
 Assess the evidence according to these rules:
 - DIRECT_COMPANY: Give this the highest weight. It names the company,
@@ -3173,7 +3264,9 @@ def run_watchlist_monitor():
             "company_name": company_name,
             "aliases": aliases,
             "price_change": price_change,
-            "news_items": (alert_news or []) + tavily_news
+            "news_items": select_watchlist_context(
+                stock_row, (alert_news or []) + tavily_news
+            )
         })
 
     # All eligible price alerts have now been sent. Enrich them with AI
@@ -3186,7 +3279,8 @@ def run_watchlist_monitor():
                 alert["company_name"],
                 alert["aliases"],
                 alert["price_change"],
-                alert["news_items"]
+                alert["news_items"],
+                include_watchlist_context=True
             )
         except Exception:
             logging.exception(
