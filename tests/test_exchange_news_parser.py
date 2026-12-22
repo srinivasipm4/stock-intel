@@ -188,6 +188,8 @@ class PromptContextFormattingTests(unittest.TestCase):
         })
         self.assertIn("Relevance category: RELATED_SECTOR", result)
         self.assertIn("Why included: Matches the recorded sub-sector.", result)
+        self.assertIn("\\n", result)
+        self.assertNotIn("\\\\n", result)
 
     def test_daily_relevance_labels_take_precedence(self):
         result = NAMESPACE["format_context_article"]({
@@ -198,3 +200,5 @@ class PromptContextFormattingTests(unittest.TestCase):
         })
         self.assertIn("Relevance category: DIRECT_COMPANY", result)
         self.assertIn("Why included: Issuer name is present.", result)
+        self.assertIn("\\n", result)
+        self.assertNotIn("\\\\n", result)
