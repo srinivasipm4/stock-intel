@@ -646,30 +646,59 @@ def collect_exchange_rss():
     }
 
     for feed_name, feed_url in feeds.items():
-        try:
-            response = requests.get(
-                feed_url,
-                headers=headers,
-                timeout=30
-            )
-            response.raise_for_status()
+        # A single bounded retry helps with transient timeouts and truncated
+        # exchange XML without delaying the 10-minute monitoring cycle.
+        for attempt in range(2):
+            try:
+                response = requests.get(
+                    feed_url,
+                    headers=headers,
+                    timeout=20
+                )
+                response.raise_for_status()
 
-            root = ET.fromstring(response.content)
-            feed_items = _extract_exchange_feed_items(root, feed_name)
-            all_news.extend(feed_items)
+                root = ET.fromstring(response.content)
+                feed_items = _extract_exchange_feed_items(root, feed_name)
+                all_news.extend(feed_items)
 
-            logging.info(
-                "%s: Retrieved %s normalized disclosure records",
-                feed_name,
-                len(feed_items)
-            )
+                logging.info(
+                    "%s: Retrieved %s normalized disclosure records",
+                    feed_name,
+                    len(feed_items)
+                )
+                break
 
-        except Exception as error:
-            logging.warning(
-                "%s feed failed: %s",
-                feed_name,
-                error
-            )
+            except requests.HTTPError as error:
+                status = (
+                    error.response.status_code
+                    if error.response is not None else None
+                )
+                if attempt == 0 and status is not None and status >= 500:
+                    logging.warning(
+                        "%s returned HTTP %s; retrying once",
+                        feed_name,
+                        status
+                    )
+                    time.sleep(1)
+                    continue
+                logging.warning("%s feed failed: %s", feed_name, error)
+                break
+
+            except (requests.RequestException, ET.ParseError) as error:
+                if attempt == 0:
+                    logging.warning(
+                        "%s feed attempt failed (%s); retrying once",
+                        feed_name,
+                        error
+                    )
+                    time.sleep(1)
+                    continue
+                logging.warning("%s feed failed after retry: %s", feed_name, error)
+                break
+
+            except Exception as error:
+                logging.warning("%s feed failed: %s", feed_name, error)
+                break
 
     logging.info(
         "Total NSE and BSE disclosure records collected: %s",
