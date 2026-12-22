@@ -508,6 +508,43 @@ class DailyContextCategoryScoreTests(unittest.TestCase):
 
     
 class ExchangeCollectorFallbackTests(unittest.TestCase):
+    def test_empty_bse_announcements_snapshot_is_retried_once(self):
+        fake_requests = SimpleNamespace(
+            HTTPError=type("HTTPError", (Exception,), {}),
+            RequestException=type("RequestException", (Exception,), {}),
+            get=Mock()
+        )
+        empty = Mock()
+        empty.raise_for_status.return_value = None
+        empty.content = b"<rss><channel><title>BSE Latest Announcements</title></channel></rss>"
+        populated = Mock()
+        populated.raise_for_status.return_value = None
+        populated.content = (
+            b"<rss><channel><item><title>ABC Limited (500123)</title>"
+            b"<link>https://bse.test/abc</link>"
+            b"<description>ABC Limited disclosure</description>"
+            b"</item></channel></rss>"
+        )
+        test_globals = {
+            "NSE_RSS_FEEDS": {},
+            "BSE_RSS_FEEDS": {
+                "BSE Corporate Announcements":
+                    "https://www.bseindia.com/data/xml/announcements.aspx"
+            },
+            "NSE_RSS_FALLBACKS": {},
+            "requests": fake_requests
+        }
+        with patch.dict(NAMESPACE, test_globals), \\
+             patch.object(fake_requests, "get", side_effect=[empty, populated]) as get_mock, \\
+             patch.object(NAMESPACE["time"], "sleep") as sleep_mock:
+            result = NAMESPACE["collect_exchange_rss"]()
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["company_names"], ["ABC Limited"])
+        self.assertEqual(result[0]["security_codes"], ["500123"])
+        self.assertEqual(get_mock.call_count, 2)
+        self.assertEqual(sleep_mock.call_count, 1)
+
     def test_truncated_primary_nse_feed_uses_archive_fallback(self):
         fake_requests = SimpleNamespace(
             HTTPError=type("HTTPError", (Exception,), {}),
