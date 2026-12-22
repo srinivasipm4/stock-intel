@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -18,6 +18,12 @@ MARKET_PATTERN_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "MARKET_CONTEXT_PATTERN" for target in node.targets)
 )
 HELPERS.append(MARKET_PATTERN_NODE)
+DAILY_MARKET_TERMS_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "DAILY_MARKET_CONTEXT_TERMS" for target in node.targets)
+)
+HELPERS.append(DAILY_MARKET_TERMS_NODE)
 import logging
 NAMESPACE = {"re": re, "logging": logging}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
@@ -261,3 +267,37 @@ class DailyRelevanceScoringTests(unittest.TestCase):
     def test_generic_sector_word_alone_is_not_a_direct_company_match(self):
         article = {"title": "Banking sector liquidity improves"}
         self.assertEqual(self.score(self.stock, article), 0)
+
+    
+class DailyContextCategoryScoreTests(unittest.TestCase):
+    def setUp(self):
+        self.stock = {
+            "STOCK": "ABC Bank",
+            "COMPANY": "ABC Bank Limited",
+            "CODE": "NSE:ABCBANK",
+            "ALIASES": "ABC Financial",
+            "Sector": "Financial Services - Banking"
+        }
+
+    def test_sector_context_has_lower_score_than_direct_company(self):
+        selected = NAMESPACE["get_daily_stock_news"](
+            self.stock,
+            [{"title": "Banking sector faces tighter liquidity"}]
+        )
+        self.assertEqual(selected[0]["daily_relevance"], "RELATED_SECTOR")
+        self.assertEqual(selected[0]["daily_relevance_score"], 45)
+
+    def test_market_context_has_lower_score_than_sector(self):
+        selected = NAMESPACE["get_daily_stock_news"](
+            self.stock,
+            [{"title": "RBI announces new monetary policy decision"}]
+        )
+        self.assertEqual(selected[0]["daily_relevance"], "MARKET_WIDE")
+        self.assertEqual(selected[0]["daily_relevance_score"], 25)
+
+    def test_irrelevant_article_is_not_assigned_a_relevance_score(self):
+        selected = NAMESPACE["get_daily_stock_news"](
+            self.stock,
+            [{"title": "New film releases this weekend"}]
+        )
+        self.assertEqual(selected, [])
