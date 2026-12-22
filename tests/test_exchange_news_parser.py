@@ -689,3 +689,31 @@ class ProductionPublicationDateParserTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parser(value)
 
+class AdditionalNewsSafetyTests(unittest.TestCase):
+    def test_watchlist_ai_context_rejects_ticker_with_conflicting_issuer(self):
+        stock = {
+            "STOCK": "MTAR Technologies",
+            "COMPANY": "MTAR Technologies Limited",
+            "CODE": "NSE:MTARTECH",
+            "ALIASES": "",
+            "Sector": ""
+        }
+        article = {
+            "title": "MTARTECH exchange filing uploaded",
+            "entities": ["MTARTECH"],
+            "security_codes": ["MTARTECH"],
+            "company_names": ["Relaxo Footwears Limited"]
+        }
+        self.assertEqual(
+            NAMESPACE["select_watchlist_context"](stock, [article]),
+            []
+        )
+
+    def test_news_window_includes_exact_boundary_and_excludes_missing_date(self):
+        now = datetime.fromisoformat("2026-12-21T12:00:00+05:30")
+        boundary = {"published": "2026-12-19T12:00:00+05:30"}
+        missing = {"title": "No publication date"}
+        check = NAMESPACE["is_within_news_window"]
+        self.assertTrue(check(boundary, now=now, hours=48))
+        self.assertFalse(check(missing, now=now, hours=48))
+
