@@ -30,6 +30,12 @@ GOOGLE_NEWS_QUERY_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "GOOGLE_NEWS_QUERY" for target in node.targets)
 )
 HELPERS.append(GOOGLE_NEWS_QUERY_NODE)
+NSE_RSS_FALLBACKS_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "NSE_RSS_FALLBACKS" for target in node.targets)
+)
+HELPERS.append(NSE_RSS_FALLBACKS_NODE)
 
 MARKET_HOURS_NODE = next(
     node for node in TREE.body
@@ -478,6 +484,12 @@ class DailyContextCategoryScoreTests(unittest.TestCase):
 class GoogleNewsQueryWindowTests(unittest.TestCase):
     def test_google_news_query_covers_seven_day_watchlist_window(self):
         self.assertIn("when:7d", NAMESPACE["GOOGLE_NEWS_QUERY"])
+
+    def test_nse_announcements_has_alternate_archive_fallback(self):
+        self.assertEqual(
+            NAMESPACE["NSE_RSS_FALLBACKS"]["NSE Corporate Announcements"],
+            "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
+        )
 
     
 class AlertSafetyRegressionTests(unittest.TestCase):
