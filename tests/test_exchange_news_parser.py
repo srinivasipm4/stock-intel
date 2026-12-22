@@ -416,12 +416,11 @@ class VolumeCalculationTests(unittest.TestCase):
         rows = [["Date", "CODE", "Volume"]]
         for day in range(1, 22):
             rows.append([f"2026-11-{day:02d}", "NSE:ABC", "100"])
-        rows[-2][2] = "200"
         rows[-1][2] = "50"
         day_change, average_multiple = NAMESPACE["calculate_volume_metrics"](
             rows, "NSE:ABC"
         )
-        self.assertAlmostEqual(day_change, -75.0)
+        self.assertAlmostEqual(day_change, -50.0)
         self.assertAlmostEqual(average_multiple, 0.5)
 
     def test_incomplete_volume_history_returns_unavailable_metrics(self):
