@@ -197,9 +197,11 @@ class PromptContextFormattingTests(unittest.TestCase):
         result = NAMESPACE["format_context_article"]({
             "title": "Banking sector faces tighter liquidity",
             "watchlist_relevance": "RELATED_SECTOR",
+            "watchlist_relevance_score": 45,
             "watchlist_relevance_reason": "Matches the recorded sub-sector."
         })
         self.assertIn("Relevance category: RELATED_SECTOR", result)
+        self.assertIn("Relevance score: 45", result)
         self.assertIn("Why included: Matches the recorded sub-sector.", result)
         self.assertIn("\n", result)
         self.assertNotIn("\\n", result)
@@ -208,10 +210,12 @@ class PromptContextFormattingTests(unittest.TestCase):
         result = NAMESPACE["format_context_article"]({
             "title": "ABC Bank reports results",
             "daily_relevance": "DIRECT_COMPANY",
+            "daily_relevance_score": 100,
             "daily_relevance_reason": "Issuer name is present.",
             "watchlist_relevance": "RELATED_SECTOR"
         })
         self.assertIn("Relevance category: DIRECT_COMPANY", result)
+        self.assertIn("Relevance score: 100", result)
         self.assertIn("Why included: Issuer name is present.", result)
         self.assertIn("\n", result)
         self.assertNotIn("\\n", result)
