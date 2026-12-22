@@ -791,8 +791,7 @@ def match_news_to_stock(stock_row, news_items):
             str(item.get("entities", "")),
             str(item.get("matched_entities", "")),
             str(item.get("company_names", "")),
-            str(item.get("security_codes", "")),
-            str(item.get("link", ""))
+            str(item.get("security_codes", ""))
         ]))
 
         score = 0
@@ -885,7 +884,7 @@ def select_watchlist_context(stock_row, news_items, limit=8):
     for article in news_items:
         searchable = normalise(" ".join(str(article.get(key, "")) for key in (
             "title", "description", "summary", "content", "entities",
-            "matched_entities", "company_names", "security_codes", "link"
+            "matched_entities", "company_names", "security_codes"
         )))
         url = str(article.get("link", "")).strip()
         key = url or str(article.get("title", ""))
@@ -1364,8 +1363,7 @@ def analyze_stock_drop(
             str(item.get("summary", "")),
             str(item.get("content", "")),
             str(item.get("entities", "")),
-            str(item.get("matched_entities", "")),
-            link
+            str(item.get("matched_entities", ""))
         ]))
 
         score = 0
