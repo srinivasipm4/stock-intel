@@ -79,13 +79,9 @@ def main():
                     entry = next(
                         (
                             element for element in root.iter()
-                            if element is not root
-                            and any(
-                                child.tag.rsplit("}", 1)[-1].lower() in {
-                                    "title", "headline", "subject", "newsheadline"
-                                }
-                                for child in list(element)
-                            )
+                            if element.tag.rsplit("}", 1)[-1].lower() in {
+                                "item", "entry", "announcement", "record", "row"
+                            }
                         ),
                         None
                     )
