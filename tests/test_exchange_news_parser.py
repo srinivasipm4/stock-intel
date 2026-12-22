@@ -187,6 +187,13 @@ class WatchlistContextSelectionTests(unittest.TestCase):
         }]
         self.assertEqual(select_watchlist_context(self.stock, articles), [])
 
+    def test_exchange_name_alone_is_not_market_wide_context(self):
+        articles = [{
+            "title": "Company disclosure filed with NSE",
+            "link": "https://x.test/exchange"
+        }]
+        self.assertEqual(select_watchlist_context(self.stock, articles), [])
+
     def test_ticker_in_url_alone_is_not_direct_company_evidence(self):
         articles = [{
             "title": "General market update",
