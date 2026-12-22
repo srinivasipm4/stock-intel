@@ -98,7 +98,7 @@ def main():
             print(f"[FAIL] {name}: {type(error).__name__}: {error}")
 
     print(f"Live feed smoke test: {working}/{len(FEEDS)} feeds returned parseable records.")
-    return 0 if working else 1
+    return 0 if working == len(FEEDS) else 1
 
 
 if __name__ == "__main__":
