@@ -2555,6 +2555,47 @@ def is_within_news_window(article, now=None, hours=48):
 
     return timedelta(0) <= age <= timedelta(hours=hours)
 
+def canonicalize_news_url(value):
+    """Build a conservative URL key for deduplication without changing stored links."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    raw_url = str(value or "").strip()
+    if not raw_url:
+        return ""
+
+    try:
+        parts = urlsplit(raw_url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname:
+            return ""
+
+        hostname = parts.hostname.lower()
+        try:
+            port = parts.port
+        except ValueError:
+            return ""
+
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        netloc = hostname
+        if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+            netloc = f"{netloc}:{port}"
+
+        tracking_keys = {
+            "fbclid", "gclid", "dclid", "mc_cid", "mc_eid",
+            "igshid", "ocid", "cmpid"
+        }
+        query = [
+            (key, item)
+            for key, item in parse_qsl(parts.query, keep_blank_values=True)
+            if not key.lower().startswith("utm_") and key.lower() not in tracking_keys
+        ]
+        path = parts.path.rstrip("/") or "/"
+        return urlunsplit((scheme, netloc, path, urlencode(query, doseq=True), ""))
+    except (TypeError, ValueError):
+        return ""
+
+
 def collect_daily_batch_news():
     """Collect recent news once for the MainWatchlist daily batch."""
 
@@ -2576,11 +2617,12 @@ def collect_daily_batch_news():
                     continue
 
                 url = str(article.get("link", "")).strip()
+                dedupe_key = canonicalize_news_url(url)
 
-                if not url or url in seen_urls:
+                if not url or not dedupe_key or dedupe_key in seen_urls:
                     continue
 
-                seen_urls.add(url)
+                seen_urls.add(dedupe_key)
                 all_news.append(article)
 
             logging.info(
