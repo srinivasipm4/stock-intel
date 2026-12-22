@@ -246,13 +246,13 @@ class DailyRelevanceScoringTests(unittest.TestCase):
             100
         )
 
-    def test_exchange_security_metadata_is_used_for_ticker_match(self):
+    def test_exchange_issuer_metadata_confirms_direct_match(self):
         article = {
             "title": "Company disclosure uploaded",
             "company_names": ["ABC Bank Limited"],
             "security_codes": ["ABCBANK"]
         }
-        self.assertEqual(self.score(self.stock, article), 90)
+        self.assertEqual(self.score(self.stock, article), 100)
 
     def test_conflicting_exchange_issuer_metadata_rejects_ticker_match(self):
         stock = {
