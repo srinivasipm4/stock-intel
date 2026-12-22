@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -200,5 +200,18 @@ class PromptContextFormattingTests(unittest.TestCase):
         })
         self.assertIn("Relevance category: DIRECT_COMPANY", result)
         self.assertIn("Why included: Issuer name is present.", result)
+        self.assertIn("\n", result)
+        self.assertNotIn("\\n", result)
+
+    
+class StockPromptInputTests(unittest.TestCase):
+    def test_sector_and_real_volume_metrics_are_in_prompt_context(self):
+        result = NAMESPACE["format_stock_context"](
+            "Financial Services - Banking",
+            {"day_volume_change": -78.0, "average_multiple": 0.47}
+        )
+        self.assertIn("Sector / industry: Financial Services - Banking", result)
+        self.assertIn("Volume change versus previous session: -78.0%", result)
+        self.assertIn("20-session average: 0.47x", result)
         self.assertIn("\n", result)
         self.assertNotIn("\\n", result)
