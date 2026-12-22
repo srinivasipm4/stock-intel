@@ -713,7 +713,7 @@ class AdditionalNewsSafetyTests(unittest.TestCase):
         now = datetime.fromisoformat("2026-12-21T12:00:00+05:30")
         boundary = {"published": "2026-12-19T12:00:00+05:30"}
         missing = {"title": "No publication date"}
-        check = NAMESPACE["is_within_news_window"]
+        check = is_within_news_window
         self.assertTrue(check(boundary, now=now, hours=48))
         self.assertFalse(check(missing, now=now, hours=48))
 
