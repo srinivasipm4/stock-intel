@@ -604,10 +604,12 @@ class GoogleNewsQueryWindowTests(unittest.TestCase):
 class AlertSafetyRegressionTests(unittest.TestCase):
     def test_market_hours_gate_boundaries(self):
         check = NAMESPACE["is_market_hours"]
+        self.assertTrue(check(datetime.fromisoformat("2026-12-22T09:00:00+05:30")))
         self.assertTrue(check(datetime.fromisoformat("2026-12-22T09:15:00+05:30")))
+        self.assertFalse(check(datetime.fromisoformat("2026-12-22T08:59:00+05:30")) )
         self.assertTrue(check(datetime.fromisoformat("2026-12-22T15:29:00+05:30")))
         self.assertFalse(check(datetime.fromisoformat("2026-12-22T15:30:00+05:30")))
-        self.assertFalse(check(datetime.fromisoformat("2026-12-22T09:14:00+05:30")))
+        self.assertTrue(check(datetime.fromisoformat("2026-12-22T09:14:00+05:30")) )
         self.assertFalse(check(datetime.fromisoformat("2026-12-26T10:00:00+05:30")))
 
     def test_negative_price_thresholds_remain_separate(self):
