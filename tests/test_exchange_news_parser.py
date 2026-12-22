@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -215,3 +215,36 @@ class StockPromptInputTests(unittest.TestCase):
         self.assertIn("20-session average: 0.47x", result)
         self.assertIn("\n", result)
         self.assertNotIn("\\n", result)
+
+    
+class DailyRelevanceScoringTests(unittest.TestCase):
+    def setUp(self):
+        self.stock = {
+            "STOCK": "ABC Bank",
+            "COMPANY": "ABC Bank Limited",
+            "CODE": "NSE:ABCBANK",
+            "ALIASES": "ABC Financial"
+        }
+        self.score = NAMESPACE["_daily_company_match_score"]
+
+    def test_exact_company_identity_scores_highest(self):
+        self.assertEqual(
+            self.score(self.stock, {"title": "ABC Bank wins a large contract"}),
+            100
+        )
+
+    def test_exchange_security_metadata_is_used_for_ticker_match(self):
+        article = {
+            "title": "Company disclosure uploaded",
+            "company_names": ["Unrelated issuer"],
+            "security_codes": ["ABCBANK"]
+        }
+        self.assertEqual(self.score(self.stock, article), 90)
+
+    def test_distinctive_company_terms_can_match_when_full_name_is_absent(self):
+        article = {"title": "ABC banking operations expanded by Bank"}
+        self.assertEqual(self.score(self.stock, article), 70)
+
+    def test_generic_sector_word_alone_is_not_a_direct_company_match(self):
+        article = {"title": "Banking sector liquidity improves"}
+        self.assertEqual(self.score(self.stock, article), 0)
