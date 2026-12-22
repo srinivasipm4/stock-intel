@@ -43,7 +43,7 @@ THRESHOLDS_NODE = next(
 )
 HELPERS.append(THRESHOLDS_NODE)
 import logging
-NAMESPACE = {"re": re, "logging": logging, "datetime": __import__("datetime").datetime, "IST": ZoneInfo("Asia/Kolkata")}
+NAMESPACE = {"re": re, "logging": logging, "datetime": __import__("datetime").datetime, "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata")}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
 
