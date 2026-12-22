@@ -307,6 +307,13 @@ NSE_RSS_FEEDS = {
         "https://nsearchives.nseindia.com/content/RSS/Annual_Reports.xml"
 }
 
+# The alternate archive host has been observed to serve valid announcements
+# XML when the primary nsearchives host returns a truncated response.
+NSE_RSS_FALLBACKS = {
+    "NSE Corporate Announcements":
+        "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
+}
+
 
 # --------------------------------------------------
 # BSE RSS feed configuration
@@ -658,58 +665,81 @@ def collect_exchange_rss():
     }
 
     for feed_name, feed_url in feeds.items():
-        # A single bounded retry helps with transient timeouts and truncated
-        # exchange XML without delaying the 10-minute monitoring cycle.
-        for attempt in range(2):
-            try:
-                response = requests.get(
-                    feed_url,
-                    headers=headers,
-                    timeout=20
-                )
-                response.raise_for_status()
+        candidate_urls = [feed_url]
+        fallback_url = NSE_RSS_FALLBACKS.get(feed_name)
+        if fallback_url and fallback_url != feed_url:
+            candidate_urls.append(fallback_url)
 
-                root = ET.fromstring(response.content)
-                feed_items = _extract_exchange_feed_items(root, feed_name)
-                all_news.extend(feed_items)
-
-                logging.info(
-                    "%s: Retrieved %s normalized disclosure records",
-                    feed_name,
-                    len(feed_items)
-                )
-                break
-
-            except requests.HTTPError as error:
-                status = (
-                    error.response.status_code
-                    if error.response is not None else None
-                )
-                if attempt == 0 and status is not None and status >= 500:
-                    logging.warning(
-                        "%s returned HTTP %s; retrying once",
-                        feed_name,
-                        status
+        feed_succeeded = False
+        for url_index, candidate_url in enumerate(candidate_urls):
+            # One bounded retry per host. If the primary NSE announcements
+            # host remains malformed, try the known-good archive host.
+            for attempt in range(2):
+                try:
+                    response = requests.get(
+                        candidate_url,
+                        headers=headers,
+                        timeout=20
                     )
-                    time.sleep(1)
-                    continue
-                logging.warning("%s feed failed: %s", feed_name, error)
-                break
+                    response.raise_for_status()
 
-            except (requests.RequestException, ET.ParseError) as error:
-                if attempt == 0:
-                    logging.warning(
-                        "%s feed attempt failed (%s); retrying once",
+                    root = ET.fromstring(response.content)
+                    feed_items = _extract_exchange_feed_items(root, feed_name)
+                    all_news.extend(feed_items)
+                    feed_succeeded = True
+
+                    host_note = " (fallback host)" if url_index else ""
+                    logging.info(
+                        "%s%s: Retrieved %s normalized disclosure records",
                         feed_name,
+                        host_note,
+                        len(feed_items)
+                    )
+                    break
+
+                except requests.HTTPError as error:
+                    status = (
+                        error.response.status_code
+                        if error.response is not None else None
+                    )
+                    if attempt == 0 and status is not None and status >= 500:
+                        logging.warning(
+                            "%s returned HTTP %s; retrying once",
+                            feed_name,
+                            status
+                        )
+                        time.sleep(1)
+                        continue
+                    logging.warning(
+                        "%s host %s failed: %s",
+                        feed_name,
+                        "primary" if url_index == 0 else "fallback",
                         error
                     )
-                    time.sleep(1)
-                    continue
-                logging.warning("%s feed failed after retry: %s", feed_name, error)
-                break
+                    break
 
-            except Exception as error:
-                logging.warning("%s feed failed: %s", feed_name, error)
+                except (requests.RequestException, ET.ParseError) as error:
+                    if attempt == 0:
+                        logging.warning(
+                            "%s feed attempt failed (%s); retrying once",
+                            feed_name,
+                            error
+                        )
+                        time.sleep(1)
+                        continue
+                    logging.warning(
+                        "%s host %s failed after retry: %s",
+                        feed_name,
+                        "primary" if url_index == 0 else "fallback",
+                        error
+                    )
+                    break
+
+                except Exception as error:
+                    logging.warning("%s feed failed: %s", feed_name, error)
+                    break
+
+            if feed_succeeded:
                 break
 
     logging.info(
