@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -177,3 +177,24 @@ class VolumeContextFormattingTests(unittest.TestCase):
         result = format_volume_context({})
         self.assertIn("previous session: unavailable", result)
         self.assertIn("20-session average: unavailable", result)
+
+    
+class PromptContextFormattingTests(unittest.TestCase):
+    def test_watchlist_relevance_labels_are_preserved(self):
+        result = NAMESPACE["format_context_article"]({
+            "title": "Banking sector faces tighter liquidity",
+            "watchlist_relevance": "RELATED_SECTOR",
+            "watchlist_relevance_reason": "Matches the recorded sub-sector."
+        })
+        self.assertIn("Relevance category: RELATED_SECTOR", result)
+        self.assertIn("Why included: Matches the recorded sub-sector.", result)
+
+    def test_daily_relevance_labels_take_precedence(self):
+        result = NAMESPACE["format_context_article"]({
+            "title": "ABC Bank reports results",
+            "daily_relevance": "DIRECT_COMPANY",
+            "daily_relevance_reason": "Issuer name is present.",
+            "watchlist_relevance": "RELATED_SECTOR"
+        })
+        self.assertIn("Relevance category: DIRECT_COMPANY", result)
+        self.assertIn("Why included: Issuer name is present.", result)
