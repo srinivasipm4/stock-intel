@@ -506,7 +506,9 @@ def _extract_exchange_feed_items(root, feed_name):
         if (
             tag_name in entry_tags
             or (
-                tag_name not in {"rss", "channel", "feed"}
+                tag_name not in {
+                    "rss", "channel", "feed", "image", "textinput", "source"
+                }
                 and child_names.intersection(title_tags)
             )
         ):
@@ -568,6 +570,17 @@ def _extract_exchange_feed_items(root, feed_name):
             value for key, value in fields.items()
             if key in company_tags
         ]
+        # NSE RSS commonly embeds the issuer name in the description rather
+        # than a dedicated company-name XML element.
+        if not company_names:
+            description_text = fields.get("description", "")
+            issuer_match = re.match(
+                r"^\\s*(.{2,120}?)\\s+has informed the exchange\\b",
+                description_text,
+                flags=re.IGNORECASE
+            )
+            if issuer_match:
+                company_names = [issuer_match.group(1).strip(" -|")]
         security_codes = [
             value for key, value in fields.items()
             if key in code_tags
