@@ -123,6 +123,17 @@ class ExchangeFeedParserTests(unittest.TestCase):
         self.assertEqual(items[0]["company_names"], ["Valplast Technologies Ltd"])
         self.assertEqual(items[0]["security_codes"], ["544565"])
 
+    def test_bse_company_and_scrip_code_are_extracted_from_title(self):
+        xml = """<rss><channel><item>
+        <title>Gail (India) Ltd (532155) - EX Date : 22 Dec, 2026</title>
+        <link>https://bse.test/corporate-action</link>
+        <description>SEGMENT : EQUITY | PURPOSE : Interim Dividend</description>
+        </item></channel></rss>"""
+        items = extract(ET.fromstring(xml), "BSE Corporate Actions")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["company_names"], ["Gail (India) Ltd"])
+        self.assertEqual(items[0]["security_codes"], ["532155"])
+
     def test_empty_or_unrecognized_feed_returns_no_records(self):
         xml = "<rss><channel><title>Feed title only</title></channel></rss>"
         self.assertEqual(extract(ET.fromstring(xml), "Empty Feed"), [])
