@@ -2432,7 +2432,7 @@ def _daily_company_match_score(stock_row, article):
     for name in identity_names:
         normalised = re.sub(r"[^a-z0-9]+", " ", name).strip()
         if normalised and re.search(
-            r"\\b" + re.escape(normalised) + r"\\b",
+            r"\b" + re.escape(normalised) + r"\b",
             searchable
         ):
             return 100
@@ -2442,7 +2442,7 @@ def _daily_company_match_score(stock_row, article):
     ).split()
     ticker = code_parts[-1] if code_parts else ""
     if ticker and len(ticker) >= 3 and re.search(
-        r"\\b" + re.escape(ticker) + r"\\b",
+        r"\b" + re.escape(ticker) + r"\b",
         searchable
     ):
         return 90
@@ -2461,7 +2461,7 @@ def _daily_company_match_score(stock_row, article):
     }
     matched_terms = {
         term for term in distinctive_terms
-        if re.search(r"\\b" + re.escape(term) + r"\\b", searchable)
+        if re.search(r"\b" + re.escape(term) + r"\b", searchable)
     }
     return 70 if len(matched_terms) >= 2 else 0
 
