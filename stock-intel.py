@@ -1030,13 +1030,25 @@ def select_watchlist_context(stock_row, news_items, limit=8):
         if not key or key in seen:
             continue
 
+        # Company names and aliases are direct identity evidence. A ticker
+        # alone is accepted only when exchange issuer metadata does not name
+        # a different company; keep this rule consistent with daily matching.
         is_direct = any(
             re.search(r"\b" + re.escape(name) + r"\b", searchable)
             for name in identity_names
         )
-        if ticker and len(ticker) >= 3:
-            is_direct = is_direct or bool(
-                re.search(r"\b" + re.escape(ticker) + r"\b", searchable)
+        ticker_match = bool(
+            ticker
+            and len(ticker) >= 3
+            and re.search(r"\b" + re.escape(ticker) + r"\b", searchable)
+        )
+        if ticker_match and not _exchange_issuer_conflicts(stock_row, article):
+            is_direct = True
+        elif ticker_match:
+            logging.warning(
+                "Rejected Watchlist context ticker match for %s: "
+                "exchange issuer metadata conflicts with stock identity",
+                stock_row.get("CODE", "")
             )
 
         if is_direct:
