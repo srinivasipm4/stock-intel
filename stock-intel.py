@@ -1392,8 +1392,6 @@ Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 {stock_context}
 
-{stock_context}
-
 The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
 
@@ -1466,8 +1464,6 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
-{stock_context}
-
 {stock_context}
 
 The following articles were selected because they appear relevant
