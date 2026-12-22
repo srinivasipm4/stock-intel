@@ -575,7 +575,7 @@ def _extract_exchange_feed_items(root, feed_name):
         if not company_names:
             description_text = fields.get("description", "")
             issuer_match = re.match(
-                r"^\\s*(.{2,120}?)\\s+has informed the exchange\\b",
+                r"^\s*(.{2,120}?)\s+has informed the exchange\b",
                 description_text,
                 flags=re.IGNORECASE
             )
