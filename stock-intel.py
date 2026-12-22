@@ -1470,6 +1470,8 @@ The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
 
 Assess the evidence according to these rules:
+- Relevance scores are deterministic screening weights, not probabilities,
+  confidence percentages or proof that an article caused the price move.
 - DIRECT_COMPANY: Give this the highest weight. It names the company,
   its stock, ticker or a recognised alias.
 - RELATED_SECTOR: Consider whether the specific sector or sub-sector
