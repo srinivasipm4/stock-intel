@@ -216,7 +216,7 @@ class WatchlistAnalysisWithoutNewsTests(unittest.TestCase):
         self.assertEqual(len(generated_prompts), 1)
         self.assertIn("No relevant company-specific", generated_prompts[0])
         self.assertIn("Today's price change: -5.20%", generated_prompts[0])
-        self.assertIn("Weekly % Change: -8.70%", generated_prompts[0])
+        self.assertIn("Additional weekly price change: -8.70%", generated_prompts[0])
         self.assertIn("Private Banks", generated_prompts[0])
         self.assertIn("2.10x", generated_prompts[0])
 
