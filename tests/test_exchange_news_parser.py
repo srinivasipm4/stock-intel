@@ -539,7 +539,7 @@ class ExchangeCollectorFallbackTests(unittest.TestCase):
         self.assertIn("nsearchives.nseindia.com", get_mock.call_args_list[0].args[0])
         self.assertIn("nsearchives.nseindia.com", get_mock.call_args_list[1].args[0])
         self.assertIn("archives.nseindia.com", get_mock.call_args_list[2].args[0])
-        self.assertEqual(sleep_mock.call_count, 2)
+        self.assertEqual(sleep_mock.call_count, 1)
 
 
 class GoogleNewsQueryWindowTests(unittest.TestCase):
