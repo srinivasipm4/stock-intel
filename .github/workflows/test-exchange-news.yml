@@ -10,6 +10,12 @@ on:
       - "tests/live_feed_smoke.py"
       - ".github/workflows/test-exchange-news.yml"
   workflow_dispatch:
+    inputs:
+      run_live_feed_smoke:
+        description: "Also test current NSE, BSE and Google News feeds (read-only)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
