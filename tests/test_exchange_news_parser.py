@@ -24,6 +24,12 @@ DAILY_MARKET_TERMS_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "DAILY_MARKET_CONTEXT_TERMS" for target in node.targets)
 )
 HELPERS.append(DAILY_MARKET_TERMS_NODE)
+GOOGLE_NEWS_QUERY_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "GOOGLE_NEWS_QUERY" for target in node.targets)
+)
+HELPERS.append(GOOGLE_NEWS_QUERY_NODE)
 import logging
 NAMESPACE = {"re": re, "logging": logging}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
@@ -338,3 +344,8 @@ class DailyContextCategoryScoreTests(unittest.TestCase):
             [{"title": "New film releases this weekend"}]
         )
         self.assertEqual(selected, [])
+
+    
+class GoogleNewsQueryWindowTests(unittest.TestCase):
+    def test_google_news_query_covers_seven_day_watchlist_window(self):
+        self.assertIn("when:7d", NAMESPACE["GOOGLE_NEWS_QUERY"])
