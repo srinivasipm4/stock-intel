@@ -609,8 +609,8 @@ def _extract_exchange_feed_items(root, feed_name):
         # event label/date to the issuer name (for example, "Issuer Ltd -
         # Ex-Date: ..."). Extract only when that explicit delimiter exists.
         nse_action_title_match = re.match(
-            r"^(.+?)\\s+-\\s+(?:ex[- ]?date|record date|book closure|"
-            r"payment date|redemption date|maturity date)\\b",
+            r"^(.+?)\s+-\s+(?:ex[- ]?date|record date|book closure|"
+            r"payment date|redemption date|maturity date)\b",
             title,
             flags=re.IGNORECASE
         )
