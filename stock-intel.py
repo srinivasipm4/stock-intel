@@ -224,11 +224,16 @@ def calculate_volume_metrics(volume_rows, stock):
 # Google News RSS collection
 # --------------------------------------------------
 
+GOOGLE_NEWS_QUERY = (
+    "Indian stock market OR NSE OR BSE OR Nifty OR Sensex when:7d"
+)
+
+
 def collect_google_news_rss():
     feed_url = "https://news.google.com/rss/search"
 
     params = {
-        "q": "Indian stock market OR NSE OR BSE OR Nifty OR Sensex when:1d",
+        "q": GOOGLE_NEWS_QUERY,
         "hl": "en-IN",
         "gl": "IN",
         "ceid": "IN:en"
@@ -300,6 +305,13 @@ NSE_RSS_FEEDS = {
 
     "NSE Annual Reports":
         "https://nsearchives.nseindia.com/content/RSS/Annual_Reports.xml"
+}
+
+# The alternate archive host has been observed to serve valid announcements
+# XML when the primary nsearchives host returns a truncated response.
+NSE_RSS_FALLBACKS = {
+    "NSE Corporate Announcements":
+        "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
 }
 
 
@@ -453,7 +465,206 @@ def collect_media_rss():
 # Common NSE and BSE RSS feed collector
 # --------------------------------------------------
 
+def _xml_local_name(tag):
+    """Return an XML tag name without its namespace or punctuation."""
+    return re.sub(r"[^a-z0-9]", "", str(tag).split("}")[-1].lower())
+
+
+def _xml_element_text(element):
+    """Read all text nested inside an XML element."""
+    return " ".join(
+        part.strip()
+        for part in element.itertext()
+        if part and part.strip()
+    )
+
+
+def _extract_exchange_feed_items(root, feed_name):
+    """
+    Normalize RSS, Atom and common NSE/BSE tabular XML records.
+    Keep announcement metadata in description/entities so downstream
+    matching and AI analysis can use company names, scrip codes and subjects.
+    """
+    entry_tags = {"item", "entry", "announcement", "record", "row"}
+    title_tags = {"title", "headline", "subject", "newsheadline"}
+    link_tags = {"link", "url", "newsurl", "nsurl", "attachment", "attachmenturl"}
+    date_tags = {
+        "pubdate", "published", "updated", "date", "newsdate",
+        "newsdt", "announcementdate", "broadcastdate", "timestamp"
+    }
+    company_tags = {
+        "company", "companyname", "securityname", "scripname",
+        "issuername", "slongname", "companylongname", "scriplongname", "name"
+    }
+    code_tags = {
+        "scripcode", "scripcd", "symbol", "ticker", "securitycode",
+        "symbolname", "sc_code"
+    }
+
+    candidates = []
+    for element in root.iter():
+        if element is root:
+            continue
+        tag_name = _xml_local_name(element.tag)
+        child_names = {
+            _xml_local_name(child.tag)
+            for child in list(element)
+        }
+        if (
+            tag_name in entry_tags
+            or (
+                tag_name not in {
+                    "rss", "channel", "feed", "image", "textinput", "source"
+                }
+                and child_names.intersection(title_tags)
+            )
+        ):
+            candidates.append(element)
+
+    # Prefer the outermost entry-like records; nested metadata nodes should
+    # not become duplicate articles.
+    selected = []
+    selected_ids = set()
+    for element in candidates:
+        if any(parent is element for parent in selected):
+            continue
+        fields = {}
+        for child in list(element):
+            key = _xml_local_name(child.tag)
+            value = _xml_element_text(child)
+            if key and value:
+                fields.setdefault(key, value)
+        if not fields:
+            continue
+        if not any(key in fields for key in title_tags):
+            continue
+        selected.append(element)
+        selected_ids.add(id(element))
+
+    normalized = []
+    for element in selected:
+        fields = {}
+        for child in list(element):
+            key = _xml_local_name(child.tag)
+            value = _xml_element_text(child)
+            if key and value:
+                fields.setdefault(key, value)
+
+        title = next(
+            (fields[key] for key in title_tags if fields.get(key)),
+            ""
+        ).strip()
+
+        link = next(
+            (fields[key] for key in link_tags if fields.get(key)),
+            ""
+        ).strip()
+
+        # Atom commonly stores its URL in an href attribute.
+        if not link:
+            for child in list(element):
+                if _xml_local_name(child.tag) == "link":
+                    link = str(child.attrib.get("href", "")).strip()
+                    if link:
+                        break
+
+        published = next(
+            (fields[key] for key in date_tags if fields.get(key)),
+            ""
+        ).strip()
+
+        company_names = [
+            value for key, value in fields.items()
+            if key in company_tags
+        ]
+        # NSE RSS commonly embeds the issuer name in the description rather
+        # than a dedicated company-name XML element.
+        if not company_names:
+            description_text = fields.get("description", "")
+            issuer_match = re.match(
+                r"^\s*(.{2,120}?)\s+has informed the exchange\b",
+                description_text,
+                flags=re.IGNORECASE
+            )
+            if issuer_match:
+                company_names = [issuer_match.group(1).strip(" -|")]
+        security_codes = [
+            value for key, value in fields.items()
+            if key in code_tags
+        ]
+
+        # Several BSE RSS feeds encode the issuer and numeric scrip code
+        # only in the headline, without separate XML fields.
+        bse_title_match = re.match(
+            r"^(.+?)\s*\((\d{5,6})\)(?:\s*[-–].*)?$",
+            title
+        )
+        if bse_title_match:
+            if not company_names:
+                company_names = [bse_title_match.group(1).strip()]
+            if not security_codes:
+                security_codes = [bse_title_match.group(2)]
+
+        # NSE Corporate Actions headlines often append a standardized
+        # event label/date to the issuer name (for example, "Issuer Ltd -
+        # Ex-Date: ..."). Extract only when that explicit delimiter exists.
+        nse_action_title_match = re.match(
+            r"^(.+?)\s+-\s+(?:ex[- ]?date|record date|book closure|"
+            r"payment date|redemption date|maturity date)\b",
+            title,
+            flags=re.IGNORECASE
+        )
+        if not company_names and nse_action_title_match:
+            company_names = [nse_action_title_match.group(1).strip()]
+
+        # Some NSE RSS records use the issuer name as the title and a
+        # generic disclosure subject as the description.
+        if not company_names and re.search(
+            r"\b(?:limited|ltd\.?|bank|industries|technologies|healthcare|"
+            r"pharma|finance|capital|power|energy|motors|steel|cement|"
+            r"chemicals|invit|reit|corporation|enterprises|services|"
+            r"systems|infrastructure|textiles|foods|metals|realty|"
+            r"properties|housing|hotels)\s*$",
+            title,
+            flags=re.IGNORECASE
+        ):
+            company_names = [title]
+
+        # BSE RSS often places the issuer and scrip code together in the
+        # headline, e.g. "Valplast Technologies Ltd (544565)".
+        if not company_names and security_codes:
+            title_company = title
+            for security_code in security_codes:
+                title_company = re.sub(
+                    r"\s*\(" + re.escape(str(security_code)) + r"\)\s*$",
+                    "",
+                    title_company
+                ).strip()
+            if title_company and title_company != title:
+                company_names = [title_company]
+
+        metadata = [
+            value for key, value in fields.items()
+            if key not in title_tags and key not in link_tags
+            and key not in date_tags
+        ]
+
+        normalized.append({
+            "title": title,
+            "link": link,
+            "published": published,
+            "source": feed_name,
+            "description": " | ".join(metadata),
+            "entities": company_names + security_codes,
+            "company_names": company_names,
+            "security_codes": security_codes
+        })
+
+    return normalized
+
+
 def collect_exchange_rss():
+    """Collect and normalize NSE/BSE RSS and XML disclosure feeds."""
     all_news = []
 
     feeds = {
@@ -462,53 +673,106 @@ def collect_exchange_rss():
     }
 
     headers = {
-        "User-Agent": "Mozilla/5.0"
+        "User-Agent": "Mozilla/5.0 (compatible; StockIntelligence/1.0)"
     }
 
     for feed_name, feed_url in feeds.items():
-        try:
-            response = requests.get(
-                feed_url,
-                headers=headers,
-                timeout=30
-            )
+        candidate_urls = [feed_url]
+        fallback_url = NSE_RSS_FALLBACKS.get(feed_name)
+        if fallback_url and fallback_url != feed_url:
+            candidate_urls.append(fallback_url)
 
-            response.raise_for_status()
+        feed_succeeded = False
+        for url_index, candidate_url in enumerate(candidate_urls):
+            # One bounded retry per host. If the primary NSE announcements
+            # host remains malformed, try the known-good archive host.
+            for attempt in range(2):
+                try:
+                    response = requests.get(
+                        candidate_url,
+                        headers=headers,
+                        timeout=20
+                    )
+                    response.raise_for_status()
 
-            root = ET.fromstring(response.content)
+                    root = ET.fromstring(response.content)
+                    feed_items = _extract_exchange_feed_items(root, feed_name)
 
-            items = root.findall(".//item")
+                    # BSE Corporate Announcements has intermittently returned
+                    # a valid channel-only RSS snapshot despite normally
+                    # containing thousands of items. Retry that empty snapshot
+                    # once; other legitimately empty feeds are left untouched.
+                    if (
+                        not feed_items
+                        and feed_name == "BSE Corporate Announcements"
+                        and attempt == 0
+                    ):
+                        logging.warning(
+                            "%s returned valid XML with zero items; retrying once",
+                            feed_name
+                        )
+                        time.sleep(1)
+                        continue
 
-            for item in items:
-                title = item.findtext("title", default="").strip()
-                link = item.findtext("link", default="").strip()
-                published = item.findtext("pubDate", default="").strip()
+                    all_news.extend(feed_items)
+                    feed_succeeded = True
 
-                if not title:
-                    continue
+                    host_note = " (fallback host)" if url_index else ""
+                    logging.info(
+                        "%s%s: Retrieved %s normalized disclosure records",
+                        feed_name,
+                        host_note,
+                        len(feed_items)
+                    )
+                    break
 
-                all_news.append({
-                    "title": title,
-                    "link": link,
-                    "published": published,
-                    "source": feed_name
-                })
+                except requests.HTTPError as error:
+                    status = (
+                        error.response.status_code
+                        if error.response is not None else None
+                    )
+                    if attempt == 0 and status is not None and status >= 500:
+                        logging.warning(
+                            "%s returned HTTP %s; retrying once",
+                            feed_name,
+                            status
+                        )
+                        time.sleep(1)
+                        continue
+                    logging.warning(
+                        "%s host %s failed: %s",
+                        feed_name,
+                        "primary" if url_index == 0 else "fallback",
+                        error
+                    )
+                    break
 
-            logging.info(
-                "%s: Retrieved %s items",
-                feed_name,
-                len(items)
-            )
+                except (requests.RequestException, ET.ParseError) as error:
+                    if attempt == 0:
+                        logging.warning(
+                            "%s feed attempt failed (%s); retrying once",
+                            feed_name,
+                            error
+                        )
+                        time.sleep(1)
+                        continue
+                    logging.warning(
+                        "%s host %s failed after retry: %s",
+                        feed_name,
+                        "primary" if url_index == 0 else "fallback",
+                        error
+                    )
+                    break
 
-        except Exception as error:
-            logging.warning(
-                "%s feed failed: %s",
-                feed_name,
-                error
-            )
+                except Exception as error:
+                    logging.warning("%s feed failed: %s", feed_name, error)
+                    break
+
+            if feed_succeeded:
+                break
 
     logging.info(
-        "Total NSE and BSE RSS items collected: %s",
+        "Total NSE and BSE disclosure records collected: %s",
         len(all_news)
     )
 
@@ -548,6 +812,50 @@ def is_excluded_from_news(stock_row):
     return False
 
    
+def _exchange_issuer_conflicts(stock_row, article):
+    """Return True when matching exchange security metadata names another issuer."""
+    company_metadata = article.get("company_names") or []
+    if isinstance(company_metadata, str):
+        company_metadata = [company_metadata]
+    if not company_metadata:
+        return False
+
+    identity_names = [
+        re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
+        for value in (
+            stock_row.get("STOCK", ""),
+            stock_row.get("COMPANY", ""),
+            *str(stock_row.get("ALIASES", "")).split(",")
+        )
+        if str(value or "").strip()
+    ]
+    generic = {
+        "limited", "ltd", "industries", "industry", "company",
+        "corporation", "corporate", "enterprises", "enterprise",
+        "india", "indian", "group", "services", "service",
+        "holdings", "holding", "private", "public"
+    }
+    identity_terms = {
+        word
+        for name in identity_names
+        for word in name.split()
+        if len(word) >= 5 and word not in generic
+    }
+    for value in company_metadata:
+        metadata_name = re.sub(
+            r"[^a-z0-9]+", " ", str(value).lower()
+        ).strip()
+        if metadata_name in identity_names:
+            return False
+        metadata_terms = {
+            word for word in metadata_name.split()
+            if len(word) >= 5 and word not in generic
+        }
+        if len(identity_terms.intersection(metadata_terms)) >= 2:
+            return False
+    return True
+
+
 #Mathcing function
 
 
@@ -580,31 +888,18 @@ def match_news_to_stock(stock_row, news_items):
         if name
     ]
 
-    # Extract the full sector and its specific sub-sector.
-    sector = normalise(stock_row.get("Sector", ""))
+    # Match only the most specific recorded sub-sector to avoid
+    # broad parent labels creating unrelated matches.
     sector_parts = [
         normalise(part)
-        for part in str(stock_row.get("Sector", "")).split("-")
+        for part in re.split(r"[-,/|]", str(stock_row.get("Sector", "")))
         if normalise(part)
     ]
-
-    sector_terms = set()
-
-    if sector:
-        sector_terms.add(sector)
-
-    if len(sector_parts) >= 2:
-        # Match the specific sub-sector, e.g. Banking,
-        # Software, Pharmaceuticals or Oil & Gas.
-        sector_terms.add(sector_parts[-1])
-
-        # Include a multi-word parent category, e.g.
-        # Financial Services or Information Technology.
-        if len(sector_parts[0].split()) >= 2:
-            sector_terms.add(sector_parts[0])
-
-    elif sector_parts:
-        sector_terms.add(sector_parts[0])
+    sector_terms = (
+        {sector_parts[-1]}
+        if sector_parts and len(sector_parts[-1]) >= 4
+        else set()
+    )
 
     code_parts = stock_code.split()
     ticker = code_parts[-1] if code_parts else ""
@@ -634,48 +929,43 @@ def match_news_to_stock(stock_row, news_items):
             str(item.get("content", "")),
             str(item.get("entities", "")),
             str(item.get("matched_entities", "")),
-            str(item.get("link", ""))
+            str(item.get("company_names", "")),
+            str(item.get("security_codes", ""))
         ]))
 
         score = 0
 
-        # Strongest match: company, stock name or alias.
-        for name in identity_names:
-            if re.search(
-                r"\b" + re.escape(name) + r"\b",
-                searchable
-            ):
-                score += 12
-                break
+        # Shared 0-100 relevance scale: direct issuer > verified ticker >
+        # multiple distinctive identity terms > specific sub-sector.
+        if any(
+            re.search(r"\b" + re.escape(name) + r"\b", searchable)
+            for name in identity_names
+        ):
+            score = 100
 
-        # Ticker match.
-        if ticker and len(ticker) >= 3:
-            if re.search(
-                r"\b" + re.escape(ticker) + r"\b",
-                searchable
-            ):
-                score += 8
+        if (
+            ticker
+            and len(ticker) >= 3
+            and re.search(r"\b" + re.escape(ticker) + r"\b", searchable)
+            and not _exchange_issuer_conflicts(stock_row, item)
+        ):
+            score = max(score, 90)
 
-        # Distinctive company-name terms.
         matched_terms = {
             term for term in name_terms
-            if re.search(
-                r"\b" + re.escape(term) + r"\b",
-                searchable
-            )
+            if re.search(r"\b" + re.escape(term) + r"\b", searchable)
         }
-
         if len(matched_terms) >= 2:
-            score += min(6, len(matched_terms) * 2)
+            score = max(score, 70)
 
-        # Sector and sub-sector match.
-        for sector_term in sector_terms:
-            if sector_term and re.search(
+        if any(
+            sector_term and re.search(
                 r"\b" + re.escape(sector_term) + r"\b",
                 searchable
-            ):
-                score += 5
-                break
+            )
+            for sector_term in sector_terms
+        ):
+            score = max(score, 45)
 
         if score > 0:
             matched_articles.append((score, item))
@@ -689,6 +979,183 @@ def match_news_to_stock(stock_row, news_items):
         (score, item) for score, item in matched_articles
     ]
 
+
+
+MARKET_CONTEXT_PATTERN = re.compile(
+    r"\b(?:nifty|sensex|rbi|sebi|rupee|indian rupee|"
+    r"crude oil|oil prices|fii|dii|foreign institutional investors|"
+    r"bond yields|india vix|india volatility index|inflation|"
+    r"fed rate|federal reserve|global markets|indian markets|"
+    r"indian economy|gdp growth|monetary policy)\b",
+    re.IGNORECASE
+)
+
+def select_watchlist_context(stock_row, news_items, limit=8):
+    """Select direct, sector and broad-market articles with explicit labels."""
+    def normalise(value):
+        return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+    identity_names = [
+        normalise(stock_row.get("STOCK", "")),
+        normalise(stock_row.get("COMPANY", "")),
+        *[normalise(x) for x in str(stock_row.get("ALIASES", "")).split(",")]
+    ]
+    identity_names = [name for name in identity_names if name]
+    code_parts = normalise(stock_row.get("CODE", "")).split()
+    ticker = code_parts[-1] if code_parts else ""
+
+    sector = str(stock_row.get("Sector", "") or "")
+    sector_parts = [
+        normalise(part)
+        for part in re.split(r"[-,/|]", sector)
+        if normalise(part)
+    ]
+    # Use the most specific recorded sub-sector only. Broad parent labels
+    # such as "Services" create too many unrelated matches.
+    sector_terms = (
+        {sector_parts[-1]}
+        if sector_parts and len(sector_parts[-1]) >= 4
+        else set()
+    )
+
+    direct, sector_matches, market_matches = [], [], []
+    seen = set()
+    for article in news_items:
+        searchable = normalise(" ".join(str(article.get(key, "")) for key in (
+            "title", "description", "summary", "content", "entities",
+            "matched_entities", "company_names", "security_codes"
+        )))
+        url = str(article.get("link", "")).strip()
+        key = url or str(article.get("title", ""))
+        if not key or key in seen:
+            continue
+
+        # Company names and aliases are direct identity evidence. A ticker
+        # alone is accepted only when exchange issuer metadata does not name
+        # a different company; keep this rule consistent with daily matching.
+        is_direct = any(
+            re.search(r"\b" + re.escape(name) + r"\b", searchable)
+            for name in identity_names
+        )
+        ticker_match = bool(
+            ticker
+            and len(ticker) >= 3
+            and re.search(r"\b" + re.escape(ticker) + r"\b", searchable)
+        )
+        if ticker_match and not _exchange_issuer_conflicts(stock_row, article):
+            is_direct = True
+        elif ticker_match:
+            logging.warning(
+                "Rejected Watchlist context ticker match for %s: "
+                "exchange issuer metadata conflicts with stock identity",
+                stock_row.get("CODE", "")
+            )
+
+        if is_direct:
+            tagged = {**article, "watchlist_relevance": "DIRECT_COMPANY",
+                      "watchlist_relevance_score": 100,
+                      "watchlist_relevance_reason": "Company name, alias or ticker appears in the article."}
+            direct.append(tagged)
+            seen.add(key)
+            continue
+
+        sector_hit = any(
+            re.search(r"\b" + re.escape(term) + r"\b", searchable)
+            for term in sector_terms
+        )
+        if sector_hit:
+            tagged = {**article, "watchlist_relevance": "RELATED_SECTOR",
+                      "watchlist_relevance_score": 45,
+                      "watchlist_relevance_reason": "Article matches the stock's recorded sector; this is context, not company-specific evidence."}
+            sector_matches.append(tagged)
+            seen.add(key)
+            continue
+
+        if MARKET_CONTEXT_PATTERN.search(searchable):
+            tagged = {**article, "watchlist_relevance": "MARKET_WIDE",
+                      "watchlist_relevance_score": 25,
+                      "watchlist_relevance_reason": "Article contains a recognised Indian or global market/macro indicator; relevance to this stock must be assessed, not assumed."}
+            market_matches.append(tagged)
+            seen.add(key)
+
+    selected = direct[:limit]
+    remaining = limit - len(selected)
+    if remaining > 0:
+        selected.extend(sector_matches[:min(3, remaining)])
+    remaining = limit - len(selected)
+    if remaining > 0:
+        selected.extend(market_matches[:min(2, remaining)])
+
+    logging.info(
+        "Watchlist context selected for %s: direct=%s, sector=%s, market=%s",
+        stock_row.get("CODE", ""), len(direct), len(sector_matches), len(market_matches)
+    )
+    return selected
+
+
+def format_context_article(item):
+    """Format one pre-screened article while preserving its relevance label."""
+    relevance = (
+        item.get("daily_relevance")
+        or item.get("watchlist_relevance")
+        or "UNCLASSIFIED"
+    )
+    reason = (
+        item.get("daily_relevance_reason")
+        or item.get("watchlist_relevance_reason")
+        or "No additional relevance explanation supplied."
+    )
+    relevance_score = (
+        item.get("daily_relevance_score")
+        if item.get("daily_relevance_score") is not None
+        else item.get("watchlist_relevance_score", "Not assigned")
+    )
+    return "\n".join([
+        f"Relevance category: {str(relevance)[:40]}",
+        f"Relevance score: {relevance_score}",
+        f"Why included: {str(reason)[:240]}",
+        f"Headline: {str(item.get('title', ''))[:500]}",
+        f"Source: {str(item.get('source', ''))[:150]}",
+        f"Date: {str(item.get('published', ''))[:80]}",
+        f"Link: {str(item.get('link', ''))[:500]}"
+    ])
+
+
+def format_stock_context(
+    sector="",
+    volume_metrics=None,
+    daily_change=None,
+    weekly_change=None
+):
+    """Format sector, price and measured volume inputs for the AI prompt."""
+    lines = [
+        "Sector / industry: " + (str(sector or "").strip() or "Not available")
+    ]
+    if daily_change is not None:
+        lines.append(f"Additional daily price change: {float(daily_change):+.2f}%")
+    if weekly_change is not None:
+        lines.append(f"Additional weekly price change: {float(weekly_change):+.2f}%")
+    lines.append("Volume indicators (supporting context only):")
+    lines.extend(format_volume_context(volume_metrics).splitlines())
+    return "\n".join(lines)
+
+
+def format_volume_context(volume_metrics=None):
+    """Format available price/volume indicators for the AI prompt."""
+    metrics = volume_metrics or {}
+    day_change = metrics.get("day_volume_change")
+    average_multiple = metrics.get("average_multiple")
+    lines = []
+    if day_change is None:
+        lines.append("Volume change versus previous session: unavailable")
+    else:
+        lines.append(f"Volume change versus previous session: {float(day_change):+.1f}%")
+    if average_multiple is None:
+        lines.append("Volume versus previous 20-session average: unavailable")
+    else:
+        lines.append(f"Volume versus previous 20-session average: {float(average_multiple):.2f}x")
+    lines.append("These are supporting indicators only; volume does not establish the reason for a price move.")
+    return "\n".join(lines)
 
 # --------------------------------------------------
 # Tavily search for event-triggered stock news
@@ -728,7 +1195,7 @@ def search_tavily_stock_news(
                 "query": query,
                 "topic": "news",
                 "search_depth": "basic",
-                "days": 2,
+                "days": 7,
                 "max_results": 5,
                 "include_answer": False,
                 "include_raw_content": False
@@ -979,7 +1446,12 @@ def analyze_stock_drop(
     price_change,
     news_items,
     change_label="Today's price change",
-    include_daily_context=False
+    include_daily_context=False,
+    include_watchlist_context=False,
+    volume_metrics=None,
+    sector="",
+    daily_change=None,
+    weekly_change=None
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
@@ -1042,8 +1514,7 @@ def analyze_stock_drop(
             str(item.get("summary", "")),
             str(item.get("content", "")),
             str(item.get("entities", "")),
-            str(item.get("matched_entities", "")),
-            link
+            str(item.get("matched_entities", ""))
         ]))
 
         score = 0
@@ -1075,13 +1546,13 @@ def analyze_stock_drop(
         if score > 0:
             matched_articles.append((score, item))
 
-    if include_daily_context:
-        # Daily MainWatchlist articles have already been selected into
+    if include_daily_context or include_watchlist_context:
+        # MainWatchlist daily and Watchlist frequent context are pre-screened into
         # direct-company, specific-sector and market-wide context groups.
         relevant_news = list(news_items[:8])
 
         logging.info(
-            "Selected %s pre-screened daily context articles for %s",
+            "Selected %s pre-screened context articles for %s",
             len(relevant_news), stock_code
         )
     else:
@@ -1101,14 +1572,13 @@ def analyze_stock_drop(
             len(relevant_news), len(news_items), stock_code
         )
 
-    if include_daily_context:
-        news_text = "\n\n".join(
-            f"Relevance category: {str(item.get('daily_relevance', ''))[:40]}\n"
-            f"Why included: {str(item.get('daily_relevance_reason', ''))[:240]}\n"
-            f"Headline: {str(item.get('title', ''))[:500]}\n"
-            f"Source: {str(item.get('source', ''))[:150]}\n"
-            f"Date: {str(item.get('published', ''))[:80]}\n"
-            f"Link: {str(item.get('link', ''))[:500]}"
+    stock_context = format_stock_context(
+        sector, volume_metrics, daily_change, weekly_change
+    )
+
+    if include_daily_context or include_watchlist_context:
+        news_text = "\\n\\n".join(
+            format_context_article(item)
             for item in relevant_news
         )
     else:
@@ -1120,7 +1590,7 @@ def analyze_stock_drop(
             for item in relevant_news
         )
 
-    if include_daily_context:
+    if include_daily_context or include_watchlist_context:
         prompt = f"""
 You are an Indian stock market news analyst.
 
@@ -1129,12 +1599,14 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
+{stock_context}
 
-The following articles were selected as a mix of direct company,
-specific-sector and broad market context. Each article is labelled
-with its relevance category and reason.
+The following articles were pre-screened as direct company, related-sector,
+or broad market context. Each is labelled with its relevance category and reason.
 
 Assess the evidence according to these rules:
+- Relevance scores are deterministic screening weights, not probabilities,
+  confidence percentages or proof that an article caused the price move.
 - DIRECT_COMPANY: Give this the highest weight. It names the company,
   its stock, ticker or a recognised alias.
 - RELATED_SECTOR: Consider whether the specific sector or sub-sector
@@ -1148,6 +1620,12 @@ Assess the evidence according to these rules:
 - Clearly distinguish direct evidence from sector or market context.
   Do not claim any item caused the price change unless the supplied
   evidence explicitly establishes that relationship.
+- Use the volume indicators only as supporting evidence. A sharp rise
+  or fall in volume may indicate participation or trading intensity,
+  but it does not identify the reason for the move or prove buying/selling
+  by any particular investor group.
+- Do not infer delivery volume, institutional activity, accumulation,
+  distribution or operator activity from the supplied volume metrics.
 
 {news_text}
 
@@ -1166,6 +1644,7 @@ Write a concise, useful analysis using these rules:
 2. POSSIBLE IMPACT
 - Explain a plausible connection to this stock only when the supplied
   evidence supports one.
+- Use price and volume indicators as context, not as proof of a catalyst.
 - Label an interpretation as possible, not confirmed.
 - Do not claim that any article caused the price movement.
 
@@ -1196,6 +1675,7 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
+{stock_context}
 
 The following articles were selected because they appear relevant
 to this company. Relevance does not prove causation.
@@ -1359,7 +1839,10 @@ def analyze_weekly_stock_change(
     company_name,
     aliases,
     weekly_change,
-    news_items
+    news_items,
+    volume_metrics=None,
+    sector="",
+    daily_change=None
 ):
     """Analyse a stock using its Weekly % Change and matched news."""
 
@@ -1371,7 +1854,10 @@ def analyze_weekly_stock_change(
         weekly_change,
         news_items,
         change_label="Weekly % Change",
-        include_daily_context=True
+        include_daily_context=True,
+        volume_metrics=volume_metrics,
+        sector=sector,
+        daily_change=daily_change
     )
 
 def analyze_news_sentiment(article):
@@ -1593,6 +2079,47 @@ def edit_telegram_message(message_id, message):
     return True
 
 
+
+
+def update_watchlist_alert_with_analysis(
+    message_id,
+    original_message,
+    placeholder,
+    analysis,
+    stock_name,
+    stock_code
+):
+    """Edit the delivered Watchlist alert; never send a second Telegram message."""
+    if not isinstance(analysis, str) or not analysis.strip():
+        logging.warning(
+            "AI analysis returned no usable text for %s (%s).",
+            stock_name,
+            stock_code
+        )
+        analysis = (
+            "AI analysis unavailable. The alert is based on the "
+            "Watchlist threshold; no cause has been verified."
+        )
+
+    analysis = clean_stock_analysis_output(analysis)
+    updated_message = original_message.replace(placeholder, analysis, 1)
+
+    try:
+        edit_telegram_message(message_id, updated_message)
+        logging.info(
+            "Telegram alert updated with AI analysis for %s (%s).",
+            stock_name,
+            stock_code
+        )
+        return True
+    except Exception:
+        logging.exception(
+            "AI analysis could not be added to the existing Telegram "
+            "alert for %s (%s). The original price alert was already delivered.",
+            stock_name,
+            stock_code
+        )
+        return False
 
 
 def clean_stock_analysis_output(analysis):
@@ -2039,9 +2566,12 @@ def parse_news_datetime(value):
 
     return published_dt.astimezone(IST)
 
-#48-hour news date checker
+# Frequent Watchlist analysis looks back seven days.
+# The daily MainWatchlist batch retains the default 48-hour window.
+WATCHLIST_NEWS_LOOKBACK_HOURS = 24 * 7
 
-def is_within_news_window(article, now=None):
+
+def is_within_news_window(article, now=None, hours=48):
     published = str(article.get("published", "")).strip()
 
     if not published:
@@ -2064,7 +2594,50 @@ def is_within_news_window(article, now=None):
 
     age = current.astimezone(ist) - published_dt.astimezone(ist)
 
-    return timedelta(0) <= age <= timedelta(hours=48)
+    return timedelta(0) <= age <= timedelta(hours=hours)
+
+def canonicalize_news_url(value):
+    """Build a conservative URL key for deduplication without changing stored links."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    raw_url = str(value or "").strip()
+    if not raw_url:
+        return ""
+
+    try:
+        parts = urlsplit(raw_url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname:
+            return ""
+        if parts.username is not None or parts.password is not None:
+            return ""
+
+        hostname = parts.hostname.lower()
+        try:
+            port = parts.port
+        except ValueError:
+            return ""
+
+        if ":" in hostname and not hostname.startswith("["):
+            hostname = f"[{hostname}]"
+        netloc = hostname
+        if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+            netloc = f"{netloc}:{port}"
+
+        tracking_keys = {
+            "fbclid", "gclid", "dclid", "mc_cid", "mc_eid",
+            "igshid", "ocid", "cmpid"
+        }
+        query = [
+            (key, item)
+            for key, item in parse_qsl(parts.query, keep_blank_values=True)
+            if not key.lower().startswith("utm_") and key.lower() not in tracking_keys
+        ]
+        path = parts.path.rstrip("/") or "/"
+        return urlunsplit((scheme, netloc, path, urlencode(query, doseq=True), ""))
+    except (TypeError, ValueError):
+        return ""
+
 
 def collect_daily_batch_news():
     """Collect recent news once for the MainWatchlist daily batch."""
@@ -2087,11 +2660,12 @@ def collect_daily_batch_news():
                     continue
 
                 url = str(article.get("link", "")).strip()
+                dedupe_key = canonicalize_news_url(url)
 
-                if not url or url in seen_urls:
+                if not url or not dedupe_key or dedupe_key in seen_urls:
                     continue
 
-                seen_urls.add(url)
+                seen_urls.add(dedupe_key)
                 all_news.append(article)
 
             logging.info(
@@ -2129,14 +2703,73 @@ def _daily_article_search_text(article):
             str(article.get("summary", "")),
             str(article.get("content", "")),
             str(article.get("entities", "")),
-            str(article.get("matched_entities", ""))
+            str(article.get("matched_entities", "")),
+            str(article.get("company_names", "")),
+            str(article.get("security_codes", ""))
         ]).lower()
     ).strip()
 
 
+def _daily_company_match_score(stock_row, article):
+    """Return a transparent direct-identity score; zero means no direct match."""
+    searchable = _daily_article_search_text(article)
+    identity_names = [
+        str(value or "").strip().lower()
+        for value in (
+            stock_row.get("STOCK", ""),
+            stock_row.get("COMPANY", ""),
+            *str(stock_row.get("ALIASES", "")).split(",")
+        )
+        if str(value or "").strip()
+    ]
+
+    for name in identity_names:
+        normalised = re.sub(r"[^a-z0-9]+", " ", name).strip()
+        if normalised and re.search(
+            r"\b" + re.escape(normalised) + r"\b",
+            searchable
+        ):
+            return 100
+
+    code_parts = re.sub(
+        r"[^a-z0-9]+", " ", str(stock_row.get("CODE", "")).lower()
+    ).split()
+    ticker = code_parts[-1] if code_parts else ""
+    if ticker and len(ticker) >= 3 and re.search(
+        r"\b" + re.escape(ticker) + r"\b",
+        searchable
+    ):
+        # Reject code-only matches when exchange issuer metadata conflicts.
+        if _exchange_issuer_conflicts(stock_row, article):
+            logging.warning(
+                "Rejected ticker match for %s: exchange issuer metadata conflicts with stock identity",
+                stock_row.get("CODE", "")
+            )
+            return 0
+        return 90
+
+    generic_words = {
+        "limited", "ltd", "industries", "industry", "company",
+        "corporation", "corporate", "enterprises", "enterprise",
+        "india", "indian", "group", "services", "service",
+        "holdings", "holding", "private", "public"
+    }
+    distinctive_terms = {
+        word
+        for name in identity_names
+        for word in re.sub(r"[^a-z0-9]+", " ", name).split()
+        if len(word) >= 5 and word not in generic_words
+    }
+    matched_terms = {
+        term for term in distinctive_terms
+        if re.search(r"\b" + re.escape(term) + r"\b", searchable)
+    }
+    return 70 if len(matched_terms) >= 2 else 0
+
+
 def _daily_has_company_identity(stock_row, article):
     """Identify direct company, stock-name, alias or ticker references."""
-    searchable = _daily_article_search_text(article)
+    return _daily_company_match_score(stock_row, article) > 0
 
     identity_names = [
         str(value or "").strip().lower()
@@ -2300,28 +2933,31 @@ def get_daily_stock_news(stock_row, daily_news):
     market_matches = []
 
     for article in daily_news:
-        if _daily_has_company_identity(stock_row, article):
+        direct_score = _daily_company_match_score(stock_row, article)
+        if direct_score:
             direct_matches.append({
                 **article,
                 "daily_relevance": "DIRECT_COMPANY",
+                "daily_relevance_score": direct_score,
                 "daily_relevance_reason": (
-                    "The headline or article text names the company, "
-                    "stock, alias or ticker."
+                    "Direct company, stock, alias, ticker or distinctive-name match."
                 )
             })
         elif _daily_has_sector_match(stock_row, article):
             sector_matches.append({
                 **article,
                 "daily_relevance": "RELATED_SECTOR",
+                "daily_relevance_score": 45,
                 "daily_relevance_reason": (
                     "The article refers to the stock's specific sector "
-                    "or sub-sector."
+                    "or sub-sector; it is context, not company-specific evidence."
                 )
             })
         elif _daily_has_market_context(article):
             market_matches.append({
                 **article,
                 "daily_relevance": "MARKET_WIDE",
+                "daily_relevance_score": 25,
                 "daily_relevance_reason": (
                     "The article appears to concern a broad macroeconomic, "
                     "regulatory, geopolitical or systemic market event."
@@ -2491,9 +3127,14 @@ def run_daily_mainwatchlist_batch():
                             **article,
                             "matched_stock_codes": set(),
                             "matched_stock_names": set(),
-                            "relevance_score": 1,
+                            "relevance_score": int(article.get("daily_relevance_score", 0)),
                             "alert_status": "MATCHED"
                         }
+                    else:
+                        articles_to_archive[article_url]["relevance_score"] = max(
+                            int(articles_to_archive[article_url].get("relevance_score", 0)),
+                            int(article.get("daily_relevance_score", 0))
+                        )
                     articles_to_archive[article_url]["matched_stock_codes"].add(code)
                     if name:
                         articles_to_archive[article_url]["matched_stock_names"].add(name)
@@ -2512,7 +3153,10 @@ def run_daily_mainwatchlist_batch():
                     analysis = clean_stock_analysis_output(
                         analyze_weekly_stock_change(
                             name, code, company, aliases,
-                            weekly_change, matched_news
+                            weekly_change, matched_news,
+                            volume_metrics=calculate_volume_metrics(volume_rows, code),
+                            sector=str(stock.get("Sector", "")).strip(),
+                            daily_change=parse_percentage(stock.get("Change"))
                         )
                     )
                     if not analysis or "AI analysis unavailable" in analysis:
@@ -2638,7 +3282,7 @@ def run_daily_mainwatchlist_batch():
 # --------------------------------------------------
 
 def is_market_hours(now=None):
-    """Return True only during the regular NSE weekday session (09:15-15:30 IST)."""
+    """Return True only during the configured weekday alert window (09:00-15:30 IST)."""
     current = now or datetime.now(IST)
     if current.tzinfo is None:
         current = current.replace(tzinfo=IST)
@@ -2647,7 +3291,7 @@ def is_market_hours(now=None):
     minutes_since_midnight = current.hour * 60 + current.minute
     return (
         current.weekday() < 5
-        and 9 * 60 + 15 <= minutes_since_midnight < 15 * 60 + 30
+        and 9 * 60 <= minutes_since_midnight < 15 * 60 + 30
     )
 
 
@@ -2655,8 +3299,8 @@ def run_watchlist_monitor():
     now_ist = datetime.now(IST)
     if not is_market_hours(now_ist):
         logging.info(
-            "Skipping frequent Watchlist monitor outside NSE market hours "
-            "(09:15-15:30 IST). Current IST time: %s",
+            "Skipping frequent Watchlist monitor outside configured alert hours "
+            "(09:00-15:30 IST). Current IST time: %s",
             now_ist.isoformat()
         )
         return
@@ -2736,15 +3380,19 @@ def run_watchlist_monitor():
             collected = collector()
             recent_news = [
                 article for article in collected
-                if is_within_news_window(article)
+                if is_within_news_window(
+                    article,
+                    hours=WATCHLIST_NEWS_LOOKBACK_HOURS
+                )
             ]
             alert_news.extend(recent_news)
-            
+
             logging.info(
-                "%s: %s articles collected, %s within 48 hours",
+                "%s: %s articles collected, %s within %s days",
                 collector.__name__,
                 len(collected),
-                len(recent_news)
+                len(recent_news),
+                WATCHLIST_NEWS_LOOKBACK_HOURS // 24
             )
                         
             if collector.__name__ == "collect_google_news_rss":
@@ -3045,8 +3693,16 @@ def run_watchlist_monitor():
             "stock": stock,
             "company_name": company_name,
             "aliases": aliases,
+            "sector": str(stock_row.get("Sector", "")).strip(),
+            "weekly_change": parse_percentage(stock_row.get("Weekly % Change")),
             "price_change": price_change,
-            "news_items": (alert_news or []) + tavily_news
+            "volume_metrics": {
+                "day_volume_change": day_volume_change,
+                "average_multiple": average_multiple
+            },
+            "news_items": select_watchlist_context(
+                stock_row, (alert_news or []) + tavily_news
+            )
         })
 
     # All eligible price alerts have now been sent. Enrich them with AI
@@ -3059,7 +3715,11 @@ def run_watchlist_monitor():
                 alert["company_name"],
                 alert["aliases"],
                 alert["price_change"],
-                alert["news_items"]
+                alert["news_items"],
+                include_watchlist_context=True,
+                volume_metrics=alert["volume_metrics"],
+                sector=alert["sector"],
+                weekly_change=alert["weekly_change"]
             )
         except Exception:
             logging.exception(
@@ -3073,43 +3733,14 @@ def run_watchlist_monitor():
                 "Watchlist threshold; no cause has been verified."
             )
 
-        if not isinstance(drop_analysis, str) or not drop_analysis.strip():
-            logging.warning(
-                "AI analysis returned no usable text for %s (%s).",
-                alert["stock_name"],
-                alert["stock"]
-            )
-            drop_analysis = (
-                "AI analysis unavailable. The alert is based on the "
-                "Watchlist threshold; no cause has been verified."
-            )
-
-        drop_analysis = clean_stock_analysis_output(drop_analysis)
-
-        updated_message = alert["message"].replace(
+        update_watchlist_alert_with_analysis(
+            alert["message_id"],
+            alert["message"],
             alert["ai_placeholder"],
             drop_analysis,
-            1
+            alert["stock_name"],
+            alert["stock"]
         )
-
-        try:
-            edit_telegram_message(
-                alert["message_id"],
-                updated_message
-            )
-            logging.info(
-                "Telegram alert updated with AI analysis for %s (%s).",
-                alert["stock_name"],
-                alert["stock"]
-            )
-        except Exception:
-            logging.exception(
-                "AI analysis could not be added to the existing Telegram "
-                "alert for %s (%s). The original price alert was already "
-                "delivered.",
-                alert["stock_name"],
-                alert["stock"]
-            )
 
     logging.info(
         "Agent completed. Notifications sent: %s",

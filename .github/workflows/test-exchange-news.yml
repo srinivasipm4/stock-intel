@@ -1,0 +1,50 @@
+name: Test NSE BSE Exchange News Parser
+
+on:
+  push:
+    branches:
+      - "test/improve-exchange-news-collector"
+    paths:
+      - "stock-intel.py"
+      - "tests/test_exchange_news_parser.py"
+      - "tests/live_feed_smoke.py"
+      - ".github/workflows/test-exchange-news.yml"
+  workflow_dispatch:
+    inputs:
+      run_live_feed_smoke:
+        description: "Also test current NSE, BSE and Google News feeds (read-only)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  parser-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile production and live smoke scripts
+        run: python -m py_compile stock-intel.py tests/live_feed_smoke.py
+      - name: Run exchange feed parser tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+  live-feed-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_live_feed_smoke
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check current public feeds without touching production data
+        run: python tests/live_feed_smoke.py
