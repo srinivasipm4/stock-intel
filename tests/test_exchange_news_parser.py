@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -408,4 +408,28 @@ class AlertSafetyRegressionTests(unittest.TestCase):
         self.assertEqual(
             NAMESPACE["THRESHOLDS"],
             [(-2.0, "-2%"), (-5.0, "-5%"), (-10.0, "-10%")]
+        )
+
+    
+class VolumeCalculationTests(unittest.TestCase):
+    def test_latest_volume_and_previous_20_session_average(self):
+        rows = [["Date", "CODE", "Volume"]]
+        for day in range(1, 22):
+            rows.append([f"2026-11-{day:02d}", "NSE:ABC", "100"])
+        rows[-2][2] = "200"
+        rows[-1][2] = "50"
+        day_change, average_multiple = NAMESPACE["calculate_volume_metrics"](
+            rows, "NSE:ABC"
+        )
+        self.assertAlmostEqual(day_change, -75.0)
+        self.assertAlmostEqual(average_multiple, 0.5)
+
+    def test_incomplete_volume_history_returns_unavailable_metrics(self):
+        rows = [
+            ["Date", "CODE", "Volume"],
+            ["2026-12-21", "NSE:ABC", "100"]
+        ]
+        self.assertEqual(
+            NAMESPACE["calculate_volume_metrics"](rows, "NSE:ABC"),
+            (None, None)
         )
