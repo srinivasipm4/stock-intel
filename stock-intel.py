@@ -605,6 +605,18 @@ def _extract_exchange_feed_items(root, feed_name):
             if not security_codes:
                 security_codes = [bse_title_match.group(2)]
 
+        # NSE Corporate Actions headlines often append a standardized
+        # event label/date to the issuer name (for example, "Issuer Ltd -
+        # Ex-Date: ..."). Extract only when that explicit delimiter exists.
+        nse_action_title_match = re.match(
+            r"^(.+?)\\s+-\\s+(?:ex[- ]?date|record date|book closure|"
+            r"payment date|redemption date|maturity date)\\b",
+            title,
+            flags=re.IGNORECASE
+        )
+        if not company_names and nse_action_title_match:
+            company_names = [nse_action_title_match.group(1).strip()]
+
         # Some NSE RSS records use the issuer name as the title and a
         # generic disclosure subject as the description.
         if not company_names and re.search(
