@@ -78,6 +78,23 @@ def main():
                 )
                 if not records:
                     print(f"[EMPTY] {name}: HTTP {status}; valid XML, zero recognized records")
+                    if name == "BSE Insider Trading":
+                        print(
+                            "     root tag/attributes: "
+                            f"{root.tag} {root.attrib}"
+                        )
+                        for child in list(root)[:5]:
+                            print(
+                                "     root child: "
+                                f"{child.tag} {child.attrib} "
+                                f"text={(' '.join(''.join(child.itertext()).split()))[:500]!r}"
+                            )
+                            for nested in list(child)[:8]:
+                                print(
+                                    "       nested: "
+                                    f"{nested.tag} {nested.attrib} "
+                                    f"text={(' '.join(''.join(nested.itertext()).split()))[:300]!r}"
+                                )
                     break
 
                 passed += 1
