@@ -592,7 +592,7 @@ def _extract_exchange_feed_items(root, feed_name):
             title_company = title
             for security_code in security_codes:
                 title_company = re.sub(
-                    r"\\s*\\(" + re.escape(str(security_code)) + r"\\)\\s*$",
+                    r"\s*\(" + re.escape(str(security_code)) + r"\)\s*$",
                     "",
                     title_company
                 ).strip()
