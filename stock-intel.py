@@ -917,6 +917,7 @@ def select_watchlist_context(stock_row, news_items, limit=8):
 
         if is_direct:
             tagged = {**article, "watchlist_relevance": "DIRECT_COMPANY",
+                      "watchlist_relevance_score": 100,
                       "watchlist_relevance_reason": "Company name, alias or ticker appears in the article."}
             direct.append(tagged)
             seen.add(key)
@@ -928,6 +929,7 @@ def select_watchlist_context(stock_row, news_items, limit=8):
         )
         if sector_hit:
             tagged = {**article, "watchlist_relevance": "RELATED_SECTOR",
+                      "watchlist_relevance_score": 45,
                       "watchlist_relevance_reason": "Article matches the stock's recorded sector; this is context, not company-specific evidence."}
             sector_matches.append(tagged)
             seen.add(key)
@@ -935,6 +937,7 @@ def select_watchlist_context(stock_row, news_items, limit=8):
 
         if MARKET_CONTEXT_PATTERN.search(searchable):
             tagged = {**article, "watchlist_relevance": "MARKET_WIDE",
+                      "watchlist_relevance_score": 25,
                       "watchlist_relevance_reason": "Article contains a recognised Indian or global market/macro indicator; relevance to this stock must be assessed, not assumed."}
             market_matches.append(tagged)
             seen.add(key)
@@ -966,8 +969,14 @@ def format_context_article(item):
         or item.get("watchlist_relevance_reason")
         or "No additional relevance explanation supplied."
     )
+    relevance_score = (
+        item.get("daily_relevance_score")
+        if item.get("daily_relevance_score") is not None
+        else item.get("watchlist_relevance_score", "Not assigned")
+    )
     return "\n".join([
         f"Relevance category: {str(relevance)[:40]}",
+        f"Relevance score: {relevance_score}",
         f"Why included: {str(reason)[:240]}",
         f"Headline: {str(item.get('title', ''))[:500]}",
         f"Source: {str(item.get('source', ''))[:150]}",
