@@ -10,7 +10,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -271,6 +271,21 @@ class DailyRelevanceScoringTests(unittest.TestCase):
             "company_names": ["Relaxo Footwears Limited"]
         }
         self.assertEqual(self.score(stock, article), 0)
+
+    def test_watchlist_matcher_rejects_conflicting_exchange_issuer(self):
+        stock = {
+            "STOCK": "MTAR Technologies",
+            "COMPANY": "MTAR Technologies Limited",
+            "CODE": "NSE:MTARTECH",
+            "ALIASES": "",
+            "Sector": ""
+        }
+        article = {
+            "title": "Exchange announcement uploaded",
+            "security_codes": ["MTARTECH"],
+            "company_names": ["Relaxo Footwears Limited"]
+        }
+        self.assertEqual(NAMESPACE["match_news_to_stock"](stock, [article]), [])
 
     def test_distinctive_company_terms_can_match_when_full_name_is_absent(self):
         stock = {
