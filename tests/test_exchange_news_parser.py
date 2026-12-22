@@ -534,8 +534,8 @@ class ExchangeCollectorFallbackTests(unittest.TestCase):
             "NSE_RSS_FALLBACKS": {},
             "requests": fake_requests
         }
-        with patch.dict(NAMESPACE, test_globals), \\
-             patch.object(fake_requests, "get", side_effect=[empty, populated]) as get_mock, \\
+        with patch.dict(NAMESPACE, test_globals), \
+             patch.object(fake_requests, "get", side_effect=[empty, populated]) as get_mock, \
              patch.object(NAMESPACE["time"], "sleep") as sleep_mock:
             result = NAMESPACE["collect_exchange_rss"]()
 
