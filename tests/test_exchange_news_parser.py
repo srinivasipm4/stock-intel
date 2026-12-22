@@ -1,6 +1,7 @@
 import ast
 import re
 import unittest
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -10,7 +11,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -36,6 +37,13 @@ NSE_RSS_FALLBACKS_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "NSE_RSS_FALLBACKS" for target in node.targets)
 )
 HELPERS.append(NSE_RSS_FALLBACKS_NODE)
+for config_name in ("NSE_RSS_FEEDS", "BSE_RSS_FEEDS"):
+    config_node = next(
+        node for node in TREE.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == config_name for target in node.targets)
+    )
+    HELPERS.append(config_node)
 
 MARKET_HOURS_NODE = next(
     node for node in TREE.body
@@ -49,7 +57,14 @@ THRESHOLDS_NODE = next(
 )
 HELPERS.append(THRESHOLDS_NODE)
 import logging
-NAMESPACE = {"re": re, "logging": logging, "datetime": __import__("datetime").datetime, "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata")}
+NAMESPACE = {
+    "re": re, "logging": logging,
+    "datetime": __import__("datetime").datetime,
+    "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata"),
+    "requests": __import__("requests"),
+    "time": __import__("time"),
+    "ET": ET,
+}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
 
@@ -481,6 +496,45 @@ class DailyContextCategoryScoreTests(unittest.TestCase):
         self.assertEqual(selected, [])
 
     
+class ExchangeCollectorFallbackTests(unittest.TestCase):
+    def test_truncated_primary_nse_feed_uses_archive_fallback(self):
+        namespace = dict(NAMESPACE)
+        namespace["NSE_RSS_FEEDS"] = {
+            "NSE Corporate Announcements":
+                "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
+        }
+        namespace["BSE_RSS_FEEDS"] = {}
+        namespace["NSE_RSS_FALLBACKS"] = {
+            "NSE Corporate Announcements":
+                "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
+        }
+        collector = namespace["collect_exchange_rss"]
+
+        broken = Mock()
+        broken.raise_for_status.return_value = None
+        broken.content = b"<rss><channel><item>"
+        good = Mock()
+        good.raise_for_status.return_value = None
+        good.content = (
+            b"<rss><channel><item><title>ABC Limited</title>"
+            b"<link>https://nse.test/abc</link>"
+            b"<description>ABC Limited has informed the Exchange</description>"
+            b"</item></channel></rss>"
+        )
+
+        with patch.object(namespace["requests"], "get", side_effect=[broken, broken, good]) as get_mock, \
+             patch.object(namespace["time"], "sleep") as sleep_mock:
+            result = collector()
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["company_names"], ["ABC Limited"])
+        self.assertEqual(get_mock.call_count, 3)
+        self.assertIn("nsearchives.nseindia.com", get_mock.call_args_list[0].args[0])
+        self.assertIn("nsearchives.nseindia.com", get_mock.call_args_list[1].args[0])
+        self.assertIn("archives.nseindia.com", get_mock.call_args_list[2].args[0])
+        self.assertEqual(sleep_mock.call_count, 2)
+
+
 class GoogleNewsQueryWindowTests(unittest.TestCase):
     def test_google_news_query_covers_seven_day_watchlist_window(self):
         self.assertIn("when:7d", NAMESPACE["GOOGLE_NEWS_QUERY"])
