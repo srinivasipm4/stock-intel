@@ -914,7 +914,7 @@ def format_context_article(item):
         or item.get("watchlist_relevance_reason")
         or "No additional relevance explanation supplied."
     )
-    return "\\n".join([
+    return "\n".join([
         f"Relevance category: {str(relevance)[:40]}",
         f"Why included: {str(reason)[:240]}",
         f"Headline: {str(item.get('title', ''))[:500]}",
@@ -939,7 +939,7 @@ def format_volume_context(volume_metrics=None):
     else:
         lines.append(f"Volume versus previous 20-session average: {float(average_multiple):.2f}x")
     lines.append("These are supporting indicators only; volume does not establish the reason for a price move.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 # --------------------------------------------------
 # Tavily search for event-triggered stock news
