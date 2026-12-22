@@ -2,6 +2,7 @@ import ast
 import re
 import unittest
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -61,7 +62,6 @@ NAMESPACE = {
     "re": re, "logging": logging,
     "datetime": __import__("datetime").datetime,
     "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata"),
-    "requests": __import__("requests"),
     "time": __import__("time"),
     "ET": ET,
 }
@@ -509,6 +509,12 @@ class ExchangeCollectorFallbackTests(unittest.TestCase):
                 "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
         }
         collector = namespace["collect_exchange_rss"]
+        fake_requests = SimpleNamespace(
+            HTTPError=type("HTTPError", (Exception,), {}),
+            RequestException=type("RequestException", (Exception,), {}),
+            get=Mock()
+        )
+        namespace["requests"] = fake_requests
 
         broken = Mock()
         broken.raise_for_status.return_value = None
@@ -522,7 +528,7 @@ class ExchangeCollectorFallbackTests(unittest.TestCase):
             b"</item></channel></rss>"
         )
 
-        with patch.object(namespace["requests"], "get", side_effect=[broken, broken, good]) as get_mock, \
+        with patch.object(fake_requests, "get", side_effect=[broken, broken, good]) as get_mock, \
              patch.object(namespace["time"], "sleep") as sleep_mock:
             result = collector()
 
