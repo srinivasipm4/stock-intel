@@ -902,6 +902,28 @@ def select_watchlist_context(stock_row, news_items, limit=8):
     return selected
 
 
+def format_context_article(item):
+    """Format one pre-screened article while preserving its relevance label."""
+    relevance = (
+        item.get("daily_relevance")
+        or item.get("watchlist_relevance")
+        or "UNCLASSIFIED"
+    )
+    reason = (
+        item.get("daily_relevance_reason")
+        or item.get("watchlist_relevance_reason")
+        or "No additional relevance explanation supplied."
+    )
+    return (
+        f"Relevance category: {str(relevance)[:40]}\\n"
+        f"Why included: {str(reason)[:240]}\\n"
+        f"Headline: {str(item.get('title', ''))[:500]}\\n"
+        f"Source: {str(item.get('source', ''))[:150]}\\n"
+        f"Date: {str(item.get('published', ''))[:80]}\\n"
+        f"Link: {str(item.get('link', ''))[:500]}"
+    )
+
+
 def format_volume_context(volume_metrics=None):
     """Format available price/volume indicators for the AI prompt."""
     metrics = volume_metrics or {}
@@ -1335,13 +1357,8 @@ def analyze_stock_drop(
     volume_context = format_volume_context(volume_metrics)
 
     if include_daily_context or include_watchlist_context:
-        news_text = "\n\n".join(
-            f"Relevance category: {str(item.get('daily_relevance', ''))[:40]}\n"
-            f"Why included: {str(item.get('daily_relevance_reason', ''))[:240]}\n"
-            f"Headline: {str(item.get('title', ''))[:500]}\n"
-            f"Source: {str(item.get('source', ''))[:150]}\n"
-            f"Date: {str(item.get('published', ''))[:80]}\n"
-            f"Link: {str(item.get('link', ''))[:500]}"
+        news_text = "\\n\\n".join(
+            format_context_article(item)
             for item in relevant_news
         )
     else:
