@@ -914,14 +914,14 @@ def format_context_article(item):
         or item.get("watchlist_relevance_reason")
         or "No additional relevance explanation supplied."
     )
-    return (
-        f"Relevance category: {str(relevance)[:40]}\\n"
-        f"Why included: {str(reason)[:240]}\\n"
-        f"Headline: {str(item.get('title', ''))[:500]}\\n"
-        f"Source: {str(item.get('source', ''))[:150]}\\n"
-        f"Date: {str(item.get('published', ''))[:80]}\\n"
+    return "\\n".join([
+        f"Relevance category: {str(relevance)[:40]}",
+        f"Why included: {str(reason)[:240]}",
+        f"Headline: {str(item.get('title', ''))[:500]}",
+        f"Source: {str(item.get('source', ''))[:150]}",
+        f"Date: {str(item.get('published', ''))[:80]}",
         f"Link: {str(item.get('link', ''))[:500]}"
-    )
+    ])
 
 
 def format_volume_context(volume_metrics=None):
