@@ -2447,6 +2447,51 @@ def _daily_company_match_score(stock_row, article):
         r"\b" + re.escape(ticker) + r"\b",
         searchable
     ):
+        # Exchange security metadata must not override a conflicting issuer
+        # name. This prevents importing one company's filing for another.
+        company_metadata = article.get("company_names") or []
+        if isinstance(company_metadata, str):
+            company_metadata = [company_metadata]
+        if company_metadata:
+            normalised_metadata = [
+                re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
+                for value in company_metadata
+                if str(value).strip()
+            ]
+            generic = {
+                "limited", "ltd", "industries", "industry", "company",
+                "corporation", "corporate", "enterprises", "enterprise",
+                "india", "indian", "group", "services", "service",
+                "holdings", "holding", "private", "public"
+            }
+            identity_terms = {
+                word
+                for name in identity_names
+                for word in re.sub(r"[^a-z0-9]+", " ", name).split()
+                if len(word) >= 5 and word not in generic
+            }
+            issuer_confirmed = False
+            for metadata_name in normalised_metadata:
+                if metadata_name in [
+                    re.sub(r"[^a-z0-9]+", " ", name).strip()
+                    for name in identity_names
+                ]:
+                    issuer_confirmed = True
+                    break
+                metadata_terms = {
+                    word for word in metadata_name.split()
+                    if len(word) >= 5 and word not in generic
+                }
+                if len(identity_terms.intersection(metadata_terms)) >= 2:
+                    issuer_confirmed = True
+                    break
+            if not issuer_confirmed:
+                logging.warning(
+                    "Rejected ticker match for %s: exchange issuer metadata conflicts with stock identity (%s)",
+                    stock_row.get("CODE", ""),
+                    company_metadata
+                )
+                return 0
         return 90
 
     generic_words = {
