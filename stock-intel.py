@@ -697,6 +697,23 @@ def collect_exchange_rss():
 
                     root = ET.fromstring(response.content)
                     feed_items = _extract_exchange_feed_items(root, feed_name)
+
+                    # BSE Corporate Announcements has intermittently returned
+                    # a valid channel-only RSS snapshot despite normally
+                    # containing thousands of items. Retry that empty snapshot
+                    # once; other legitimately empty feeds are left untouched.
+                    if (
+                        not feed_items
+                        and feed_name == "BSE Corporate Announcements"
+                        and attempt == 0
+                    ):
+                        logging.warning(
+                            "%s returned valid XML with zero items; retrying once",
+                            feed_name
+                        )
+                        time.sleep(1)
+                        continue
+
                     all_news.extend(feed_items)
                     feed_succeeded = True
 
