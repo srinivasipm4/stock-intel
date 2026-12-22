@@ -92,6 +92,27 @@ def main():
                         f"company_names={len(sample.get('company_names', []))}, "
                         f"security_codes={len(sample.get('security_codes', []))}"
                     )
+                    if name.startswith("BSE") and (
+                        not sample.get("published") or not sample.get("company_names")
+                    ):
+                        raw_record = next(
+                            (element for element in root.iter()
+                             if element is not root and any(
+                                 child.tag.rsplit("}", 1)[-1].lower()
+                                 in {"title", "headline", "subject", "newsheadline"}
+                                 for child in list(element)
+                             )),
+                            None
+                        )
+                        if raw_record is not None:
+                            print(
+                                "     BSE sample XML fields: "
+                                + str([
+                                    (child.tag.rsplit("}", 1)[-1],
+                                     " ".join("".join(child.itertext()).split())[:80])
+                                    for child in list(raw_record)
+                                ][:20])
+                            )
                 break
             except urllib.error.HTTPError as error:
                 last_error = f"HTTP {error.code}: {error.reason}"
