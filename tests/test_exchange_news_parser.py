@@ -12,7 +12,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis"}
+    and node.name in {"analyze_stock_drop", "_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -171,6 +171,55 @@ class ExchangeFeedParserTests(unittest.TestCase):
         self.assertEqual(extract(ET.fromstring(xml), "Empty Feed"), [])
 
 
+class WatchlistAnalysisWithoutNewsTests(unittest.TestCase):
+    def test_no_matched_news_still_calls_ai_with_price_and_volume_context(self):
+        generated_prompts = []
+
+        def generate_content(**kwargs):
+            generated_prompts.append(kwargs["contents"])
+            return SimpleNamespace(
+                text=(
+                    "NEWS SCAN: No verified catalyst found.\\n"
+                    "PRICE/VOLUME CONTEXT: Price fell while volume increased.\\n"
+                    "ASSESSMENT: The cause remains unverified."
+                )
+            )
+
+        fake_genai = SimpleNamespace(
+            types=SimpleNamespace(HttpOptions=lambda **kwargs: kwargs),
+            Client=lambda **kwargs: SimpleNamespace(
+                models=SimpleNamespace(generate_content=generate_content)
+            )
+        )
+
+        with patch.dict(NAMESPACE, {
+            "os": SimpleNamespace(
+                getenv=lambda key, default=None: (
+                    "test-key" if key == "GEMINI_API_KEY" else default
+                )
+            ),
+            "genai": fake_genai,
+            "_call_ai_with_retries": lambda provider, callback: callback()
+        }):
+            result = NAMESPACE["analyze_stock_drop"](
+                "ABC Bank", "NSE:ABCBANK", "ABC Bank Limited", "",
+                -5.2, [], include_watchlist_context=True,
+                volume_metrics={
+                    "day_volume_change": 35.0,
+                    "average_multiple": 2.1
+                },
+                sector="Private Banks",
+                weekly_change=-8.7
+            )
+
+        self.assertIn("PRICE/VOLUME CONTEXT", result)
+        self.assertEqual(len(generated_prompts), 1)
+        self.assertIn("No relevant company-specific", generated_prompts[0])
+        self.assertIn("Today's price change: -5.20%", generated_prompts[0])
+        self.assertIn("Weekly % Change: -8.70%", generated_prompts[0])
+        self.assertIn("Private Banks", generated_prompts[0])
+        self.assertIn("2.10x", generated_prompts[0])
+
 class TelegramWatchlistMessageUpdateTests(unittest.TestCase):
     def setUp(self):
         self.original = (
@@ -226,6 +275,22 @@ class TelegramWatchlistMessageUpdateTests(unittest.TestCase):
         self.assertEqual(edit.call_args.args[0], 2468)
         self.assertIn("AI analysis unavailable", edit.call_args.args[1])
         self.assertIn("no cause has been verified", edit.call_args.args[1])
+
+    def test_long_ai_analysis_is_trimmed_to_telegram_message_limit(self):
+        edit = Mock(return_value=True)
+        with patch.dict(NAMESPACE, {
+            "edit_telegram_message": edit,
+            "clean_stock_analysis_output": lambda value: value
+        }):
+            result = self.update(
+                2468, self.original, self.placeholder,
+                "A" * 10000, "ABC Bank", "NSE:ABCBANK"
+            )
+
+        self.assertTrue(result)
+        updated_message = edit.call_args.args[1]
+        self.assertLessEqual(len(updated_message), 3900)
+        self.assertTrue(updated_message.endswith("..."))
 
     def test_edit_failure_does_not_send_a_second_message(self):
         edit = Mock(side_effect=RuntimeError("Telegram edit failed"))
