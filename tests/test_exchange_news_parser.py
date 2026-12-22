@@ -324,7 +324,13 @@ class DailyRelevanceScoringTests(unittest.TestCase):
         )
         self.assertEqual(ticker[0][0], 90)
 
-        sector_stock = {**self.stock, "STOCK": "Unknown", "COMPANY": "Unknown Limited", "ALIASES": ""}
+        sector_stock = {
+            **self.stock,
+            "STOCK": "Unknown",
+            "COMPANY": "Unknown Limited",
+            "ALIASES": "",
+            "Sector": "Financial Services - Banking"
+        }
         sector = matcher(
             sector_stock,
             [{"title": "Banking sector faces tighter liquidity"}]
@@ -335,7 +341,7 @@ class DailyRelevanceScoringTests(unittest.TestCase):
         matcher = NAMESPACE["match_news_to_stock"]
         self.assertEqual(
             matcher(
-                self.stock,
+                {**self.stock, "Sector": "Financial Services - Banking"},
                 [{"title": "Financial Services firms report stronger earnings"}]
             ),
             []
