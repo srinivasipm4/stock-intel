@@ -586,6 +586,19 @@ def _extract_exchange_feed_items(root, feed_name):
             if key in code_tags
         ]
 
+        # BSE RSS often places the issuer and scrip code together in the
+        # headline, e.g. "Valplast Technologies Ltd (544565)".
+        if not company_names and security_codes:
+            title_company = title
+            for security_code in security_codes:
+                title_company = re.sub(
+                    r"\\s*\\(" + re.escape(str(security_code)) + r"\\)\\s*$",
+                    "",
+                    title_company
+                ).strip()
+            if title_company and title_company != title:
+                company_names = [title_company]
+
         metadata = [
             value for key, value in fields.items()
             if key not in title_tags and key not in link_tags
