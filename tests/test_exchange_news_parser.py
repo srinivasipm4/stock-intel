@@ -12,7 +12,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -63,7 +63,7 @@ NAMESPACE = {
     "datetime": __import__("datetime").datetime,
     "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata"),
     "time": __import__("time"),
-    "ET": ET,
+    "ET": ET, "parsedate_to_datetime": __import__("email.utils", fromlist=["parsedate_to_datetime"]).parsedate_to_datetime,
 }
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
@@ -638,3 +638,53 @@ class VolumeCalculationTests(unittest.TestCase):
             NAMESPACE["calculate_volume_metrics"](rows, "NSE:ABC"),
             (None, None)
         )
+
+class CanonicalNewsUrlTests(unittest.TestCase):
+    def test_tracking_parameters_and_fragment_do_not_create_duplicates(self):
+        canonical = NAMESPACE["canonicalize_news_url"]
+        first = canonical("HTTPS://News.Example.com:443/story/?utm_source=google&fbclid=abc#top")
+        second = canonical("https://news.example.com/story")
+        self.assertEqual(first, second)
+
+    def test_meaningful_query_parameters_are_preserved(self):
+        canonical = NAMESPACE["canonicalize_news_url"]
+        self.assertNotEqual(
+            canonical("https://news.example.com/story?id=101"),
+            canonical("https://news.example.com/story?id=102")
+        )
+
+    def test_tracking_removal_does_not_strip_other_parameters(self):
+        canonical = NAMESPACE["canonicalize_news_url"]
+        self.assertEqual(
+            canonical("https://news.example.com/story?id=101&utm_medium=rss"),
+            "https://news.example.com/story?id=101"
+        )
+
+    def test_invalid_and_non_http_urls_are_rejected(self):
+        canonical = NAMESPACE["canonicalize_news_url"]
+        self.assertEqual(canonical(""), "")
+        self.assertEqual(canonical("mailto:news@example.com"), "")
+
+
+class ProductionPublicationDateParserTests(unittest.TestCase):
+    def test_rfc_date_with_offset_is_converted_to_ist(self):
+        parsed = NAMESPACE["parse_news_datetime"](
+            "Mon, 21 Dec 2026 09:00:00 +0000"
+        )
+        self.assertEqual(parsed.isoformat(), "2026-12-21T14:30:00+05:30")
+
+    def test_iso_z_date_is_supported(self):
+        parsed = NAMESPACE["parse_news_datetime"]("2026-12-21T09:00:00Z")
+        self.assertEqual(parsed.isoformat(), "2026-12-21T14:30:00+05:30")
+
+    def test_naive_datetime_is_treated_as_ist(self):
+        parsed = NAMESPACE["parse_news_datetime"]("2026-12-21T09:00:00")
+        self.assertEqual(parsed.isoformat(), "2026-12-21T09:00:00+05:30")
+
+    def test_malformed_and_missing_dates_are_rejected(self):
+        parser = NAMESPACE["parse_news_datetime"]
+        for value in ("", "not-a-date", "2026-99-99"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    parser(value)
+
