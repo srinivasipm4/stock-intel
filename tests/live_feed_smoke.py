@@ -75,7 +75,7 @@ def main():
                     f"company_names={len(sample.get('company_names', []))}, "
                     f"security_codes={len(sample.get('security_codes', []))}"
                 )
-                if name.startswith("BSE"):
+                if name.startswith("NSE"):
                     entry = next(
                         (
                             element for element in root.iter()
@@ -93,7 +93,7 @@ def main():
                             )
                             for child in list(entry)
                         ]
-                        print(f"     BSE raw first-record fields: {raw_fields[:15]}")
+                        print(f"     NSE raw first-record fields: {raw_fields[:15]}")
         except Exception as error:
             print(f"[FAIL] {name}: {type(error).__name__}: {error}")
 
