@@ -3241,7 +3241,7 @@ def run_daily_mainwatchlist_batch():
 # --------------------------------------------------
 
 def is_market_hours(now=None):
-    """Return True only during the regular NSE weekday session (09:15-15:30 IST)."""
+    """Return True only during the configured weekday alert window (09:00-15:30 IST)."""
     current = now or datetime.now(IST)
     if current.tzinfo is None:
         current = current.replace(tzinfo=IST)
@@ -3250,7 +3250,7 @@ def is_market_hours(now=None):
     minutes_since_midnight = current.hour * 60 + current.minute
     return (
         current.weekday() < 5
-        and 9 * 60 + 15 <= minutes_since_midnight < 15 * 60 + 30
+        and 9 * 60 <= minutes_since_midnight < 15 * 60 + 30
     )
 
 
@@ -3258,8 +3258,8 @@ def run_watchlist_monitor():
     now_ist = datetime.now(IST)
     if not is_market_hours(now_ist):
         logging.info(
-            "Skipping frequent Watchlist monitor outside NSE market hours "
-            "(09:15-15:30 IST). Current IST time: %s",
+            "Skipping frequent Watchlist monitor outside configured alert hours "
+            "(09:00-15:30 IST). Current IST time: %s",
             now_ist.isoformat()
         )
         return
