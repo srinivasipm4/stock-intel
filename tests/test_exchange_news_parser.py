@@ -60,6 +60,21 @@ class ExchangeFeedParserTests(unittest.TestCase):
         self.assertIn("ABC Ltd", items[0]["description"])
         self.assertEqual(items[0]["published"], "Mon, 21 Dec 2026 09:00:00 +0530")
 
+    def test_nse_rss_image_is_not_counted_and_issuer_is_extracted(self):
+        xml = """<rss version="2.0"><channel>
+        <title>NSE Announcements</title>
+        <image><title>Latest Announcements</title><url>https://nse.test</url>
+        <link>https://nse.test</link></image>
+        <item><title>Shrem InvIT</title><link>https://nse.test/announcement.pdf</link>
+        <description>Shrem InvIT has informed the Exchange about Postal Ballot Notice</description>
+        <pubDate>22-Dec-2026 16:08:18</pubDate></item>
+        </channel></rss>"""
+        items = extract(ET.fromstring(xml), "NSE Corporate Announcements")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Shrem InvIT")
+        self.assertEqual(items[0]["published"], "22-Dec-2026 16:08:18")
+        self.assertIn("Shrem InvIT", items[0]["company_names"])
+
     def test_atom_entry_with_namespace_and_href(self):
         xml = """<feed xmlns="http://www.w3.org/2005/Atom"><title>Feed</title>
         <entry><title>Board meeting outcome</title>
