@@ -221,9 +221,13 @@ class StockPromptInputTests(unittest.TestCase):
     def test_sector_and_real_volume_metrics_are_in_prompt_context(self):
         result = NAMESPACE["format_stock_context"](
             "Financial Services - Banking",
-            {"day_volume_change": -78.0, "average_multiple": 0.47}
+            {"day_volume_change": -78.0, "average_multiple": 0.47},
+            daily_change=-2.35,
+            weekly_change=-20.40
         )
         self.assertIn("Sector / industry: Financial Services - Banking", result)
+        self.assertIn("Additional daily price change: -2.35%", result)
+        self.assertIn("Additional weekly price change: -20.40%", result)
         self.assertIn("Volume change versus previous session: -78.0%", result)
         self.assertIn("20-session average: 0.47x", result)
         self.assertIn("\n", result)
