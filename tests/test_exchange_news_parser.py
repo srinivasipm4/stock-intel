@@ -498,23 +498,11 @@ class DailyContextCategoryScoreTests(unittest.TestCase):
     
 class ExchangeCollectorFallbackTests(unittest.TestCase):
     def test_truncated_primary_nse_feed_uses_archive_fallback(self):
-        namespace = dict(NAMESPACE)
-        namespace["NSE_RSS_FEEDS"] = {
-            "NSE Corporate Announcements":
-                "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
-        }
-        namespace["BSE_RSS_FEEDS"] = {}
-        namespace["NSE_RSS_FALLBACKS"] = {
-            "NSE Corporate Announcements":
-                "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
-        }
-        collector = namespace["collect_exchange_rss"]
         fake_requests = SimpleNamespace(
             HTTPError=type("HTTPError", (Exception,), {}),
             RequestException=type("RequestException", (Exception,), {}),
             get=Mock()
         )
-        namespace["requests"] = fake_requests
 
         broken = Mock()
         broken.raise_for_status.return_value = None
@@ -528,9 +516,22 @@ class ExchangeCollectorFallbackTests(unittest.TestCase):
             b"</item></channel></rss>"
         )
 
-        with patch.object(fake_requests, "get", side_effect=[broken, broken, good]) as get_mock, \
-             patch.object(namespace["time"], "sleep") as sleep_mock:
-            result = collector()
+        test_globals = {
+            "NSE_RSS_FEEDS": {
+                "NSE Corporate Announcements":
+                    "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
+            },
+            "BSE_RSS_FEEDS": {},
+            "NSE_RSS_FALLBACKS": {
+                "NSE Corporate Announcements":
+                    "https://archives.nseindia.com/content/RSS/Online_announcements.xml"
+            },
+            "requests": fake_requests
+        }
+        with patch.dict(NAMESPACE, test_globals), \
+             patch.object(fake_requests, "get", side_effect=[broken, broken, good]) as get_mock, \
+             patch.object(NAMESPACE["time"], "sleep") as sleep_mock:
+            result = NAMESPACE["collect_exchange_rss"]()
 
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["company_names"], ["ABC Limited"])
