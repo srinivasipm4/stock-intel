@@ -309,6 +309,38 @@ class DailyRelevanceScoringTests(unittest.TestCase):
         }
         self.assertEqual(NAMESPACE["match_news_to_stock"](stock, [article]), [])
 
+    def test_watchlist_matcher_uses_common_relevance_scale(self):
+        matcher = NAMESPACE["match_news_to_stock"]
+        direct = matcher(
+            self.stock,
+            [{"title": "ABC Bank wins a major order"}]
+        )
+        self.assertEqual(direct[0][0], 100)
+
+        ticker_stock = {**self.stock, "COMPANY": "Other Legal Name"}
+        ticker = matcher(
+            ticker_stock,
+            [{"title": "Exchange disclosure uploaded", "entities": ["ABCBANK"]}]
+        )
+        self.assertEqual(ticker[0][0], 90)
+
+        sector_stock = {**self.stock, "STOCK": "Unknown", "COMPANY": "Unknown Limited", "ALIASES": ""}
+        sector = matcher(
+            sector_stock,
+            [{"title": "Banking sector faces tighter liquidity"}]
+        )
+        self.assertEqual(sector[0][0], 45)
+
+    def test_watchlist_matcher_ignores_broad_parent_sector(self):
+        matcher = NAMESPACE["match_news_to_stock"]
+        self.assertEqual(
+            matcher(
+                self.stock,
+                [{"title": "Financial Services firms report stronger earnings"}]
+            ),
+            []
+        )
+
     def test_distinctive_company_terms_can_match_when_full_name_is_absent(self):
         stock = {
             "STOCK": "Narayana Hrudayalaya",
