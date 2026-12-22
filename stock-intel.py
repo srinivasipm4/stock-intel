@@ -2568,6 +2568,8 @@ def canonicalize_news_url(value):
         scheme = parts.scheme.lower()
         if scheme not in ("http", "https") or not parts.hostname:
             return ""
+        if parts.username is not None or parts.password is not None:
+            return ""
 
         hostname = parts.hostname.lower()
         try:
