@@ -2081,6 +2081,47 @@ def edit_telegram_message(message_id, message):
 
 
 
+def update_watchlist_alert_with_analysis(
+    message_id,
+    original_message,
+    placeholder,
+    analysis,
+    stock_name,
+    stock_code
+):
+    """Edit the delivered Watchlist alert; never send a second Telegram message."""
+    if not isinstance(analysis, str) or not analysis.strip():
+        logging.warning(
+            "AI analysis returned no usable text for %s (%s).",
+            stock_name,
+            stock_code
+        )
+        analysis = (
+            "AI analysis unavailable. The alert is based on the "
+            "Watchlist threshold; no cause has been verified."
+        )
+
+    analysis = clean_stock_analysis_output(analysis)
+    updated_message = original_message.replace(placeholder, analysis, 1)
+
+    try:
+        edit_telegram_message(message_id, updated_message)
+        logging.info(
+            "Telegram alert updated with AI analysis for %s (%s).",
+            stock_name,
+            stock_code
+        )
+        return True
+    except Exception:
+        logging.exception(
+            "AI analysis could not be added to the existing Telegram "
+            "alert for %s (%s). The original price alert was already delivered.",
+            stock_name,
+            stock_code
+        )
+        return False
+
+
 def clean_stock_analysis_output(analysis):
     """Keep Telegram analysis focused on evidence, not provider metadata."""
     cleaned = str(analysis or "").strip()
@@ -3692,43 +3733,14 @@ def run_watchlist_monitor():
                 "Watchlist threshold; no cause has been verified."
             )
 
-        if not isinstance(drop_analysis, str) or not drop_analysis.strip():
-            logging.warning(
-                "AI analysis returned no usable text for %s (%s).",
-                alert["stock_name"],
-                alert["stock"]
-            )
-            drop_analysis = (
-                "AI analysis unavailable. The alert is based on the "
-                "Watchlist threshold; no cause has been verified."
-            )
-
-        drop_analysis = clean_stock_analysis_output(drop_analysis)
-
-        updated_message = alert["message"].replace(
+        update_watchlist_alert_with_analysis(
+            alert["message_id"],
+            alert["message"],
             alert["ai_placeholder"],
             drop_analysis,
-            1
+            alert["stock_name"],
+            alert["stock"]
         )
-
-        try:
-            edit_telegram_message(
-                alert["message_id"],
-                updated_message
-            )
-            logging.info(
-                "Telegram alert updated with AI analysis for %s (%s).",
-                alert["stock_name"],
-                alert["stock"]
-            )
-        except Exception:
-            logging.exception(
-                "AI analysis could not be added to the existing Telegram "
-                "alert for %s (%s). The original price alert was already "
-                "delivered.",
-                alert["stock_name"],
-                alert["stock"]
-            )
 
     logging.info(
         "Agent completed. Notifications sent: %s",
