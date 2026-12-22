@@ -156,6 +156,13 @@ class WatchlistContextSelectionTests(unittest.TestCase):
         articles = [{"title": "Banking sector faces tighter liquidity", "link": "https://x.test/sector"}]
         self.assertEqual(select_watchlist_context(stock, articles), [])
 
+    def test_broad_parent_sector_does_not_match_specific_subsector_stock(self):
+        articles = [{
+            "title": "Financial Services firms report stronger earnings",
+            "link": "https://x.test/parent-sector"
+        }]
+        self.assertEqual(select_watchlist_context(self.stock, articles), [])
+
     def test_irrelevant_article_is_excluded(self):
         articles = [{"title": "New movie released this Friday", "link": "https://x.test/movie"}]
         self.assertEqual(select_watchlist_context(self.stock, articles), [])
