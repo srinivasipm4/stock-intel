@@ -1456,8 +1456,9 @@ def analyze_stock_drop(
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
 
-    if not news_items:
-        return "No relevant news found. No clear explanation identified."
+    # Even when the news filter finds no matching articles, continue to AI.
+    # The model should assess the supplied price/volume/sector context and
+    # clearly state that no verified news catalyst was identified.
 
     def normalise(value):
         return re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
@@ -1581,6 +1582,11 @@ def analyze_stock_drop(
             format_context_article(item)
             for item in relevant_news
         )
+        if not news_text:
+            news_text = (
+                "No relevant company-specific, sector or market articles "
+                "passed the current news scan for this stock."
+            )
     else:
         news_text = "\n\n".join(
             f"Headline: {str(item.get('title', ''))[:500]}\n"
@@ -1652,11 +1658,21 @@ Write a concise, useful analysis using these rules:
 - State whether a verified development, a plausible but unconfirmed
   explanation, or no clear explanation was found.
 
-When no supplied article contains relevant, substantive information,
-respond with this single sentence and nothing else:
-"No relevant company-specific or clearly related sector news was found
-in the latest scan. The available information does not establish a
-reason for the price decline."
+When no supplied article contains relevant, substantive information:
+- Do not stop the analysis or return only a generic one-line message.
+- State clearly that no verified company-specific or clearly related
+  sector/market catalyst was found in the latest scan.
+- Still assess the supplied daily/weekly price change, sector and volume
+  context. Explain what these indicators can and cannot establish.
+- Do not invent news, fundamentals, technical levels, investor activity,
+  or a cause for the decline.
+- Use this concise structure:
+  NEWS SCAN: No verified company-specific or clearly related sector/market
+  catalyst was found in the latest scan.
+  PRICE/VOLUME CONTEXT: Briefly interpret only the supplied price and
+  volume figures; say when a metric is unavailable.
+  ASSESSMENT: The decline is confirmed by the supplied price data, but
+  its cause remains unverified from the available evidence.
 
 Do not add empty source sections, filler, generic company descriptions,
 or source links without useful supporting information.
@@ -2102,6 +2118,14 @@ def update_watchlist_alert_with_analysis(
         )
 
     analysis = clean_stock_analysis_output(analysis)
+    # Telegram editMessageText has a 4096-character message limit. Keep a
+    # safety margin so AI output cannot make an otherwise valid alert fail.
+    available_analysis_chars = max(
+        0,
+        3900 - (len(original_message) - len(placeholder))
+    )
+    if len(analysis) > available_analysis_chars:
+        analysis = analysis[:max(0, available_analysis_chars - 3)].rstrip() + "..."
     updated_message = original_message.replace(placeholder, analysis, 1)
 
     try:
