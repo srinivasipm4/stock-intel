@@ -586,6 +586,18 @@ def _extract_exchange_feed_items(root, feed_name):
             if key in code_tags
         ]
 
+        # Several BSE RSS feeds encode the issuer and numeric scrip code
+        # only in the headline, without separate XML fields.
+        bse_title_match = re.match(
+            r"^(.+?)\s*\((\d{5,6})\)(?:\s*[-–].*)?$",
+            title
+        )
+        if bse_title_match:
+            if not company_names:
+                company_names = [bse_title_match.group(1).strip()]
+            if not security_codes:
+                security_codes = [bse_title_match.group(2)]
+
         # Some NSE RSS records use the issuer name as the title and a
         # generic disclosure subject as the description.
         if not company_names and re.search(
