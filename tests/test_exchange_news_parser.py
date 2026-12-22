@@ -664,6 +664,7 @@ class CanonicalNewsUrlTests(unittest.TestCase):
         canonical = NAMESPACE["canonicalize_news_url"]
         self.assertEqual(canonical(""), "")
         self.assertEqual(canonical("mailto:news@example.com"), "")
+        self.assertEqual(canonical("https://user:pass@news.example.com/story"), "")
 
 
 class ProductionPublicationDateParserTests(unittest.TestCase):
