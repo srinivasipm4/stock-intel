@@ -155,6 +155,17 @@ class ExchangeFeedParserTests(unittest.TestCase):
         self.assertEqual(items[0]["company_names"], ["Gail (India) Ltd"])
         self.assertEqual(items[0]["security_codes"], ["532155"])
 
+    def test_nse_corporate_action_issuer_extracted_before_event_label(self):
+        xml = """<rss><channel><item>
+        <title>GAIL (India) Limited - Ex-Date: 22-Dec-2026</title>
+        <link>https://nse.test/corporate-filings-actions</link>
+        <description>SERIES:EQ | PURPOSE:INTERIM DIVIDEND - RS 5 PER SHARE</description>
+        <pubDate>22-Dec-2026 03:12:26</pubDate>
+        </item></channel></rss>"""
+        items = extract(ET.fromstring(xml), "NSE Corporate Actions")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["company_names"], ["GAIL (India) Limited"])
+
     def test_empty_or_unrecognized_feed_returns_no_records(self):
         xml = "<rss><channel><title>Feed title only</title></channel></rss>"
         self.assertEqual(extract(ET.fromstring(xml), "Empty Feed"), [])
