@@ -835,12 +835,18 @@ def select_watchlist_context(stock_row, news_items, limit=8):
     ticker = code_parts[-1] if code_parts else ""
 
     sector = str(stock_row.get("Sector", "") or "")
-    sector_terms = {
-        normalise(part) for part in re.split(r"[-,/]", sector)
-        if len(normalise(part)) >= 4
-    }
-    if len(normalise(sector)) >= 4:
-        sector_terms.add(normalise(sector))
+    sector_parts = [
+        normalise(part)
+        for part in re.split(r"[-,/|]", sector)
+        if normalise(part)
+    ]
+    # Use the most specific recorded sub-sector only. Broad parent labels
+    # such as "Services" create too many unrelated matches.
+    sector_terms = (
+        {sector_parts[-1]}
+        if sector_parts and len(sector_parts[-1]) >= 4
+        else set()
+    )
 
     direct, sector_matches, market_matches = [], [], []
     seen = set()
