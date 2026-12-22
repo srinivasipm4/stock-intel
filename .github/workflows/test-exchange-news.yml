@@ -7,6 +7,7 @@ on:
     paths:
       - "stock-intel.py"
       - "tests/test_exchange_news_parser.py"
+      - "tests/live_feed_smoke.py"
       - ".github/workflows/test-exchange-news.yml"
   workflow_dispatch:
 
@@ -23,8 +24,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile production script
-        run: python -m py_compile stock-intel.py
+      - name: Compile production and live smoke scripts
+        run: python -m py_compile stock-intel.py tests/live_feed_smoke.py
       - name: Run exchange feed parser tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
