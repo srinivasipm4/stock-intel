@@ -249,10 +249,24 @@ class DailyRelevanceScoringTests(unittest.TestCase):
     def test_exchange_security_metadata_is_used_for_ticker_match(self):
         article = {
             "title": "Company disclosure uploaded",
-            "company_names": ["Unrelated issuer"],
+            "company_names": ["ABC Bank Limited"],
             "security_codes": ["ABCBANK"]
         }
         self.assertEqual(self.score(self.stock, article), 90)
+
+    def test_conflicting_exchange_issuer_metadata_rejects_ticker_match(self):
+        stock = {
+            "STOCK": "MTAR Technologies",
+            "COMPANY": "MTAR Technologies Limited",
+            "CODE": "NSE:MTARTECH",
+            "ALIASES": ""
+        }
+        article = {
+            "title": "Exchange announcement uploaded",
+            "security_codes": ["MTARTECH"],
+            "company_names": ["Relaxo Footwears Limited"]
+        }
+        self.assertEqual(self.score(stock, article), 0)
 
     def test_distinctive_company_terms_can_match_when_full_name_is_absent(self):
         stock = {
