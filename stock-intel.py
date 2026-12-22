@@ -586,6 +586,19 @@ def _extract_exchange_feed_items(root, feed_name):
             if key in code_tags
         ]
 
+        # Some NSE RSS records use the issuer name as the title and a
+        # generic disclosure subject as the description.
+        if not company_names and re.search(
+            r"\\b(?:limited|ltd\\.?|bank|industries|technologies|healthcare|"
+            r"pharma|finance|capital|power|energy|motors|steel|cement|"
+            r"chemicals|invit|reit|corporation|enterprises|services|"
+            r"systems|infrastructure|textiles|foods|metals|realty|"
+            r"properties|housing|hotels)\\s*$",
+            title,
+            flags=re.IGNORECASE
+        ):
+            company_names = [title]
+
         # BSE RSS often places the issuer and scrip code together in the
         # headline, e.g. "Valplast Technologies Ltd (544565)".
         if not company_names and security_codes:
