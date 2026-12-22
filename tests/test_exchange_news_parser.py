@@ -242,8 +242,14 @@ class DailyRelevanceScoringTests(unittest.TestCase):
         self.assertEqual(self.score(self.stock, article), 90)
 
     def test_distinctive_company_terms_can_match_when_full_name_is_absent(self):
-        article = {"title": "ABC banking operations expanded by Bank"}
-        self.assertEqual(self.score(self.stock, article), 70)
+        stock = {
+            "STOCK": "Narayana Hrudayalaya",
+            "COMPANY": "Narayana Hrudayalaya Limited",
+            "CODE": "NSE:NH",
+            "ALIASES": ""
+        }
+        article = {"title": "Narayana Hrudayalaya hospital expands"}
+        self.assertEqual(self.score(stock, article), 70)
 
     def test_generic_sector_word_alone_is_not_a_direct_company_match(self):
         article = {"title": "Banking sector liquidity improves"}
