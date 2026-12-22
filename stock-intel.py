@@ -798,6 +798,8 @@ def match_news_to_stock(stock_row, news_items):
             str(item.get("content", "")),
             str(item.get("entities", "")),
             str(item.get("matched_entities", "")),
+            str(item.get("company_names", "")),
+            str(item.get("security_codes", "")),
             str(item.get("link", ""))
         ]))
 
