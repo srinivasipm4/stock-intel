@@ -109,8 +109,11 @@ def main():
                         f"company_names={len(sample.get('company_names', []))}, "
                         f"security_codes={len(sample.get('security_codes', []))}"
                     )
-                    if name.startswith("BSE") and (
-                        not sample.get("published") or not sample.get("company_names")
+                    if (
+                        (name.startswith("BSE") and (
+                            not sample.get("published") or not sample.get("company_names")
+                        ))
+                        or (name.startswith("NSE") and not sample.get("company_names"))
                     ):
                         raw_record = next(
                             (element for element in root.iter()
