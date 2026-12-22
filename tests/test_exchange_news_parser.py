@@ -248,7 +248,7 @@ class DailyRelevanceScoringTests(unittest.TestCase):
             "CODE": "NSE:NH",
             "ALIASES": ""
         }
-        article = {"title": "Narayana Hrudayalaya hospital expands"}
+        article = {"title": "Narayana announces Hrudayalaya hospital expansion"}
         self.assertEqual(self.score(stock, article), 70)
 
     def test_generic_sector_word_alone_is_not_a_direct_company_match(self):
