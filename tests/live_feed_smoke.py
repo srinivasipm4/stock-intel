@@ -84,3 +84,5 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# Trigger one isolated, read-only live-feed verification on the test branch.
