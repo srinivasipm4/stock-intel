@@ -928,8 +928,8 @@ def format_stock_context(sector="", volume_metrics=None):
     """Format sector and measured volume inputs for the AI analysis prompt."""
     sector_text = str(sector or "").strip() or "Not available"
     return (
-        f"Sector / industry: {sector_text}\\n"
-        "Volume indicators (supporting context only):\\n"
+        f"Sector / industry: {sector_text}\n"
+        "Volume indicators (supporting context only):\n"
         + format_volume_context(volume_metrics)
     )
 
