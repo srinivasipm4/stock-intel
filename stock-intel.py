@@ -224,11 +224,16 @@ def calculate_volume_metrics(volume_rows, stock):
 # Google News RSS collection
 # --------------------------------------------------
 
+GOOGLE_NEWS_QUERY = (
+    "Indian stock market OR NSE OR BSE OR Nifty OR Sensex when:7d"
+)
+
+
 def collect_google_news_rss():
     feed_url = "https://news.google.com/rss/search"
 
     params = {
-        "q": "Indian stock market OR NSE OR BSE OR Nifty OR Sensex when:1d",
+        "q": GOOGLE_NEWS_QUERY,
         "hl": "en-IN",
         "gl": "IN",
         "ceid": "IN:en"
