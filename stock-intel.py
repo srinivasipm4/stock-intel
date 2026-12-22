@@ -749,31 +749,18 @@ def match_news_to_stock(stock_row, news_items):
         if name
     ]
 
-    # Extract the full sector and its specific sub-sector.
-    sector = normalise(stock_row.get("Sector", ""))
+    # Match only the most specific recorded sub-sector to avoid
+    # broad parent labels creating unrelated matches.
     sector_parts = [
         normalise(part)
-        for part in str(stock_row.get("Sector", "")).split("-")
+        for part in re.split(r"[-,/|]", str(stock_row.get("Sector", "")))
         if normalise(part)
     ]
-
-    sector_terms = set()
-
-    if sector:
-        sector_terms.add(sector)
-
-    if len(sector_parts) >= 2:
-        # Match the specific sub-sector, e.g. Banking,
-        # Software, Pharmaceuticals or Oil & Gas.
-        sector_terms.add(sector_parts[-1])
-
-        # Include a multi-word parent category, e.g.
-        # Financial Services or Information Technology.
-        if len(sector_parts[0].split()) >= 2:
-            sector_terms.add(sector_parts[0])
-
-    elif sector_parts:
-        sector_terms.add(sector_parts[0])
+    sector_terms = (
+        {sector_parts[-1]}
+        if sector_parts and len(sector_parts[-1]) >= 4
+        else set()
+    )
 
     code_parts = stock_code.split()
     ticker = code_parts[-1] if code_parts else ""
@@ -810,43 +797,37 @@ def match_news_to_stock(stock_row, news_items):
 
         score = 0
 
-        # Strongest match: company, stock name or alias.
-        for name in identity_names:
-            if re.search(
-                r"\b" + re.escape(name) + r"\b",
-                searchable
-            ):
-                score += 12
-                break
+        # Shared 0-100 relevance scale: direct issuer > verified ticker >
+        # multiple distinctive identity terms > specific sub-sector.
+        if any(
+            re.search(r"\b" + re.escape(name) + r"\b", searchable)
+            for name in identity_names
+        ):
+            score = 100
 
-        # Ticker match.
-        if ticker and len(ticker) >= 3:
-            if re.search(
-                r"\b" + re.escape(ticker) + r"\b",
-                searchable
-            ) and not _exchange_issuer_conflicts(stock_row, item):
-                score += 8
+        if (
+            ticker
+            and len(ticker) >= 3
+            and re.search(r"\b" + re.escape(ticker) + r"\b", searchable)
+            and not _exchange_issuer_conflicts(stock_row, item)
+        ):
+            score = max(score, 90)
 
-        # Distinctive company-name terms.
         matched_terms = {
             term for term in name_terms
-            if re.search(
-                r"\b" + re.escape(term) + r"\b",
-                searchable
-            )
+            if re.search(r"\b" + re.escape(term) + r"\b", searchable)
         }
-
         if len(matched_terms) >= 2:
-            score += min(6, len(matched_terms) * 2)
+            score = max(score, 70)
 
-        # Sector and sub-sector match.
-        for sector_term in sector_terms:
-            if sector_term and re.search(
+        if any(
+            sector_term and re.search(
                 r"\b" + re.escape(sector_term) + r"\b",
                 searchable
-            ):
-                score += 5
-                break
+            )
+            for sector_term in sector_terms
+        ):
+            score = max(score, 45)
 
         if score > 0:
             matched_articles.append((score, item))
