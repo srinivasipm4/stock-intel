@@ -12,7 +12,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime"}
+    and node.name in {"_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -169,6 +169,80 @@ class ExchangeFeedParserTests(unittest.TestCase):
     def test_empty_or_unrecognized_feed_returns_no_records(self):
         xml = "<rss><channel><title>Feed title only</title></channel></rss>"
         self.assertEqual(extract(ET.fromstring(xml), "Empty Feed"), [])
+
+
+class TelegramWatchlistMessageUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.original = (
+            "🚨 INDIAN STOCK PRICE ALERT\\n\\n"
+            "Stock: ABC Bank\\n"
+            "📰 AI NEWS ANALYSIS\\n"
+            "Analysis pending. This alert was triggered by the "
+            "Watchlist price threshold; no cause has been verified."
+        )
+        self.placeholder = (
+            "Analysis pending. This alert was triggered by the "
+            "Watchlist price threshold; no cause has been verified."
+        )
+        self.update = NAMESPACE["update_watchlist_alert_with_analysis"]
+
+    def test_ai_result_edits_original_message_id_exactly_once(self):
+        edit = Mock(return_value=True)
+        clean = Mock(side_effect=lambda value: value.strip())
+        with patch.dict(NAMESPACE, {
+            "edit_telegram_message": edit,
+            "clean_stock_analysis_output": clean
+        }):
+            result = self.update(
+                2468, self.original, self.placeholder,
+                "Possible sector pressure; no verified company cause.",
+                "ABC Bank", "NSE:ABCBANK"
+            )
+
+        self.assertTrue(result)
+        edit.assert_called_once_with(
+            2468,
+            self.original.replace(
+                self.placeholder,
+                "Possible sector pressure; no verified company cause.",
+                1
+            )
+        )
+        self.assertNotIn(self.placeholder, edit.call_args.args[1])
+
+    def test_empty_ai_result_edits_same_message_with_safe_fallback(self):
+        edit = Mock(return_value=True)
+        with patch.dict(NAMESPACE, {
+            "edit_telegram_message": edit,
+            "clean_stock_analysis_output": lambda value: value
+        }):
+            result = self.update(
+                2468, self.original, self.placeholder,
+                "", "ABC Bank", "NSE:ABCBANK"
+            )
+
+        self.assertTrue(result)
+        edit.assert_called_once()
+        self.assertEqual(edit.call_args.args[0], 2468)
+        self.assertIn("AI analysis unavailable", edit.call_args.args[1])
+        self.assertIn("no cause has been verified", edit.call_args.args[1])
+
+    def test_edit_failure_does_not_send_a_second_message(self):
+        edit = Mock(side_effect=RuntimeError("Telegram edit failed"))
+        send = Mock()
+        with patch.dict(NAMESPACE, {
+            "edit_telegram_message": edit,
+            "send_telegram_message": send,
+            "clean_stock_analysis_output": lambda value: value
+        }):
+            result = self.update(
+                2468, self.original, self.placeholder,
+                "Evidence-based assessment.", "ABC Bank", "NSE:ABCBANK"
+            )
+
+        self.assertFalse(result)
+        edit.assert_called_once()
+        send.assert_not_called()
 
 
 if __name__ == "__main__":
