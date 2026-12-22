@@ -930,14 +930,23 @@ def format_context_article(item):
     ])
 
 
-def format_stock_context(sector="", volume_metrics=None):
-    """Format sector and measured volume inputs for the AI analysis prompt."""
-    sector_text = str(sector or "").strip() or "Not available"
-    return (
-        f"Sector / industry: {sector_text}\n"
-        "Volume indicators (supporting context only):\n"
-        + format_volume_context(volume_metrics)
-    )
+def format_stock_context(
+    sector="",
+    volume_metrics=None,
+    daily_change=None,
+    weekly_change=None
+):
+    """Format sector, price and measured volume inputs for the AI prompt."""
+    lines = [
+        "Sector / industry: " + (str(sector or "").strip() or "Not available")
+    ]
+    if daily_change is not None:
+        lines.append(f"Additional daily price change: {float(daily_change):+.2f}%")
+    if weekly_change is not None:
+        lines.append(f"Additional weekly price change: {float(weekly_change):+.2f}%")
+    lines.append("Volume indicators (supporting context only):")
+    lines.extend(format_volume_context(volume_metrics).splitlines())
+    return "\n".join(lines)
 
 
 def format_volume_context(volume_metrics=None):
@@ -1249,7 +1258,9 @@ def analyze_stock_drop(
     include_daily_context=False,
     include_watchlist_context=False,
     volume_metrics=None,
-    sector=""
+    sector="",
+    daily_change=None,
+    weekly_change=None
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
@@ -1371,7 +1382,9 @@ def analyze_stock_drop(
             len(relevant_news), len(news_items), stock_code
         )
 
-    stock_context = format_stock_context(sector, volume_metrics)
+    stock_context = format_stock_context(
+        sector, volume_metrics, daily_change, weekly_change
+    )
 
     if include_daily_context or include_watchlist_context:
         news_text = "\\n\\n".join(
@@ -1636,7 +1649,8 @@ def analyze_weekly_stock_change(
     weekly_change,
     news_items,
     volume_metrics=None,
-    sector=""
+    sector="",
+    daily_change=None
 ):
     """Analyse a stock using its Weekly % Change and matched news."""
 
@@ -1650,7 +1664,8 @@ def analyze_weekly_stock_change(
         change_label="Weekly % Change",
         include_daily_context=True,
         volume_metrics=volume_metrics,
-        sector=sector
+        sector=sector,
+        daily_change=daily_change
     )
 
 def analyze_news_sentiment(article):
@@ -2901,7 +2916,8 @@ def run_daily_mainwatchlist_batch():
                             name, code, company, aliases,
                             weekly_change, matched_news,
                             volume_metrics=calculate_volume_metrics(volume_rows, code),
-                            sector=str(stock.get("Sector", "")).strip()
+                            sector=str(stock.get("Sector", "")).strip(),
+                            daily_change=parse_percentage(stock.get("Change"))
                         )
                     )
                     if not analysis or "AI analysis unavailable" in analysis:
@@ -3439,6 +3455,7 @@ def run_watchlist_monitor():
             "company_name": company_name,
             "aliases": aliases,
             "sector": str(stock_row.get("Sector", "")).strip(),
+            "weekly_change": parse_percentage(stock_row.get("Weekly % Change")),
             "price_change": price_change,
             "volume_metrics": {
                 "day_volume_change": day_volume_change,
@@ -3462,7 +3479,8 @@ def run_watchlist_monitor():
                 alert["news_items"],
                 include_watchlist_context=True,
                 volume_metrics=alert["volume_metrics"],
-                sector=alert["sector"]
+                sector=alert["sector"],
+                weekly_change=alert["weekly_change"]
             )
         except Exception:
             logging.exception(
