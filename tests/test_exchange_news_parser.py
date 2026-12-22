@@ -30,8 +30,20 @@ GOOGLE_NEWS_QUERY_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "GOOGLE_NEWS_QUERY" for target in node.targets)
 )
 HELPERS.append(GOOGLE_NEWS_QUERY_NODE)
+
+MARKET_HOURS_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.FunctionDef) and node.name == "is_market_hours"
+)
+HELPERS.append(MARKET_HOURS_NODE)
+THRESHOLDS_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "THRESHOLDS" for target in node.targets)
+)
+HELPERS.append(THRESHOLDS_NODE)
 import logging
-NAMESPACE = {"re": re, "logging": logging}
+NAMESPACE = {"re": re, "logging": logging, "datetime": __import__("datetime").datetime, "IST": ZoneInfo("Asia/Kolkata")}
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
 
@@ -349,3 +361,19 @@ class DailyContextCategoryScoreTests(unittest.TestCase):
 class GoogleNewsQueryWindowTests(unittest.TestCase):
     def test_google_news_query_covers_seven_day_watchlist_window(self):
         self.assertIn("when:7d", NAMESPACE["GOOGLE_NEWS_QUERY"])
+
+    
+class AlertSafetyRegressionTests(unittest.TestCase):
+    def test_market_hours_gate_boundaries(self):
+        check = NAMESPACE["is_market_hours"]
+        self.assertTrue(check(datetime.fromisoformat("2026-12-22T09:15:00+05:30")))
+        self.assertTrue(check(datetime.fromisoformat("2026-12-22T15:29:00+05:30")))
+        self.assertFalse(check(datetime.fromisoformat("2026-12-22T15:30:00+05:30")))
+        self.assertFalse(check(datetime.fromisoformat("2026-12-22T09:14:00+05:30")))
+        self.assertFalse(check(datetime.fromisoformat("2026-12-26T10:00:00+05:30")))
+
+    def test_negative_price_thresholds_remain_separate(self):
+        self.assertEqual(
+            NAMESPACE["THRESHOLDS"],
+            [(-2.0, "-2%"), (-5.0, "-5%"), (-10.0, "-10%")]
+        )
