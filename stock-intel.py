@@ -2409,14 +2409,66 @@ def _daily_article_search_text(article):
             str(article.get("summary", "")),
             str(article.get("content", "")),
             str(article.get("entities", "")),
-            str(article.get("matched_entities", ""))
+            str(article.get("matched_entities", "")),
+            str(article.get("company_names", "")),
+            str(article.get("security_codes", ""))
         ]).lower()
     ).strip()
 
 
+def _daily_company_match_score(stock_row, article):
+    """Return a transparent direct-identity score; zero means no direct match."""
+    searchable = _daily_article_search_text(article)
+    identity_names = [
+        str(value or "").strip().lower()
+        for value in (
+            stock_row.get("STOCK", ""),
+            stock_row.get("COMPANY", ""),
+            *str(stock_row.get("ALIASES", "")).split(",")
+        )
+        if str(value or "").strip()
+    ]
+
+    for name in identity_names:
+        normalised = re.sub(r"[^a-z0-9]+", " ", name).strip()
+        if normalised and re.search(
+            r"\\b" + re.escape(normalised) + r"\\b",
+            searchable
+        ):
+            return 100
+
+    code_parts = re.sub(
+        r"[^a-z0-9]+", " ", str(stock_row.get("CODE", "")).lower()
+    ).split()
+    ticker = code_parts[-1] if code_parts else ""
+    if ticker and len(ticker) >= 3 and re.search(
+        r"\\b" + re.escape(ticker) + r"\\b",
+        searchable
+    ):
+        return 90
+
+    generic_words = {
+        "limited", "ltd", "industries", "industry", "company",
+        "corporation", "corporate", "enterprises", "enterprise",
+        "india", "indian", "group", "services", "service",
+        "holdings", "holding", "private", "public"
+    }
+    distinctive_terms = {
+        word
+        for name in identity_names
+        for word in re.sub(r"[^a-z0-9]+", " ", name).split()
+        if len(word) >= 5 and word not in generic_words
+    }
+    matched_terms = {
+        term for term in distinctive_terms
+        if re.search(r"\\b" + re.escape(term) + r"\\b", searchable)
+    }
+    return 70 if len(matched_terms) >= 2 else 0
+
+
 def _daily_has_company_identity(stock_row, article):
     """Identify direct company, stock-name, alias or ticker references."""
-    searchable = _daily_article_search_text(article)
+    return _daily_company_match_score(stock_row, article) > 0
 
     identity_names = [
         str(value or "").strip().lower()
@@ -2580,28 +2632,31 @@ def get_daily_stock_news(stock_row, daily_news):
     market_matches = []
 
     for article in daily_news:
-        if _daily_has_company_identity(stock_row, article):
+        direct_score = _daily_company_match_score(stock_row, article)
+        if direct_score:
             direct_matches.append({
                 **article,
                 "daily_relevance": "DIRECT_COMPANY",
+                "daily_relevance_score": direct_score,
                 "daily_relevance_reason": (
-                    "The headline or article text names the company, "
-                    "stock, alias or ticker."
+                    "Direct company, stock, alias, ticker or distinctive-name match."
                 )
             })
         elif _daily_has_sector_match(stock_row, article):
             sector_matches.append({
                 **article,
                 "daily_relevance": "RELATED_SECTOR",
+                "daily_relevance_score": 45,
                 "daily_relevance_reason": (
                     "The article refers to the stock's specific sector "
-                    "or sub-sector."
+                    "or sub-sector; it is context, not company-specific evidence."
                 )
             })
         elif _daily_has_market_context(article):
             market_matches.append({
                 **article,
                 "daily_relevance": "MARKET_WIDE",
+                "daily_relevance_score": 25,
                 "daily_relevance_reason": (
                     "The article appears to concern a broad macroeconomic, "
                     "regulatory, geopolitical or systemic market event."
@@ -2771,9 +2826,14 @@ def run_daily_mainwatchlist_batch():
                             **article,
                             "matched_stock_codes": set(),
                             "matched_stock_names": set(),
-                            "relevance_score": 1,
+                            "relevance_score": int(article.get("daily_relevance_score", 0)),
                             "alert_status": "MATCHED"
                         }
+                    else:
+                        articles_to_archive[article_url]["relevance_score"] = max(
+                            int(articles_to_archive[article_url].get("relevance_score", 0)),
+                            int(article.get("daily_relevance_score", 0))
+                        )
                     articles_to_archive[article_url]["matched_stock_codes"].add(code)
                     if name:
                         articles_to_archive[article_url]["matched_stock_names"].add(name)
