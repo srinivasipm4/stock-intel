@@ -843,7 +843,7 @@ def match_news_to_stock(stock_row, news_items):
 
 
 MARKET_CONTEXT_PATTERN = re.compile(
-    r"\b(?:nifty|sensex|nse|bse|rbi|sebi|rupee|indian rupee|"
+    r"\b(?:nifty|sensex|rbi|sebi|rupee|indian rupee|"
     r"crude oil|oil prices|fii|dii|foreign institutional investors|"
     r"bond yields|india vix|india volatility index|inflation|"
     r"fed rate|federal reserve|global markets|indian markets|"
