@@ -187,6 +187,13 @@ class WatchlistContextSelectionTests(unittest.TestCase):
         }]
         self.assertEqual(select_watchlist_context(self.stock, articles), [])
 
+    def test_ticker_in_url_alone_is_not_direct_company_evidence(self):
+        articles = [{
+            "title": "General market update",
+            "link": "https://news.example.com/ABCBANK"
+        }]
+        self.assertEqual(select_watchlist_context(self.stock, articles), [])
+
     def test_irrelevant_article_is_excluded(self):
         articles = [{"title": "New movie released this Friday", "link": "https://x.test/movie"}]
         self.assertEqual(select_watchlist_context(self.stock, articles), [])
@@ -336,6 +343,20 @@ class DailyRelevanceScoringTests(unittest.TestCase):
             [{"title": "Banking sector faces tighter liquidity"}]
         )
         self.assertEqual(sector[0][0], 45)
+
+    def test_watchlist_matcher_does_not_match_ticker_in_url_only(self):
+        stock = {
+            "STOCK": "ABC Bank",
+            "COMPANY": "ABC Bank Limited",
+            "CODE": "NSE:ABCBANK",
+            "ALIASES": "",
+            "Sector": ""
+        }
+        article = {
+            "title": "General market update",
+            "link": "https://news.example.com/ABCBANK"
+        }
+        self.assertEqual(NAMESPACE["match_news_to_stock"](stock, [article]), [])
 
     def test_watchlist_matcher_ignores_broad_parent_sector(self):
         matcher = NAMESPACE["match_news_to_stock"]
