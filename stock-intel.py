@@ -924,6 +924,16 @@ def format_context_article(item):
     ])
 
 
+def format_stock_context(sector="", volume_metrics=None):
+    """Format sector and measured volume inputs for the AI analysis prompt."""
+    sector_text = str(sector or "").strip() or "Not available"
+    return (
+        f"Sector / industry: {sector_text}\\n"
+        "Volume indicators (supporting context only):\\n"
+        + format_volume_context(volume_metrics)
+    )
+
+
 def format_volume_context(volume_metrics=None):
     """Format available price/volume indicators for the AI prompt."""
     metrics = volume_metrics or {}
@@ -1232,7 +1242,8 @@ def analyze_stock_drop(
     change_label="Today's price change",
     include_daily_context=False,
     include_watchlist_context=False,
-    volume_metrics=None
+    volume_metrics=None,
+    sector=""
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
 
@@ -1354,7 +1365,7 @@ def analyze_stock_drop(
             len(relevant_news), len(news_items), stock_code
         )
 
-    volume_context = format_volume_context(volume_metrics)
+    stock_context = format_stock_context(sector, volume_metrics)
 
     if include_daily_context or include_watchlist_context:
         news_text = "\\n\\n".join(
@@ -1379,9 +1390,9 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
+{stock_context}
 
-Volume indicators (supporting context only):
-{volume_context}
+{stock_context}
 
 The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
@@ -1455,9 +1466,9 @@ Legal company name: {company_name}
 Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
+{stock_context}
 
-Volume indicators (supporting context only):
-{volume_context}
+{stock_context}
 
 The following articles were selected because they appear relevant
 to this company. Relevance does not prove causation.
@@ -1621,7 +1632,9 @@ def analyze_weekly_stock_change(
     company_name,
     aliases,
     weekly_change,
-    news_items
+    news_items,
+    volume_metrics=None,
+    sector=""
 ):
     """Analyse a stock using its Weekly % Change and matched news."""
 
@@ -1633,7 +1646,9 @@ def analyze_weekly_stock_change(
         weekly_change,
         news_items,
         change_label="Weekly % Change",
-        include_daily_context=True
+        include_daily_context=True,
+        volume_metrics=volume_metrics,
+        sector=sector
     )
 
 def analyze_news_sentiment(article):
@@ -2777,7 +2792,9 @@ def run_daily_mainwatchlist_batch():
                     analysis = clean_stock_analysis_output(
                         analyze_weekly_stock_change(
                             name, code, company, aliases,
-                            weekly_change, matched_news
+                            weekly_change, matched_news,
+                            volume_metrics=calculate_volume_metrics(volume_rows, code),
+                            sector=str(stock.get("Sector", "")).strip()
                         )
                     )
                     if not analysis or "AI analysis unavailable" in analysis:
@@ -3314,6 +3331,7 @@ def run_watchlist_monitor():
             "stock": stock,
             "company_name": company_name,
             "aliases": aliases,
+            "sector": str(stock_row.get("Sector", "")).strip(),
             "price_change": price_change,
             "volume_metrics": {
                 "day_volume_change": day_volume_change,
@@ -3336,7 +3354,8 @@ def run_watchlist_monitor():
                 alert["price_change"],
                 alert["news_items"],
                 include_watchlist_context=True,
-                volume_metrics=alert["volume_metrics"]
+                volume_metrics=alert["volume_metrics"],
+                sector=alert["sector"]
             )
         except Exception:
             logging.exception(
