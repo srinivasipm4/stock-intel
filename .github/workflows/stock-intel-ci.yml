@@ -1,0 +1,22 @@
+name: Stock Intelligence CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: pip install -r requirements.txt
+      - name: Compile stock monitor
+        run: python -m py_compile stock-intel.py
+      - name: Run rotation tests
+        run: python -m unittest discover -s tests -v

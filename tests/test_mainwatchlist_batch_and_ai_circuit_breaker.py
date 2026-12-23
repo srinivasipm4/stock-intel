@@ -16,7 +16,7 @@ FUNCTION_NAMES = {
     "_call_ai_with_retries",
 }
 ASSIGN_NAMES = {
-    "MAINWATCHLIST_NORMAL_BATCH_SIZE", "MAINWATCHLIST_COMPLETED_STATUSES", "MAINWATCHLIST_ERROR_RETRY_DAYS",
+    "MAINWATCHLIST_NORMAL_BATCH_SIZE", "MAINWATCHLIST_ROTATION_DAYS", "MAINWATCHLIST_COMPLETED_STATUSES", "MAINWATCHLIST_ERROR_RETRY_DAYS",
     "AI_RETRYABLE_STATUS_CODES", "AI_MAX_RETRY_ATTEMPTS",
     "AI_MAX_RETRY_DELAY_SECONDS", "AI_PROVIDER_DISABLED",
 }
@@ -59,7 +59,7 @@ class MainWatchlistRotationTests(unittest.TestCase):
         self.assertEqual([s["CODE"] for s in selected[2:]],
                          [f"NSE:S{i:03d}" for i in range(2, 14)])
 
-    def test_monthly_rotation_excludes_already_attempted_stocks_including_errors(self):
+    def test_fortnightly_rotation_reselects_completed_stocks_after_14_days(self):
         progress = [
             {"stockCode": f"NSE:S{i:03d}", "runDate": "2026-12-02", "status": "ANALYSED"}
             for i in range(2, 14)
@@ -78,15 +78,22 @@ class MainWatchlistRotationTests(unittest.TestCase):
         )
         self.assertEqual(selected[-1]["CODE"], "NSE:S002")
 
-    def test_prior_month_progress_does_not_block_new_month(self):
+    def test_recent_progress_still_waits_for_fortnightly_interval(self):
         progress = [{"stockCode": "NSE:S002", "runDate": "2026-11-30", "status": "ANALYSED"}]
         selected = NAMESPACE["select_mainwatchlist_batch"](
             self.make_stocks(), "2026-12-01", progress, max_normal_stocks=1
         )
-        self.assertEqual(selected[-1]["CODE"], "NSE:S002")
+        self.assertEqual(selected[-1]["CODE"], "NSE:S003")
 
 
 class AIProviderCircuitBreakerTests(unittest.TestCase):
+    def test_nvidia_nim_is_configured_as_fallback(self):
+        self.assertIn("https://integrate.api.nvidia.com/v1/chat/completions", SOURCE)
+        self.assertIn("NVIDIA_NIM_API_KEY", SOURCE)
+        self.assertIn("nvidia/nemotron-3.5-lightning-30b-a3b", SOURCE)
+        self.assertIn("Cloudflare Workers AI sentiment analysis failed", SOURCE)
+        self.assertIn("CLOUDFLARE_ACCOUNT_ID", SOURCE)
+
     def test_cloudflare_uses_active_lightweight_model(self):
         self.assertIn('"@cf/meta/llama-3.1-8b-instruct-fast"', SOURCE)
         self.assertIn('/ai/v1/chat/completions', SOURCE)
