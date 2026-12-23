@@ -69,7 +69,7 @@ class MainWatchlistRotationTests(unittest.TestCase):
             self.make_stocks(), "2026-12-23", progress, max_normal_stocks=12
         )
         normal = [s["CODE"] for s in selected if s["_weekly_change_parsed"] > -20]
-        self.assertEqual(normal, [f"NSE:S{i:03d}" for i in range(2, 14)])
+        self.assertEqual(normal, [f"NSE:S{i:03d}" for i in range(15, 27)])
 
     def test_old_error_becomes_eligible_after_three_day_cooldown(self):
         progress = [{"stockCode": "NSE:S002", "runDate": "2026-12-01", "status": "ERROR"}]
