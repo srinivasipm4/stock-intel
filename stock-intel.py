@@ -1141,8 +1141,14 @@ def format_stock_context(
 
 
 def format_volume_context(volume_metrics=None):
-    """Format available price/volume indicators for the AI prompt."""
-    metrics = volume_metrics or {}
+    """Format volume indicators from either a mapping or calculator tuple."""
+    if isinstance(volume_metrics, dict):
+        metrics = volume_metrics
+    elif isinstance(volume_metrics, (tuple, list)):
+        values = list(volume_metrics) + [None, None]
+        metrics = {"day_volume_change": values[0], "average_multiple": values[1]}
+    else:
+        metrics = {}
     day_change = metrics.get("day_volume_change")
     average_multiple = metrics.get("average_multiple")
     lines = []
@@ -1327,6 +1333,9 @@ def _get_ai_retry_after_seconds(error):
             return None
 
 
+GEMINI_QUOTA_EXHAUSTED = False
+
+
 def _call_ai_with_retries(provider_name, request_function):
     """Retry temporary errors briefly, then allow the next provider."""
     for attempt in range(1, AI_MAX_RETRY_ATTEMPTS + 1):
@@ -1454,7 +1463,7 @@ def analyze_stock_drop(
     weekly_change=None
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
-
+    global GEMINI_QUOTA_EXHAUSTED
 
     # Even when the news filter finds no matching articles, continue to AI.
     # The model should assess the supplied price/volume/sector context and
@@ -1578,7 +1587,7 @@ def analyze_stock_drop(
     )
 
     if include_daily_context or include_watchlist_context:
-        news_text = "\\n\\n".join(
+        news_text = "\n\n".join(
             format_context_article(item)
             for item in relevant_news
         )
@@ -1598,7 +1607,8 @@ def analyze_stock_drop(
 
     if include_daily_context or include_watchlist_context:
         prompt = f"""
-You are an Indian stock market news analyst.
+You are an evidence-led Indian equity research analyst. Identify material
+developments; do not fill space with generic market commentary.
 
 Stock name: {stock_name}
 Legal company name: {company_name}
@@ -1615,14 +1625,15 @@ Assess the evidence according to these rules:
   confidence percentages or proof that an article caused the price move.
 - DIRECT_COMPANY: Give this the highest weight. It names the company,
   its stock, ticker or a recognised alias.
-- RELATED_SECTOR: Consider whether the specific sector or sub-sector
-  development could materially affect this company. Explain the
-  connection; do not present sector news as company-specific news.
-- MARKET_WIDE: Consider macroeconomic, regulatory, court, geopolitical,
-  disaster or systemic developments only when a plausible transmission
-  path to this company or its sector can be explained.
-- Do not force a connection. An article's inclusion is a screening
-  signal, not proof that it affected this stock.
+- RELATED_SECTOR: Use only a specific, material sector development and
+  explain the company's exposure using supplied evidence.
+- MARKET_WIDE: Mention only a clearly material event with a concrete,
+  evidence-supported transmission path. A generic Sensex/Nifty decline
+  is not enough to infer pressure on this company or its sector.
+- Do not manufacture a sector link from the stock's classification.
+  If the connection is not supported by the supplied articles, say so.
+- Avoid generic speculation such as negative transmission or broad
+  sell-off may explain the decline.
 - Clearly distinguish direct evidence from sector or market context.
   Do not claim any item caused the price change unless the supplied
   evidence explicitly establishes that relationship.
@@ -1659,7 +1670,8 @@ Write a concise, useful analysis using these rules:
   explanation, or no clear explanation was found.
 
 When no supplied article contains relevant, substantive information:
-- Do not stop the analysis or return only a generic one-line message.
+- Do not speculate that a market-wide move explains the stock decline.
+- Do not produce a long discussion of ordinary price/volume figures.
 - State clearly that no verified company-specific or clearly related
   sector/market catalyst was found in the latest scan.
 - Still assess the supplied daily/weekly price change, sector and volume
@@ -1738,7 +1750,7 @@ Keep the response concise.
     # Provider 1: Gemini
     api_key = os.getenv("GEMINI_API_KEY")
 
-    if api_key and not test_openrouter_only:
+    if api_key and not test_openrouter_only and not GEMINI_QUOTA_EXHAUSTED:
         try:
             def generate_with_gemini():
                 client = genai.Client(
@@ -1762,8 +1774,19 @@ Keep the response concise.
 
             logging.warning("Gemini returned an empty response")
 
-        except Exception:
-            logging.exception("Gemini stock-drop analysis failed")
+        except Exception as error:
+            error_text = (type(error).__name__ + " " + str(error)).lower()
+            if any(term in error_text for term in (
+                "resource_exhausted", "quota exceeded", "daily limit",
+                "billing limit", "requests per day"
+            )):
+                GEMINI_QUOTA_EXHAUSTED = True
+                logging.error(
+                    "Gemini quota exhausted for this workflow run; skipping "
+                    "Gemini for remaining stocks and continuing with fallbacks."
+                )
+            else:
+                logging.exception("Gemini stock-drop analysis failed")
     elif not api_key:
         logging.warning("Gemini API key is not configured")
 
@@ -1844,8 +1867,12 @@ Keep the response concise.
             "Cloudflare Workers AI credentials are not configured"
         )
 
-    logging.error("All four AI providers failed")
-    return "AI analysis unavailable. No cause has been verified."
+    logging.error("All configured AI providers failed; no AI analysis was produced.")
+    return (
+        "AI analysis unavailable — all configured providers failed. "
+        "The alert is based on verified price movement only; no cause "
+        "has been established."
+    )
 
 
 
@@ -2130,11 +2157,18 @@ def update_watchlist_alert_with_analysis(
 
     try:
         edit_telegram_message(message_id, updated_message)
-        logging.info(
-            "Telegram alert updated with AI analysis for %s (%s).",
-            stock_name,
-            stock_code
-        )
+        if analysis.startswith("AI analysis unavailable"):
+            logging.warning(
+                "Telegram alert updated with AI-unavailable fallback for %s (%s).",
+                stock_name,
+                stock_code
+            )
+        else:
+            logging.info(
+                "Telegram alert updated with AI analysis for %s (%s).",
+                stock_name,
+                stock_code
+            )
         return True
     except Exception:
         logging.exception(
@@ -3173,7 +3207,7 @@ def run_daily_mainwatchlist_batch():
                 if fingerprint and fingerprint == old_fingerprint and previous_analysis:
                     analysis = previous_analysis
                     status = "UNCHANGED"
-                elif matched_news:
+                else:
                     analysis = clean_stock_analysis_output(
                         analyze_weekly_stock_change(
                             name, code, company, aliases,
@@ -3185,14 +3219,7 @@ def run_daily_mainwatchlist_batch():
                     )
                     if not analysis or "AI analysis unavailable" in analysis:
                         raise RuntimeError("AI analysis failed")
-                    status = "ANALYSED"
-                else:
-                    analysis = (
-                        "No relevant company-specific or clearly related sector "
-                        "news was found in the latest scan. The available information "
-                        "does not establish a reason for the price movement."
-                    )
-                    status = "NO_RELEVANT_NEWS"
+                    status = "ANALYSED" if matched_news else "NO_RELEVANT_NEWS"
 
                 # Save a dated record for every stock, including those without news.
                 save_daily_batch_progress(

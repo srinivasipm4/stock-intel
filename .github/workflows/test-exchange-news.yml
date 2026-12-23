@@ -5,6 +5,7 @@ on:
     branches:
       - "test/improve-exchange-news-collector"
       - "improve/ensure-watchlist-ai-analysis"
+      - "fix/stock-analysis-and-daily-batch-errors"
     paths:
       - "stock-intel.py"
       - "tests/test_exchange_news_parser.py"

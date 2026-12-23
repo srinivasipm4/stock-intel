@@ -19,6 +19,12 @@ MARKET_PATTERN_NODE = next(
     if isinstance(node, ast.Assign)
     and any(isinstance(target, ast.Name) and target.id == "MARKET_CONTEXT_PATTERN" for target in node.targets)
 )
+GEMINI_QUOTA_NODE = next(
+    node for node in TREE.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(target, ast.Name) and target.id == "GEMINI_QUOTA_EXHAUSTED" for target in node.targets)
+)
+HELPERS.append(GEMINI_QUOTA_NODE)
 HELPERS.append(MARKET_PATTERN_NODE)
 DAILY_MARKET_TERMS_NODE = next(
     node for node in TREE.body
@@ -59,7 +65,7 @@ THRESHOLDS_NODE = next(
 HELPERS.append(THRESHOLDS_NODE)
 import logging
 NAMESPACE = {
-    "re": re, "logging": logging,
+    "re": re, "logging": logging, "GEMINI_QUOTA_EXHAUSTED": False,
     "datetime": __import__("datetime").datetime,
     "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata"),
     "time": __import__("time"),
@@ -219,6 +225,17 @@ class WatchlistAnalysisWithoutNewsTests(unittest.TestCase):
         self.assertIn("Additional weekly price change: -8.70%", generated_prompts[0])
         self.assertIn("Private Banks", generated_prompts[0])
         self.assertIn("2.10x", generated_prompts[0])
+
+class VolumeContextCompatibilityTests(unittest.TestCase):
+    def test_volume_tuple_from_calculator_is_formatted_correctly(self):
+        result = NAMESPACE["format_volume_context"]((-44.1, 0.10))
+        self.assertIn("-44.1%", result)
+        self.assertIn("0.10x", result)
+
+    def test_missing_volume_tuple_is_reported_as_unavailable(self):
+        result = NAMESPACE["format_volume_context"]((None, None))
+        self.assertIn("unavailable", result)
+
 
 class TelegramWatchlistMessageUpdateTests(unittest.TestCase):
     def setUp(self):
