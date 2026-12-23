@@ -1344,6 +1344,24 @@ def _ai_provider_is_disabled(provider_name):
     return False
 
 
+def _record_ai_provider_failure(provider_name, error):
+    status_code = _get_ai_error_status_code(error)
+    error_text = (type(error).__name__ + " " + str(error)).lower()
+    if (
+        status_code == 429
+        or (status_code is not None and 400 <= status_code < 500)
+        or any(term in error_text for term in (
+            "resource_exhausted", "too many requests", "rate limit",
+            "quota exceeded", "daily limit", "requests per day",
+            "billing limit"
+        ))
+    ):
+        _disable_ai_provider(
+            provider_name,
+            f"provider failure (HTTP {status_code or 'unknown'}): {error}"
+        )
+
+
 def _get_ai_error_status_code(error):
     response = getattr(error, "response", None)
 
@@ -2035,7 +2053,7 @@ Rules:
     # Provider 1: Gemini
     api_key = os.getenv("GEMINI_API_KEY")
 
-    if api_key and not test_openrouter_only:
+    if api_key and not test_openrouter_only and not _ai_provider_is_disabled("Gemini"):
         try:
             client = genai.Client(
                 api_key=api_key,
@@ -2046,13 +2064,14 @@ Rules:
                 contents=prompt
             )
             return parse_result(response.text or "")
-        except Exception:
+        except Exception as error:
+            _record_ai_provider_failure("Gemini", error)
             logging.exception("Gemini sentiment analysis failed")
 
     # Provider 2: Groq
     groq_key = os.getenv("GROQ_API_KEY")
 
-    if groq_key and not test_openrouter_only:
+    if groq_key and not test_openrouter_only and not _ai_provider_is_disabled("Groq"):
         try:
             response = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
@@ -2082,13 +2101,14 @@ Rules:
             
             return parse_result(content)
             
-        except Exception:
+        except Exception as error:
+            _record_ai_provider_failure("Groq", error)
             logging.exception("Groq sentiment analysis failed")
 
     # Provider 3: OpenRouter
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
 
-    if openrouter_key:
+    if openrouter_key and not _ai_provider_is_disabled("OpenRouter"):
         try:
             response = requests.post(
                 "https://openrouter.ai/api/v1/chat/completions",
@@ -2118,7 +2138,8 @@ Rules:
             
             content = message.get("content")
             return parse_result(content)
-        except Exception:
+        except Exception as error:
+            _record_ai_provider_failure("OpenRouter", error)
             logging.exception("OpenRouter sentiment analysis failed")
 
     raise RuntimeError("All sentiment-analysis providers failed.")
