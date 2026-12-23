@@ -1463,7 +1463,7 @@ def analyze_stock_drop(
     weekly_change=None
 ):    
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
-
+    global GEMINI_QUOTA_EXHAUSTED
 
     # Even when the news filter finds no matching articles, continue to AI.
     # The model should assess the supplied price/volume/sector context and
@@ -1780,7 +1780,6 @@ Keep the response concise.
                 "resource_exhausted", "quota exceeded", "daily limit",
                 "billing limit", "requests per day"
             )):
-                global GEMINI_QUOTA_EXHAUSTED
                 GEMINI_QUOTA_EXHAUSTED = True
                 logging.error(
                     "Gemini quota exhausted for this workflow run; skipping "
