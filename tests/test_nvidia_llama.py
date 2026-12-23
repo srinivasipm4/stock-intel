@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import requests
 
-MODEL = "meta/llama-3.3-70b-instruct"
+MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 PROMPT = """You are an Indian equity research analyst.
@@ -136,7 +136,7 @@ def main():
         "parsed_response": parsed,
     }
 
-    with open("nvidia_llama_test_result.json", "w", encoding="utf-8") as f:
+    with open("nvidia_nemotron_test_result.json", "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
 
     print(f"Model: {MODEL}")
