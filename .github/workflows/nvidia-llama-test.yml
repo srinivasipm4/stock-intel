@@ -2,6 +2,11 @@ name: NVIDIA Nemotron News Analysis Test
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - test/nvidia-llama-evaluation
+    paths:
+      - tests/test_nvidia_llama.py
 
 permissions:
   contents: read
