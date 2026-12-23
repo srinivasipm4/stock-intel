@@ -69,7 +69,7 @@ class FortnightlyRotationTests(unittest.TestCase):
             {"stockCode": "B", "runDate": "2026-12-21", "status": "ERROR"},
         ]
         selected = select_batch(stocks, "2026-12-23", progress, 25)
-        self.assertEqual([s["CODE"] for s in selected], [])
+        self.assertEqual([s["CODE"] for s in selected], ["A"])
 
     def test_priority_stocks_are_selected_every_run(self):
         stocks = [self.make_stock("PRIORITY", -22), self.make_stock("NORMAL", -3)]
