@@ -2006,7 +2006,7 @@ Keep the response concise.
 
     # Provider 5: NVIDIA NIM hosted inference (OpenAI-compatible API).
     nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3-nano-30b-a3b")
+    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3.5-lightning-30b-a3b")
 
     if (
         nvidia_nim_key
@@ -2218,9 +2218,36 @@ Rules:
             _record_ai_provider_failure("OpenRouter", error)
             logging.exception("OpenRouter sentiment analysis failed")
 
-    # Provider 4: NVIDIA NIM hosted inference.
+    # Provider 4: Cloudflare Workers AI.
+    cloudflare_account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    cloudflare_api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+
+    if (
+        cloudflare_account_id
+        and cloudflare_api_token
+        and not test_openrouter_only
+        and not _ai_provider_is_disabled("Cloudflare Workers AI")
+    ):
+        try:
+            cloudflare_url = (
+                "https://api.cloudflare.com/client/v4/accounts/"
+                f"{cloudflare_account_id}/ai/v1/chat/completions"
+            )
+            content = _call_openai_compatible_provider(
+                "Cloudflare Workers AI",
+                cloudflare_url,
+                cloudflare_api_token,
+                "@cf/meta/llama-3.1-8b-instruct-fast",
+                prompt
+            )
+            return parse_result(content)
+        except Exception as error:
+            _record_ai_provider_failure("Cloudflare Workers AI", error)
+            logging.exception("Cloudflare Workers AI sentiment analysis failed")
+
+    # Provider 5: NVIDIA NIM hosted inference.
     nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3-nano-30b-a3b")
+    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3.5-lightning-30b-a3b")
 
     if (
         nvidia_nim_key
