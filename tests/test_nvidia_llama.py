@@ -9,7 +9,7 @@ from io import BytesIO
 import requests
 from pypdf import PdfReader
 
-MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 BATCH_SIZE = 1
 FILINGS = [
@@ -88,7 +88,7 @@ def main():
     all_analyses, batch_metrics = [], []
     for index, batch in enumerate(batches, 1):
         prompt = make_prompt(batch)
-        payload = {"model":MODEL,"messages":[{"role":"user","content":prompt}],"temperature":0.1,"top_p":0.7,"max_tokens":8192,"reasoning_budget":4096,"stream":True,"stream_options":{"include_usage":True}}
+        payload = {"model":MODEL,"messages":[{"role":"user","content":prompt}],"temperature":1.0,"top_p":0.95,"max_tokens":8192,"chat_template_kwargs":{"enable_thinking":false},"stream":True,"stream_options":{"include_usage":True}}
         headers = {"Authorization":f"Bearer {key}","Accept":"text/event-stream","Content-Type":"application/json"}
         start = time.perf_counter()
         first_token, usage, finish, status, error = None, None, None, None, None
