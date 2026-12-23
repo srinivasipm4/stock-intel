@@ -1,4 +1,4 @@
-name: NVIDIA Llama API Test
+name: NVIDIA Nemotron API Test
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  test-llama:
+  test-nemotron:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -24,7 +24,7 @@ jobs:
       - name: Install test dependency
         run: python -m pip install requests
 
-      - name: Test NVIDIA Llama endpoint
+      - name: Test NVIDIA Nemotron endpoint
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: python tests/test_nvidia_llama.py
@@ -33,6 +33,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nvidia-llama-test-result
-          path: nvidia_llama_test_result.json
+          name: nvidia-nemotron-test-result
+          path: nvidia_nemotron_test_result.json
           if-no-files-found: ignore
