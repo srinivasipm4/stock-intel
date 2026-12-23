@@ -295,3 +295,4 @@ def main():
 if __name__ == "__main__":
     main()
 \n# Evaluation version: real NSE filings, extracted from live exchange PDFs.\n
+# Trigger: run isolated evaluation after workflow event was enabled.
