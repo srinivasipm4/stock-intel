@@ -130,46 +130,67 @@ def prioritise_main_watchlist_stocks(stocks):
 
 MAINWATCHLIST_NORMAL_BATCH_SIZE = 12
 MAINWATCHLIST_COMPLETED_STATUSES = {
-    "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "TELEGRAM_SENT", "ERROR"
+    "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "TELEGRAM_SENT"
 }
+MAINWATCHLIST_ERROR_RETRY_DAYS = 3
 
 
 def select_mainwatchlist_batch(stocks, run_date, progress_records,
                                max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE):
     """
-    Process every <=-20% stock on each daily run, plus a rotating monthly
-    slice of normal stocks. The existing Daily_Batch_Log is the durable
-    cursor: attempted stocks are not repeatedly retried during the month.
+    Process every <=-20% stock on each daily run, plus up to 12 normal stocks.
+    Normal stocks rotate through the month using Daily_Batch_Log as a durable
+    cursor. Failed normal stocks become eligible for retry after three days.
     """
+    run_day = datetime.strptime(str(run_date)[:10], "%Y-%m-%d").date()
     month_prefix = str(run_date)[:7]
-    attempted_this_month = {
-        str(row.get("stockCode", "")).strip()
-        for row in progress_records
-        if str(row.get("stockCode", "")).strip()
-        and _normalise_daily_log_date(row.get("runDate")).startswith(month_prefix)
-        and str(row.get("status", "")).strip().upper()
-            in MAINWATCHLIST_COMPLETED_STATUSES
-    }
+    latest_month_record = {}
+
+    for row in progress_records:
+        code = str(row.get("stockCode", "")).strip()
+        record_date = _normalise_daily_log_date(row.get("runDate"))
+        if not code or not record_date.startswith(month_prefix):
+            continue
+        prior = latest_month_record.get(code)
+        if prior is None or record_date >= prior.get("runDate", ""):
+            latest_month_record[code] = {
+                "runDate": record_date,
+                "status": str(row.get("status", "")).strip().upper()
+            }
 
     priority = [
         stock for stock in stocks
         if stock.get("_weekly_change_parsed", 0.0) <= -20.0
     ]
-    normal_due = [
-        stock for stock in stocks
-        if stock.get("_weekly_change_parsed", 0.0) > -20.0
-        and str(stock.get("CODE", "")).strip() not in attempted_this_month
-    ]
+    normal_due = []
+    for stock in stocks:
+        if stock.get("_weekly_change_parsed", 0.0) <= -20.0:
+            continue
+        code = str(stock.get("CODE", "")).strip()
+        prior = latest_month_record.get(code)
+        if prior is None:
+            normal_due.append(stock)
+            continue
+        if prior["status"] in MAINWATCHLIST_COMPLETED_STATUSES:
+            continue
+        if prior["status"] == "ERROR":
+            try:
+                last_attempt = datetime.strptime(
+                    prior["runDate"], "%Y-%m-%d"
+                ).date()
+                if (run_day - last_attempt).days >= MAINWATCHLIST_ERROR_RETRY_DAYS:
+                    normal_due.append(stock)
+            except ValueError:
+                normal_due.append(stock)
+            continue
+        normal_due.append(stock)
+
     selected_normal = normal_due[:max_normal_stocks]
-    selected_codes = {
-        str(stock.get("CODE", "")).strip()
-        for stock in priority + selected_normal
-    }
     logging.info(
         "MainWatchlist monthly rotation: priority=%s, normal due=%s, "
-        "normal selected=%s, already attempted this month=%s",
+        "normal selected=%s, normal error retry cooldown=%s days",
         len(priority), len(normal_due), len(selected_normal),
-        len(attempted_this_month)
+        MAINWATCHLIST_ERROR_RETRY_DAYS
     )
     return priority + selected_normal
 # --------------------------------------------------
