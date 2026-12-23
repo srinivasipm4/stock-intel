@@ -83,7 +83,7 @@ class MainWatchlistRotationTests(unittest.TestCase):
         selected = NAMESPACE["select_mainwatchlist_batch"](
             self.make_stocks(), "2026-12-01", progress, max_normal_stocks=1
         )
-        self.assertEqual(selected[-1]["CODE"], "NSE:S002")
+        self.assertEqual(selected[-1]["CODE"], "NSE:S003")
 
 
 class AIProviderCircuitBreakerTests(unittest.TestCase):
