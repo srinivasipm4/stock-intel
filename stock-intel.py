@@ -128,7 +128,11 @@ def prioritise_main_watchlist_stocks(stocks):
     return priority_stocks + remaining_stocks
 
 
-MAINWATCHLIST_NORMAL_BATCH_SIZE = 12
+MAINWATCHLIST_NORMAL_BATCH_SIZE = 25
+# Fourteen calendar days approximates ten trading sessions. Using the
+# last completed date (rather than a month key) makes the rotation continuous
+# across month boundaries and resilient to holidays/missed workflow runs.
+MAINWATCHLIST_ROTATION_DAYS = 14
 MAINWATCHLIST_COMPLETED_STATUSES = {
     "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "TELEGRAM_SENT"
 }
@@ -138,22 +142,23 @@ MAINWATCHLIST_ERROR_RETRY_DAYS = 3
 def select_mainwatchlist_batch(stocks, run_date, progress_records,
                                max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE):
     """
-    Process every <=-20% stock on each daily run, plus up to 12 normal stocks.
-    Normal stocks rotate through the month using Daily_Batch_Log as a durable
-    cursor. Failed normal stocks become eligible for retry after three days.
+    Select every <=-20% priority stock daily plus up to 25 normal stocks.
+    Normal stocks are ordered by oldest completed analysis and become due
+    again after fourteen calendar days (about ten trading sessions).
+    ERROR records are retried after three calendar days.
     """
     run_day = datetime.strptime(str(run_date)[:10], "%Y-%m-%d").date()
-    month_prefix = str(run_date)[:7]
-    latest_month_record = {}
+    latest_by_code = {}
 
     for row in progress_records:
         code = str(row.get("stockCode", "")).strip()
         record_date = _normalise_daily_log_date(row.get("runDate"))
-        if not code or not record_date.startswith(month_prefix):
+        if not code or not record_date:
             continue
-        prior = latest_month_record.get(code)
+
+        prior = latest_by_code.get(code)
         if prior is None or record_date >= prior.get("runDate", ""):
-            latest_month_record[code] = {
+            latest_by_code[code] = {
                 "runDate": record_date,
                 "status": str(row.get("status", "")).strip().upper()
             }
@@ -162,37 +167,62 @@ def select_mainwatchlist_batch(stocks, run_date, progress_records,
         stock for stock in stocks
         if stock.get("_weekly_change_parsed", 0.0) <= -20.0
     ]
+
     normal_due = []
-    for stock in stocks:
+    for original_index, stock in enumerate(stocks):
         if stock.get("_weekly_change_parsed", 0.0) <= -20.0:
             continue
-        code = str(stock.get("CODE", "")).strip()
-        prior = latest_month_record.get(code)
-        if prior is None:
-            normal_due.append(stock)
-            continue
-        if prior["status"] in MAINWATCHLIST_COMPLETED_STATUSES:
-            continue
-        if prior["status"] == "ERROR":
-            try:
-                last_attempt = datetime.strptime(
-                    prior["runDate"], "%Y-%m-%d"
-                ).date()
-                if (run_day - last_attempt).days >= MAINWATCHLIST_ERROR_RETRY_DAYS:
-                    normal_due.append(stock)
-            except ValueError:
-                normal_due.append(stock)
-            continue
-        normal_due.append(stock)
 
-    selected_normal = normal_due[:max_normal_stocks]
+        code = str(stock.get("CODE", "")).strip()
+        prior = latest_by_code.get(code)
+
+        if prior is None:
+            normal_due.append((None, original_index, stock))
+            continue
+
+        try:
+            last_attempt = datetime.strptime(
+                prior["runDate"], "%Y-%m-%d"
+            ).date()
+        except (KeyError, TypeError, ValueError):
+            normal_due.append((None, original_index, stock))
+            continue
+
+        age_days = (run_day - last_attempt).days
+        # A same-day record is never selected twice, including ERROR records.
+        if age_days <= 0:
+            continue
+
+        status = prior["status"]
+        if status in MAINWATCHLIST_COMPLETED_STATUSES:
+            if age_days >= MAINWATCHLIST_ROTATION_DAYS:
+                normal_due.append((last_attempt, original_index, stock))
+        elif status == "ERROR":
+            if age_days >= MAINWATCHLIST_ERROR_RETRY_DAYS:
+                normal_due.append((last_attempt, original_index, stock))
+        else:
+            normal_due.append((last_attempt, original_index, stock))
+
+    # Work the oldest analysed names first; never-analyzed stocks come first.
+    normal_due.sort(
+        key=lambda item: (
+            item[0] is not None,
+            item[0] or run_day,
+            item[1]
+        )
+    )
+    selected_normal = [
+        item[2] for item in normal_due[:max_normal_stocks]
+    ]
+
     logging.info(
-        "MainWatchlist monthly rotation: priority=%s, normal due=%s, "
-        "normal selected=%s, normal error retry cooldown=%s days",
+        "MainWatchlist fortnightly rotation: priority=%s, normal due=%s, "
+        "normal selected=%s, rotation=%s calendar days, error retry=%s days",
         len(priority), len(normal_due), len(selected_normal),
-        MAINWATCHLIST_ERROR_RETRY_DAYS
+        MAINWATCHLIST_ROTATION_DAYS, MAINWATCHLIST_ERROR_RETRY_DAYS
     )
     return priority + selected_normal
+
 # --------------------------------------------------
 # Read percentage change
 # --------------------------------------------------
@@ -1973,6 +2003,32 @@ Keep the response concise.
             "Cloudflare Workers AI credentials are not configured"
         )
 
+    # Provider 5: NVIDIA NIM hosted inference (OpenAI-compatible API).
+    nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
+    nvidia_nim_model = os.getenv(
+        "NVIDIA_NIM_MODEL", "meta/llama-3.1-70b-instruct"
+    ).strip()
+
+    if (
+        nvidia_nim_key
+        and not test_openrouter_only
+        and not _ai_provider_is_disabled("NVIDIA NIM")
+    ):
+        try:
+            result = _call_openai_compatible_provider(
+                "NVIDIA NIM",
+                "https://integrate.api.nvidia.com/v1/chat/completions",
+                nvidia_nim_key,
+                nvidia_nim_model,
+                prompt
+            )
+            logging.info("Stock-drop analysis completed using NVIDIA NIM")
+            return result
+        except Exception:
+            logging.exception("NVIDIA NIM backup failed")
+    elif not nvidia_nim_key:
+        logging.info("NVIDIA NIM API key is not configured; provider skipped")
+
     logging.error("All configured AI providers failed; no AI analysis was produced.")
     return (
         "AI analysis unavailable — all configured providers failed. "
@@ -2162,6 +2218,30 @@ Rules:
         except Exception as error:
             _record_ai_provider_failure("OpenRouter", error)
             logging.exception("OpenRouter sentiment analysis failed")
+
+    # Provider 4: NVIDIA NIM hosted inference.
+    nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
+    nvidia_nim_model = os.getenv(
+        "NVIDIA_NIM_MODEL", "meta/llama-3.1-70b-instruct"
+    ).strip()
+
+    if (
+        nvidia_nim_key
+        and not test_openrouter_only
+        and not _ai_provider_is_disabled("NVIDIA NIM")
+    ):
+        try:
+            content = _call_openai_compatible_provider(
+                "NVIDIA NIM",
+                "https://integrate.api.nvidia.com/v1/chat/completions",
+                nvidia_nim_key,
+                nvidia_nim_model,
+                prompt
+            )
+            return parse_result(content)
+        except Exception as error:
+            _record_ai_provider_failure("NVIDIA NIM", error)
+            logging.exception("NVIDIA NIM sentiment analysis failed")
 
     raise RuntimeError("All sentiment-analysis providers failed.")
 
