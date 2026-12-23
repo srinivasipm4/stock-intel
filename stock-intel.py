@@ -433,69 +433,122 @@ BSE_RSS_FEEDS = {
 }
 
 
-def collect_marketaux_news():
-    """Fetch a small batch of financial news from Marketaux."""
+def collect_marketaux_news(stocks):
+    """Fetch one bounded, India-filtered Marketaux batch for MainWatchlist."""
     api_key = os.getenv("MARKETAUX_API_KEY")
-
     if not api_key:
-        logging.warning("MARKETAUX_API_KEY is not configured.")
+        logging.info("Marketaux skipped: MARKETAUX_API_KEY is not configured.")
         return []
 
-    url = "https://api.marketaux.com/v1/news/all"
+    # Marketaux filters on its indexed entity symbols. MainWatchlist codes are
+    # commonly stored as NSE:TICKER; strip the exchange prefix and ignore
+    # numeric BSE scrip codes, which are not entity ticker symbols.
+    symbols = []
+    seen_symbols = set()
+    for stock in stocks or []:
+        code = str(stock.get("CODE", "")).strip()
+        ticker = code.rsplit(":", 1)[-1].strip().upper()
+        if (
+            ticker
+            and not ticker.isdigit()
+            and re.fullmatch(r"[A-Z0-9.\-]+", ticker)
+            and ticker not in seen_symbols
+        ):
+            seen_symbols.add(ticker)
+            symbols.append(ticker)
 
+    if not symbols:
+        logging.info(
+            "Marketaux skipped: MainWatchlist contains no usable ticker symbols."
+        )
+        return []
+
+    # The free plan returns at most 3 articles per request. Make exactly one
+    # request per daily batch, covering the full MainWatchlist symbol set.
+    published_after = (
+        datetime.now(IST) - timedelta(hours=48)
+    ).strftime("%Y-%m-%d")
     params = {
         "api_token": api_key,
+        "symbols": ",".join(symbols),
+        "countries": "IN",
+        "filter_entities": "true",
         "language": "en",
-        "limit": 3,
-        
+        "published_after": published_after,
+        "limit": 3
     }
 
     try:
         response = requests.get(
-            url,
+            "https://api.marketaux.com/v1/news/all",
             params=params,
             timeout=20
         )
         response.raise_for_status()
-
         payload = response.json()
-        articles = payload.get("data", [])
         all_news = []
 
-        for article in articles:
-            title = (article.get("title") or "").strip()
-            link = (article.get("url") or "").strip()
-
+        for article in payload.get("data", []):
+            title = str(article.get("title") or "").strip()
+            link = str(article.get("url") or "").strip()
             if not title or not link:
                 continue
 
-            entities = article.get("entities") or []
-
-            matched_entities = []
-            for entity in entities:
-                matched_entities.append({
-                    "name": entity.get("name", ""),
-                    "symbol": entity.get("symbol", ""),
-                    "exchange": entity.get("exchange", "")
+            raw_entities = article.get("entities") or []
+            entities = []
+            company_names = []
+            security_codes = []
+            for entity in raw_entities:
+                if not isinstance(entity, dict):
+                    continue
+                name = str(entity.get("name") or "").strip()
+                symbol = str(entity.get("symbol") or "").strip().upper()
+                exchange = str(entity.get("exchange") or "").strip()
+                if name:
+                    company_names.append(name)
+                if symbol:
+                    security_codes.append(symbol)
+                entities.append({
+                    "name": name,
+                    "symbol": symbol,
+                    "exchange": exchange,
+                    "country": str(entity.get("country") or "").strip(),
+                    "type": str(entity.get("type") or "").strip(),
+                    "sentiment_score": entity.get("sentiment_score")
                 })
+
+            raw_source = article.get("source")
+            if isinstance(raw_source, dict):
+                source_name = str(
+                    raw_source.get("name") or raw_source.get("domain") or "Marketaux"
+                ).strip()
+            else:
+                source_name = str(raw_source or "Marketaux").strip()
 
             all_news.append({
                 "title": title,
                 "link": link,
-                "source": article.get("source", "Marketaux"),
-                "published": article.get("published_at", ""),
-                "entities": matched_entities
+                "source": source_name or "Marketaux",
+                "published": str(article.get("published_at") or "").strip(),
+                "description": str(article.get("description") or "").strip(),
+                "summary": str(article.get("snippet") or "").strip(),
+                "entities": entities,
+                "company_names": sorted(set(company_names)),
+                "security_codes": sorted(set(security_codes)),
+                "provider": "Marketaux",
+                "provider_article_id": str(article.get("uuid") or "").strip()
             })
 
         logging.info(
-            f"Marketaux returned {len(all_news)} financial news articles."
+            "Marketaux returned %s article(s) for %s MainWatchlist ticker(s) "
+            "(free-tier request cap: 3 articles).",
+            len(all_news), len(symbols)
         )
         return all_news
 
-    except Exception as e:
-        logging.warning(f"Marketaux news collection failed: {e}")
+    except Exception as error:
+        logging.warning("Marketaux MainWatchlist collection failed: %s", error)
         return []
-
 
 def collect_media_rss():
     """Collect public headlines from Business Standard and Mint RSS feeds."""
@@ -2910,47 +2963,61 @@ def canonicalize_news_url(value):
         return ""
 
 
-def collect_daily_batch_news():
-    """Collect recent news once for the MainWatchlist daily batch."""
-
+def collect_daily_batch_news(stocks):
+    """Collect recent RSS and one Marketaux batch for MainWatchlist."""
     all_news = []
     collectors = [
         collect_google_news_rss,
         collect_exchange_rss,
         collect_media_rss
     ]
-
     seen_urls = set()
+
+    def add_recent_articles(articles, collector_name):
+        added = 0
+        for article in articles or []:
+            if not is_within_news_window(article):
+                continue
+            url = str(article.get("link", "")).strip()
+            dedupe_key = canonicalize_news_url(url)
+            if not url or not dedupe_key or dedupe_key in seen_urls:
+                continue
+            seen_urls.add(dedupe_key)
+            all_news.append(article)
+            added += 1
+        return added
 
     for collector in collectors:
         try:
             articles = collector()
-
-            for article in articles:
-                if not is_within_news_window(article):
-                    continue
-
-                url = str(article.get("link", "")).strip()
-                dedupe_key = canonicalize_news_url(url)
-
-                if not url or not dedupe_key or dedupe_key in seen_urls:
-                    continue
-
-                seen_urls.add(dedupe_key)
-                all_news.append(article)
-
+            added = add_recent_articles(articles, collector.__name__)
             logging.info(
-                "Daily batch: %s completed; %s recent articles collected",
-                collector.__name__,
-                len(all_news)
+                "Daily batch: %s completed; %s recent unique articles added "
+                "(%s total).",
+                collector.__name__, added, len(all_news)
             )
-
         except Exception as error:
             logging.warning(
                 "Daily batch: %s failed: %s",
-                collector.__name__,
-                error
+                collector.__name__, error
             )
+
+    # Marketaux is deliberately one request for the entire MainWatchlist,
+    # not one request per stock. Its 3-article free-tier response is merged
+    # into the same deduplication and relevance-matching pipeline.
+    try:
+        marketaux_articles = collect_marketaux_news(stocks)
+        marketaux_added = add_recent_articles(
+            marketaux_articles, "collect_marketaux_news"
+        )
+        logging.info(
+            "Daily batch: Marketaux completed; %s recent unique articles added "
+            "(%s returned, %s total).",
+            marketaux_added, len(marketaux_articles), len(all_news)
+        )
+    except Exception as error:
+        # A Marketaux outage or quota limit must not block working RSS feeds.
+        logging.warning("Daily batch: Marketaux failed safely: %s", error)
 
     logging.info(
         "Daily batch news collection completed: %s unique articles",
@@ -2959,7 +3026,7 @@ def collect_daily_batch_news():
     if not all_news:
         raise RuntimeError(
             "Daily batch aborted: no news articles were collected. "
-            "Check RSS source availability before marking stocks as processed."
+            "Check RSS and optional Marketaux availability before marking stocks as processed."
         )
     return all_news
 
@@ -3293,7 +3360,7 @@ def run_daily_mainwatchlist_batch():
     stocks = prioritise_main_watchlist_stocks(
         get_main_watchlist_stocks(spreadsheet)
     )
-    daily_news = collect_daily_batch_news()
+    daily_news = collect_daily_batch_news(stocks)
 
     # Reuse existing sheet data. Daily_Batch_Log is the per-stock daily record;
     # News_History prevents repeated sentiment work; Volume_History enriches alerts.
