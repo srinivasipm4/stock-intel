@@ -33,6 +33,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nvidia-nemotron-test-result
+          name: nvidia-nemotron-news-test-result
           path: nvidia_nemotron_test_result.json
           if-no-files-found: ignore
