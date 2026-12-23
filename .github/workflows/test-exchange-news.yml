@@ -6,6 +6,7 @@ on:
       - "test/improve-exchange-news-collector"
       - "improve/ensure-watchlist-ai-analysis"
       - "fix/stock-analysis-and-daily-batch-errors"
+      - "fix/mainwatchlist-monthly-rotation-ai-circuit-breaker-tests"
     paths:
       - "stock-intel.py"
       - "tests/test_exchange_news_parser.py"
@@ -32,6 +33,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install test dependencies
+        run: pip install -r requirements.txt
       - name: Compile production and live smoke scripts
         run: python -m py_compile stock-intel.py tests/live_feed_smoke.py
       - name: Run exchange feed parser tests

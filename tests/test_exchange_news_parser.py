@@ -12,7 +12,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"analyze_stock_drop", "_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis"}
+    and node.name in {"analyze_stock_drop", "_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis", "_disable_ai_provider", "_ai_provider_is_disabled", "_record_ai_provider_failure", "_get_ai_error_status_code", "_get_ai_retry_after_seconds", "_call_ai_with_retries"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -25,6 +25,13 @@ GEMINI_QUOTA_NODE = next(
     and any(isinstance(target, ast.Name) and target.id == "GEMINI_QUOTA_EXHAUSTED" for target in node.targets)
 )
 HELPERS.append(GEMINI_QUOTA_NODE)
+for config_name in ("AI_RETRYABLE_STATUS_CODES", "AI_MAX_RETRY_ATTEMPTS", "AI_MAX_RETRY_DELAY_SECONDS", "AI_PROVIDER_DISABLED"):
+    config_node = next(
+        node for node in TREE.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == config_name for target in node.targets)
+    )
+    HELPERS.append(config_node)
 HELPERS.append(MARKET_PATTERN_NODE)
 DAILY_MARKET_TERMS_NODE = next(
     node for node in TREE.body
@@ -64,8 +71,9 @@ THRESHOLDS_NODE = next(
 )
 HELPERS.append(THRESHOLDS_NODE)
 import logging
+import requests
 NAMESPACE = {
-    "re": re, "logging": logging, "GEMINI_QUOTA_EXHAUSTED": False,
+    "re": re, "logging": logging, "requests": requests, "GEMINI_QUOTA_EXHAUSTED": False, "AI_PROVIDER_DISABLED": {},
     "datetime": __import__("datetime").datetime,
     "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata"),
     "time": __import__("time"),
