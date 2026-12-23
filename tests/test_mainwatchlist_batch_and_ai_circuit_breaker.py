@@ -87,6 +87,10 @@ class MainWatchlistRotationTests(unittest.TestCase):
 
 
 class AIProviderCircuitBreakerTests(unittest.TestCase):
+    def test_cloudflare_uses_active_lightweight_model(self):
+        self.assertIn('"@cf/meta/llama-3.1-8b-instruct-fast"', SOURCE)
+        self.assertIn('/ai/v1/chat/completions', SOURCE)
+
     def setUp(self):
         NAMESPACE["AI_PROVIDER_DISABLED"].clear()
 

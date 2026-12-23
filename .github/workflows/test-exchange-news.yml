@@ -7,6 +7,7 @@ on:
       - "improve/ensure-watchlist-ai-analysis"
       - "fix/stock-analysis-and-daily-batch-errors"
       - "fix/mainwatchlist-monthly-rotation-ai-circuit-breaker-tests"
+      - "fix/cloudflare-workers-ai-active-low-cost-model"
     paths:
       - "stock-intel.py"
       - "tests/test_exchange_news_parser.py"
