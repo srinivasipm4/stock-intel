@@ -2005,9 +2005,7 @@ Keep the response concise.
 
     # Provider 5: NVIDIA NIM hosted inference (OpenAI-compatible API).
     nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = os.getenv(
-        "NVIDIA_NIM_MODEL", "nvidia/nemotron-3-nano-30b-a3b"
-    ).strip()
+    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3-nano-30b-a3b")
 
     if (
         nvidia_nim_key
@@ -2221,9 +2219,7 @@ Rules:
 
     # Provider 4: NVIDIA NIM hosted inference.
     nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = os.getenv(
-        "NVIDIA_NIM_MODEL", "nvidia/nemotron-3-nano-30b-a3b"
-    ).strip()
+    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3-nano-30b-a3b")
 
     if (
         nvidia_nim_key
