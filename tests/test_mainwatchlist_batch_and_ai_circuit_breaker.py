@@ -1,6 +1,7 @@
 import ast
 import logging
 import time
+from datetime import datetime
 import unittest
 from pathlib import Path
 
@@ -15,7 +16,7 @@ FUNCTION_NAMES = {
     "_call_ai_with_retries",
 }
 ASSIGN_NAMES = {
-    "MAINWATCHLIST_NORMAL_BATCH_SIZE", "MAINWATCHLIST_COMPLETED_STATUSES",
+    "MAINWATCHLIST_NORMAL_BATCH_SIZE", "MAINWATCHLIST_COMPLETED_STATUSES", "MAINWATCHLIST_ERROR_RETRY_DAYS",
     "AI_RETRYABLE_STATUS_CODES", "AI_MAX_RETRY_ATTEMPTS",
     "AI_MAX_RETRY_DELAY_SECONDS", "AI_PROVIDER_DISABLED",
 }
@@ -33,7 +34,7 @@ def _normalise_daily_log_date(value):
     return str(value or "")[:10]
 
 NAMESPACE = {
-    "logging": logging, "time": time, "requests": requests,
+    "logging": logging, "time": time, "requests": requests, "datetime": datetime,
     "_normalise_daily_log_date": _normalise_daily_log_date,
 }
 exec(compile(ast.Module(body=nodes, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
@@ -63,12 +64,19 @@ class MainWatchlistRotationTests(unittest.TestCase):
             {"stockCode": f"NSE:S{i:03d}", "runDate": "2026-12-02", "status": "ANALYSED"}
             for i in range(2, 14)
         ]
-        progress.append({"stockCode": "NSE:S014", "runDate": "2026-12-03", "status": "ERROR"})
+        progress.append({"stockCode": "NSE:S014", "runDate": "2026-12-22", "status": "ERROR"})
         selected = NAMESPACE["select_mainwatchlist_batch"](
             self.make_stocks(), "2026-12-23", progress, max_normal_stocks=12
         )
         normal = [s["CODE"] for s in selected if s["_weekly_change_parsed"] > -20]
         self.assertEqual(normal, [f"NSE:S{i:03d}" for i in range(15, 27)])
+
+    def test_old_error_becomes_eligible_after_three_day_cooldown(self):
+        progress = [{"stockCode": "NSE:S002", "runDate": "2026-12-01", "status": "ERROR"}]
+        selected = NAMESPACE["select_mainwatchlist_batch"](
+            self.make_stocks(), "2026-12-04", progress, max_normal_stocks=1
+        )
+        self.assertEqual(selected[-1]["CODE"], "NSE:S002")
 
     def test_prior_month_progress_does_not_block_new_month(self):
         progress = [{"stockCode": "NSE:S002", "runDate": "2026-11-30", "status": "ANALYSED"}]
