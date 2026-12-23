@@ -6,6 +6,7 @@ on:
       - "test/improve-exchange-news-collector"
       - "improve/ensure-watchlist-ai-analysis"
       - "fix/stock-analysis-and-daily-batch-errors"
+      - "fix/mainwatchlist-monthly-rotation-ai-circuit-breaker-tests"
     paths:
       - "stock-intel.py"
       - "tests/test_exchange_news_parser.py"
