@@ -102,14 +102,12 @@ def get_main_watchlist_stocks(spreadsheet):
     return stocks
 
 def prioritise_main_watchlist_stocks(stocks):
+    """Parse weekly change and retain the -20% priority classification."""
     priority_stocks = []
     remaining_stocks = []
 
     for stock in stocks:
-        weekly_change = parse_percentage(
-            stock.get("Weekly % Change")
-        )
-
+        weekly_change = parse_percentage(stock.get("Weekly % Change"))
         if weekly_change is None:
             logging.warning(
                 "Missing or invalid Weekly %% Change for %s",
@@ -118,22 +116,62 @@ def prioritise_main_watchlist_stocks(stocks):
             weekly_change = 0.0
 
         stock["_weekly_change_parsed"] = weekly_change
-
         if weekly_change <= -20.0:
             priority_stocks.append(stock)
         else:
             remaining_stocks.append(stock)
 
-    ordered_stocks = priority_stocks + remaining_stocks
-
     logging.info(
-        "MainWatchlist priority order: %s stocks at or below -20%%; "
-        "%s remaining",
-        len(priority_stocks),
-        len(remaining_stocks)
+        "MainWatchlist classification: %s stocks at or below -20%%; %s normal stocks",
+        len(priority_stocks), len(remaining_stocks)
     )
+    return priority_stocks + remaining_stocks
 
-    return ordered_stocks
+
+MAINWATCHLIST_NORMAL_BATCH_SIZE = 12
+MAINWATCHLIST_COMPLETED_STATUSES = {
+    "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "TELEGRAM_SENT", "ERROR"
+}
+
+
+def select_mainwatchlist_batch(stocks, run_date, progress_records,
+                               max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE):
+    """
+    Process every <=-20% stock on each daily run, plus a rotating monthly
+    slice of normal stocks. The existing Daily_Batch_Log is the durable
+    cursor: attempted stocks are not repeatedly retried during the month.
+    """
+    month_prefix = str(run_date)[:7]
+    attempted_this_month = {
+        str(row.get("stockCode", "")).strip()
+        for row in progress_records
+        if str(row.get("stockCode", "")).strip()
+        and _normalise_daily_log_date(row.get("runDate")).startswith(month_prefix)
+        and str(row.get("status", "")).strip().upper()
+            in MAINWATCHLIST_COMPLETED_STATUSES
+    }
+
+    priority = [
+        stock for stock in stocks
+        if stock.get("_weekly_change_parsed", 0.0) <= -20.0
+    ]
+    normal_due = [
+        stock for stock in stocks
+        if stock.get("_weekly_change_parsed", 0.0) > -20.0
+        and str(stock.get("CODE", "")).strip() not in attempted_this_month
+    ]
+    selected_normal = normal_due[:max_normal_stocks]
+    selected_codes = {
+        str(stock.get("CODE", "")).strip()
+        for stock in priority + selected_normal
+    }
+    logging.info(
+        "MainWatchlist monthly rotation: priority=%s, normal due=%s, "
+        "normal selected=%s, already attempted this month=%s",
+        len(priority), len(normal_due), len(selected_normal),
+        len(attempted_this_month)
+    )
+    return priority + selected_normal
 # --------------------------------------------------
 # Read percentage change
 # --------------------------------------------------
@@ -1278,9 +1316,32 @@ def search_tavily_stock_news(
         return []
 
 
-AI_RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
-AI_MAX_RETRY_ATTEMPTS = 3
-AI_MAX_RETRY_DELAY_SECONDS = 8
+AI_RETRYABLE_STATUS_CODES = {408, 425, 500, 502, 503, 504}
+AI_MAX_RETRY_ATTEMPTS = 2
+AI_MAX_RETRY_DELAY_SECONDS = 3
+
+# Provider circuit breakers are scoped to one workflow process/run.
+AI_PROVIDER_DISABLED = {}
+
+
+def _disable_ai_provider(provider_name, reason):
+    if provider_name not in AI_PROVIDER_DISABLED:
+        AI_PROVIDER_DISABLED[provider_name] = str(reason)[:240]
+        logging.error(
+            "%s disabled for the remainder of this workflow run: %s",
+            provider_name, AI_PROVIDER_DISABLED[provider_name]
+        )
+
+
+def _ai_provider_is_disabled(provider_name):
+    reason = AI_PROVIDER_DISABLED.get(provider_name)
+    if reason:
+        logging.info(
+            "Skipping %s because its run-level circuit breaker is open: %s",
+            provider_name, reason
+        )
+        return True
+    return False
 
 
 def _get_ai_error_status_code(error):
@@ -1337,62 +1398,66 @@ GEMINI_QUOTA_EXHAUSTED = False
 
 
 def _call_ai_with_retries(provider_name, request_function):
-    """Retry temporary errors briefly, then allow the next provider."""
+    """Use a run-level circuit breaker for quota/rate-limit/configuration errors."""
+    if _ai_provider_is_disabled(provider_name):
+        raise RuntimeError(
+            f"{provider_name} is disabled for this workflow run."
+        )
+
     for attempt in range(1, AI_MAX_RETRY_ATTEMPTS + 1):
         try:
             return request_function()
         except Exception as error:
             status_code = _get_ai_error_status_code(error)
-            error_text = (
-                type(error).__name__ + " " + str(error)
-            ).lower()
+            error_text = (type(error).__name__ + " " + str(error)).lower()
+
+            rate_limited = (
+                status_code == 429
+                or any(term in error_text for term in (
+                    "resource_exhausted", "too many requests",
+                    "rate limit", "quota exceeded", "daily limit",
+                    "requests per day", "billing limit"
+                ))
+            )
+            if rate_limited:
+                retry_after = _get_ai_retry_after_seconds(error)
+                _disable_ai_provider(
+                    provider_name,
+                    f"rate/quota limit (HTTP {status_code or 'unknown'}"
+                    + (f", Retry-After {retry_after:.0f}s" if retry_after is not None else "")
+                    + "); no further calls this run"
+                )
+                raise
+
+            # A permanent client/configuration error should not be repeated
+            # for every stock. This also catches stale model IDs (e.g. HTTP 410).
+            if status_code is not None and 400 <= status_code < 500:
+                _disable_ai_provider(
+                    provider_name,
+                    f"non-retryable HTTP {status_code}: {error}"
+                )
+                raise
 
             retryable = (
                 status_code in AI_RETRYABLE_STATUS_CODES
                 or isinstance(
                     error,
-                    (
-                        requests.exceptions.Timeout,
-                        requests.exceptions.ConnectionError
-                    )
+                    (requests.exceptions.Timeout,
+                     requests.exceptions.ConnectionError)
                 )
                 or any(term in error_text for term in (
-                    "resource_exhausted",
-                    "too many requests",
-                    "rate limit",
-                    "temporarily unavailable",
-                    "service unavailable",
+                    "temporarily unavailable", "service unavailable",
                     "deadline exceeded"
                 ))
             )
-
             if not retryable or attempt >= AI_MAX_RETRY_ATTEMPTS:
                 raise
 
-            retry_after = _get_ai_retry_after_seconds(error)
-            delay = (
-                retry_after
-                if retry_after is not None
-                else float(2 ** (attempt - 1))
-            )
-
-            # Never wait too long on one provider; continue the fallback chain.
-            if delay > AI_MAX_RETRY_DELAY_SECONDS:
-                logging.warning(
-                    "%s requested a %.1f-second retry delay; "
-                    "skipping this provider and trying the next fallback.",
-                    provider_name,
-                    delay
-                )
-                raise
-
+            delay = min(float(2 ** (attempt - 1)), AI_MAX_RETRY_DELAY_SECONDS)
             logging.warning(
                 "%s temporary error (status=%s). Retry %s/%s in %.1f seconds.",
-                provider_name,
-                status_code or "unavailable",
-                attempt + 1,
-                AI_MAX_RETRY_ATTEMPTS,
-                delay
+                provider_name, status_code or "unavailable",
+                attempt + 1, AI_MAX_RETRY_ATTEMPTS, delay
             )
             time.sleep(delay)
 
@@ -1750,7 +1815,7 @@ Keep the response concise.
     # Provider 1: Gemini
     api_key = os.getenv("GEMINI_API_KEY")
 
-    if api_key and not test_openrouter_only and not GEMINI_QUOTA_EXHAUSTED:
+    if api_key and not test_openrouter_only and not GEMINI_QUOTA_EXHAUSTED and not _ai_provider_is_disabled("Gemini"):
         try:
             def generate_with_gemini():
                 client = genai.Client(
@@ -1793,7 +1858,7 @@ Keep the response concise.
     # Provider 2: Groq
     groq_key = os.getenv("GROQ_API_KEY")
 
-    if groq_key and not test_openrouter_only:
+    if groq_key and not test_openrouter_only and not _ai_provider_is_disabled("Groq"):
         try:
             result = _call_openai_compatible_provider(
                 "Groq",
@@ -1813,7 +1878,7 @@ Keep the response concise.
     # Provider 3: OpenRouter
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
 
-    if openrouter_key:
+    if openrouter_key and not _ai_provider_is_disabled("OpenRouter"):
         try:
             result = _call_openai_compatible_provider(
                 "OpenRouter",
@@ -1842,8 +1907,10 @@ Keep the response concise.
         cloudflare_account_id
         and cloudflare_api_token
         and not test_openrouter_only
+        and not _ai_provider_is_disabled("Cloudflare Workers AI")
     ):
         try:
+            # Current Cloudflare Workers AI OpenAI-compatible REST endpoint.
             cloudflare_url = (
                 "https://api.cloudflare.com/client/v4/accounts/"
                 f"{cloudflare_account_id}/ai/v1/chat/completions"
@@ -1852,7 +1919,7 @@ Keep the response concise.
                 "Cloudflare Workers AI",
                 cloudflare_url,
                 cloudflare_api_token,
-                "@cf/meta/llama-3.2-3b-instruct",
+                "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                 prompt
             )
             logging.info(
@@ -3097,6 +3164,16 @@ def run_daily_mainwatchlist_batch():
         str(row.get("stockCode", "")).strip(): row
         for row in get_daily_batch_progress(run_date, records=progress_records)
     }
+
+    stocks = select_mainwatchlist_batch(
+        stocks, run_date, progress_records,
+        max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE
+    )
+    logging.info(
+        "MainWatchlist work selected for today: %s stocks "
+        "(all <=-20%% priority stocks plus up to %s normal monthly-rotation stocks).",
+        len(stocks), MAINWATCHLIST_NORMAL_BATCH_SIZE
+    )
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
     news_history_rows = spreadsheet.worksheet("News_History").get_all_values()
