@@ -1958,7 +1958,7 @@ Keep the response concise.
                 "Cloudflare Workers AI",
                 cloudflare_url,
                 cloudflare_api_token,
-                "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "@cf/meta/llama-3.1-8b-instruct-fast",
                 prompt
             )
             logging.info(
