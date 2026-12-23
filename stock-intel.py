@@ -3317,7 +3317,7 @@ def run_daily_mainwatchlist_batch():
     )
     logging.info(
         "MainWatchlist work selected for today: %s stocks "
-        "(all <=-20%% priority stocks plus up to %s normal monthly-rotation stocks).",
+        "(all <=-20%% priority stocks plus up to %s normal stocks due for fortnightly re-analysis).",
         len(stocks), MAINWATCHLIST_NORMAL_BATCH_SIZE
     )
 
