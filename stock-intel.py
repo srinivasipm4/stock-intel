@@ -177,7 +177,7 @@ def select_mainwatchlist_batch(stocks, run_date, progress_records,
         prior = latest_by_code.get(code)
 
         if prior is None:
-            normal_due.append((None, original_index, stock))
+            normal_due.append((1, None, original_index, stock))
             continue
 
         try:
@@ -185,7 +185,7 @@ def select_mainwatchlist_batch(stocks, run_date, progress_records,
                 prior["runDate"], "%Y-%m-%d"
             ).date()
         except (KeyError, TypeError, ValueError):
-            normal_due.append((None, original_index, stock))
+            normal_due.append((0, None, original_index, stock))
             continue
 
         age_days = (run_day - last_attempt).days
@@ -196,23 +196,24 @@ def select_mainwatchlist_batch(stocks, run_date, progress_records,
         status = prior["status"]
         if status in MAINWATCHLIST_COMPLETED_STATUSES:
             if age_days >= MAINWATCHLIST_ROTATION_DAYS:
-                normal_due.append((last_attempt, original_index, stock))
+                normal_due.append((2, last_attempt, original_index, stock))
         elif status == "ERROR":
             if age_days >= MAINWATCHLIST_ERROR_RETRY_DAYS:
-                normal_due.append((last_attempt, original_index, stock))
+                normal_due.append((0, last_attempt, original_index, stock))
         else:
-            normal_due.append((last_attempt, original_index, stock))
+            normal_due.append((2, last_attempt, original_index, stock))
 
-    # Work the oldest analysed names first; never-analyzed stocks come first.
+    # Retry errors promptly, then cover never-analysed stocks, then
+    # revisit completed stocks whose fortnightly interval has elapsed.
     normal_due.sort(
         key=lambda item: (
-            item[0] is not None,
-            item[0] or run_day,
-            item[1]
+            item[0],
+            item[1] or run_day,
+            item[2]
         )
     )
     selected_normal = [
-        item[2] for item in normal_due[:max_normal_stocks]
+        item[3] for item in normal_due[:max_normal_stocks]
     ]
 
     logging.info(
