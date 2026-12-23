@@ -90,7 +90,9 @@ class AIProviderCircuitBreakerTests(unittest.TestCase):
     def test_nvidia_nim_is_configured_as_fallback(self):
         self.assertIn("https://integrate.api.nvidia.com/v1/chat/completions", SOURCE)
         self.assertIn("NVIDIA_NIM_API_KEY", SOURCE)
-        self.assertIn("nvidia/nemotron-3-nano-30b-a3b", SOURCE)
+        self.assertIn("nvidia/nemotron-3.5-lightning-30b-a3b", SOURCE)
+        self.assertIn("Cloudflare Workers AI sentiment analysis failed", SOURCE)
+        self.assertIn("CLOUDFLARE_ACCOUNT_ID", SOURCE)
 
     def test_cloudflare_uses_active_lightweight_model(self):
         self.assertIn('"@cf/meta/llama-3.1-8b-instruct-fast"', SOURCE)
