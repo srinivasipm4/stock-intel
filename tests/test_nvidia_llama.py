@@ -24,8 +24,10 @@ Calculate:
 
 Rules:
 - Do not invent information.
-- Distinguish mathematical calculations from assumptions.
-- Return strictly valid JSON, with no Markdown or code fences.
+- Treat equal execution across 24 months as an assumption.
+- Keep assumptions and risks concise (maximum 2 items each).
+- Keep summary to one short sentence.
+- Return strictly valid JSON only, with no Markdown or code fences.
 - Numeric fields must be numbers.
 
 Return exactly this structure:
@@ -51,7 +53,7 @@ def main():
         "messages": [{"role": "user", "content": PROMPT}],
         "temperature": 0.2,
         "top_p": 0.7,
-        "max_tokens": 1024,
+        "max_tokens": 2048,
         "stream": True,
         "stream_options": {"include_usage": True},
     }
@@ -65,6 +67,7 @@ def main():
     first_token_seconds = None
     chunks = []
     usage = None
+    finish_reason = None
     status_code = None
     error = None
 
@@ -88,6 +91,8 @@ def main():
                         usage = event["usage"]
                     choices = event.get("choices") or []
                     if choices:
+                        if choices[0].get("finish_reason"):
+                            finish_reason = choices[0]["finish_reason"]
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content")
                         if content:
@@ -114,6 +119,20 @@ def main():
         except json.JSONDecodeError as exc:
             parse_error = str(exc)
 
+    required_keys = {
+        "event_type", "sentiment", "order_value_crore",
+        "order_percentage_of_annual_revenue", "monthly_execution_crore",
+        "quarterly_execution_crore", "assumptions", "risks", "summary"
+    }
+    schema_valid = isinstance(parsed, dict) and required_keys.issubset(parsed.keys())
+    numeric_keys = [
+        "order_value_crore", "order_percentage_of_annual_revenue",
+        "monthly_execution_crore", "quarterly_execution_crore"
+    ]
+    numeric_valid = schema_valid and all(
+        isinstance(parsed.get(key), (int, float)) and not isinstance(parsed.get(key), bool)
+        for key in numeric_keys
+    )
     completion_tokens = (usage or {}).get("completion_tokens")
     tps = None
     if completion_tokens and first_token_seconds is not None and elapsed > first_token_seconds:
@@ -124,7 +143,10 @@ def main():
         "provider": "NVIDIA NIM",
         "model": MODEL,
         "http_status": status_code,
-        "success": status_code == 200 and bool(text),
+        "success": status_code == 200 and json_valid and schema_valid and numeric_valid,
+        "finish_reason": finish_reason,
+        "schema_valid": schema_valid,
+        "numeric_fields_valid": numeric_valid,
         "response_seconds": round(elapsed, 2),
         "time_to_first_token_seconds": round(first_token_seconds, 2) if first_token_seconds is not None else None,
         "completion_tokens_per_second": tps,
@@ -144,7 +166,10 @@ def main():
     print(f"Response time: {elapsed:.2f}s")
     print(f"TTFT: {result['time_to_first_token_seconds']}s")
     print(f"Completion TPS: {tps}")
+    print(f"Finish reason: {finish_reason}")
     print(f"JSON valid: {json_valid}")
+    print(f"Schema valid: {schema_valid}")
+    print(f"Numeric fields valid: {numeric_valid}")
     if usage:
         print(f"Token usage: {json.dumps(usage)}")
     if error:
@@ -153,7 +178,7 @@ def main():
         print(f"JSON parse error: {parse_error}")
     print("Full response:")
     print(text or "(No response text)")
-    if error or not text:
+    if error or not result["success"]:
         sys.exit(1)
 
 if __name__ == "__main__":
