@@ -32,7 +32,7 @@ class MarketauxCollectorTests(unittest.TestCase):
             "os": os,
             "re": re,
             "logging": logging,
-            "requests": SimpleNamespace(get=Mock(), exceptions=requests.exceptions),
+            "requests": SimpleNamespace(get=Mock()),
             "datetime": datetime,
             "timedelta": timedelta,
             "IST": ZoneInfo("Asia/Kolkata"),
