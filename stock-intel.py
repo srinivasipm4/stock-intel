@@ -1425,8 +1425,48 @@ AI_RETRYABLE_STATUS_CODES = {408, 425, 500, 502, 503, 504}
 AI_MAX_RETRY_ATTEMPTS = 2
 AI_MAX_RETRY_DELAY_SECONDS = 3
 
+# Run-level counters: actual outbound model requests, not estimates or tokens.
+AI_PROVIDER_USAGE = {}
 # Provider circuit breakers are scoped to one workflow process/run.
 AI_PROVIDER_DISABLED = {}
+
+
+def _ai_provider_usage_entry(provider_name):
+    return AI_PROVIDER_USAGE.setdefault(provider_name, {
+        "attempts": 0,
+        "successes": 0,
+        "failures": 0,
+        "rate_limited": 0,
+        "skipped": 0
+    })
+
+
+def _record_ai_provider_attempt(provider_name):
+    _ai_provider_usage_entry(provider_name)["attempts"] += 1
+
+
+def _record_ai_provider_success(provider_name):
+    _ai_provider_usage_entry(provider_name)["successes"] += 1
+
+
+def _log_ai_provider_usage_summary():
+    if not AI_PROVIDER_USAGE:
+        logging.info("AI provider usage summary: no model requests were made.")
+        return
+
+    logging.info("AI provider usage summary (this workflow run):")
+    for provider_name in sorted(AI_PROVIDER_USAGE):
+        stats = AI_PROVIDER_USAGE[provider_name]
+        logging.info(
+            "AI_USAGE provider=%s attempts=%s successes=%s failures=%s "
+            "rate_limited=%s skipped_after_breaker=%s",
+            provider_name,
+            stats["attempts"],
+            stats["successes"],
+            stats["failures"],
+            stats["rate_limited"],
+            stats["skipped"]
+        )
 
 
 def _disable_ai_provider(provider_name, reason):
@@ -1441,6 +1481,7 @@ def _disable_ai_provider(provider_name, reason):
 def _ai_provider_is_disabled(provider_name):
     reason = AI_PROVIDER_DISABLED.get(provider_name)
     if reason:
+        _ai_provider_usage_entry(provider_name)["skipped"] += 1
         logging.info(
             "Skipping %s because its run-level circuit breaker is open: %s",
             provider_name, reason
@@ -1450,16 +1491,24 @@ def _ai_provider_is_disabled(provider_name):
 
 
 def _record_ai_provider_failure(provider_name, error):
+    stats = _ai_provider_usage_entry(provider_name)
+    stats["failures"] += 1
     status_code = _get_ai_error_status_code(error)
     error_text = (type(error).__name__ + " " + str(error)).lower()
-    if (
+    rate_limited = (
         status_code == 429
-        or (status_code is not None and 400 <= status_code < 500)
         or any(term in error_text for term in (
             "resource_exhausted", "too many requests", "rate limit",
             "quota exceeded", "daily limit", "requests per day",
             "billing limit"
         ))
+    )
+    if rate_limited:
+        stats["rate_limited"] += 1
+
+    if (
+        rate_limited
+        or (status_code is not None and 400 <= status_code < 500)
     ):
         _disable_ai_provider(
             provider_name,
@@ -1528,9 +1577,13 @@ def _call_ai_with_retries(provider_name, request_function):
         )
 
     for attempt in range(1, AI_MAX_RETRY_ATTEMPTS + 1):
+        _record_ai_provider_attempt(provider_name)
         try:
-            return request_function()
+            result = request_function()
+            _record_ai_provider_success(provider_name)
+            return result
         except Exception as error:
+            _record_ai_provider_failure(provider_name, error)
             status_code = _get_ai_error_status_code(error)
             error_text = (type(error).__name__ + " " + str(error)).lower()
 
@@ -2179,102 +2232,59 @@ Rules:
     
         return sentiment, score
 
-    # Provider 1: Gemini
+    # Sentiment calls use the same retry, usage accounting and circuit-breaker
+    # path as stock-drop analysis so a rate-limited provider is skipped for
+    # the remainder of this workflow run.
     api_key = os.getenv("GEMINI_API_KEY")
-
     if api_key and not test_openrouter_only and not _ai_provider_is_disabled("Gemini"):
         try:
-            client = genai.Client(
-                api_key=api_key,
-                http_options=genai.types.HttpOptions(timeout=30000)
+            def generate_sentiment_with_gemini():
+                client = genai.Client(
+                    api_key=api_key,
+                    http_options=genai.types.HttpOptions(timeout=30000)
+                )
+                response = client.models.generate_content(
+                    model="gemini-3.8-flash",
+                    contents=prompt
+                )
+                return parse_result(response.text or "")
+
+            return _call_ai_with_retries(
+                "Gemini", generate_sentiment_with_gemini
             )
-            response = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=prompt
-            )
-            return parse_result(response.text or "")
-        except Exception as error:
-            _record_ai_provider_failure("Gemini", error)
+        except Exception:
             logging.exception("Gemini sentiment analysis failed")
 
-    # Provider 2: Groq
     groq_key = os.getenv("GROQ_API_KEY")
-
     if groq_key and not test_openrouter_only and not _ai_provider_is_disabled("Groq"):
         try:
-            response = requests.post(
+            content = _call_openai_compatible_provider(
+                "Groq",
                 "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {groq_key}"},
-                json={
-                    "model": "openai/gpt-oss-20b",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0,
-                    "max_tokens": 500
-                },
-                timeout=30
+                groq_key,
+                "openai/gpt-oss-20b",
+                prompt
             )
-            response.raise_for_status()
-            
-            payload = response.json()
-            choice = payload.get("choices", [{}])[0]
-            message = choice.get("message", {})
-            
-            content = message.get("content")
-            
-            logging.info(
-                "Groq response details: finish_reason=%s, message_fields=%s, content_type=%s",
-                choice.get("finish_reason"),
-                list(message.keys()),
-                type(content).__name__
-            )
-            
             return parse_result(content)
-            
-        except Exception as error:
-            _record_ai_provider_failure("Groq", error)
+        except Exception:
             logging.exception("Groq sentiment analysis failed")
 
-    # Provider 3: OpenRouter
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
-
     if openrouter_key and not _ai_provider_is_disabled("OpenRouter"):
         try:
-            response = requests.post(
+            content = _call_openai_compatible_provider(
+                "OpenRouter",
                 "https://openrouter.ai/api/v1/chat/completions",
-                headers={"Authorization": f"Bearer {openrouter_key}"},
-                json={
-                    "model": "openrouter/free",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0,
-                    "max_tokens": 1000,
-                    "reasoning": {"effort": "low"}
-                },
-                timeout=30
+                openrouter_key,
+                "openrouter/free",
+                prompt
             )
-            response.raise_for_status()
-            payload = response.json()
-            choice = payload.get("choices", [{}])[0]
-            message = choice.get("message", {})
-            
-            logging.info(
-                "OpenRouter response details: model=%s, finish_reason=%s, message_fields=%s, content_type=%s, usage=%s",
-                payload.get("model"),
-                choice.get("finish_reason"),
-                list(message.keys()),
-                type(message.get("content")).__name__,
-                payload.get("usage")
-            )
-            
-            content = message.get("content")
             return parse_result(content)
-        except Exception as error:
-            _record_ai_provider_failure("OpenRouter", error)
+        except Exception:
             logging.exception("OpenRouter sentiment analysis failed")
 
-    # Provider 4: Cloudflare Workers AI.
     cloudflare_account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cloudflare_api_token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-
     if (
         cloudflare_account_id
         and cloudflare_api_token
@@ -2294,14 +2304,14 @@ Rules:
                 prompt
             )
             return parse_result(content)
-        except Exception as error:
-            _record_ai_provider_failure("Cloudflare Workers AI", error)
+        except Exception:
             logging.exception("Cloudflare Workers AI sentiment analysis failed")
 
-    # Provider 5: NVIDIA NIM hosted inference.
     nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3.5-lightning-30b-a3b")
-
+    nvidia_nim_model = (
+        os.getenv("NVIDIA_NIM_MODEL", "").strip()
+        or "nvidia/nemotron-3.5-lightning-30b-a3b"
+    )
     if (
         nvidia_nim_key
         and not test_openrouter_only
@@ -2316,8 +2326,7 @@ Rules:
                 prompt
             )
             return parse_result(content)
-        except Exception as error:
-            _record_ai_provider_failure("NVIDIA NIM", error)
+        except Exception:
             logging.exception("NVIDIA NIM sentiment analysis failed")
 
     raise RuntimeError("All sentiment-analysis providers failed.")
@@ -4091,14 +4100,18 @@ def run_watchlist_monitor():
 
 def main():
     logging.info("Starting Indian Stock Intelligence Agent")
+    AI_PROVIDER_USAGE.clear()
 
-    if DAILY_BATCH_RUN:
-        logging.info("RUN MODE: Daily MainWatchlist batch")
-        run_daily_mainwatchlist_batch()
-        return
-        
-    logging.info("RUN MODE: Frequent filtered Watchlist monitor")
-    run_watchlist_monitor()
+    try:
+        if DAILY_BATCH_RUN:
+            logging.info("RUN MODE: Daily MainWatchlist batch")
+            run_daily_mainwatchlist_batch()
+            return
+
+        logging.info("RUN MODE: Frequent filtered Watchlist monitor")
+        run_watchlist_monitor()
+    finally:
+        _log_ai_provider_usage_summary()
 
 
 if __name__ == "__main__":
