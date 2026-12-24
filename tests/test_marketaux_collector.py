@@ -32,11 +32,18 @@ class MarketauxCollectorTests(unittest.TestCase):
             "os": os,
             "re": re,
             "logging": logging,
-            "requests": SimpleNamespace(get=Mock()),
+            "requests": SimpleNamespace(get=Mock(), exceptions=requests.exceptions),
             "datetime": datetime,
             "timedelta": timedelta,
-            "IST": ZoneInfo("Asia/Kolkata")
+            "IST": ZoneInfo("Asia/Kolkata"),
+            "NEWS_PROVIDER_USAGE": {},
+            "NEWS_PROVIDER_DISABLED": {}
         }
+        for helper in (
+            "_news_usage_entry", "_news_provider_is_disabled",
+            "_record_news_provider_failure", "_get_ai_error_status_code"
+        ):
+            load_function(helper, self.namespace)
         self.collect = load_function("collect_marketaux_news", self.namespace)
 
     def test_one_request_filters_indian_mainwatchlist_symbols_and_normalizes_entities(self):
