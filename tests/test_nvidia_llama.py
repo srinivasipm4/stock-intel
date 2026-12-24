@@ -117,7 +117,7 @@ def main():
     all_analyses, batch_metrics = [], []
     for index, batch in enumerate(batches, 1):
         prompt = make_prompt(batch)
-        payload = {"model":MODEL,"messages":[{"role":"user","content":prompt}],"temperature":1.0,"top_p":0.95,"max_tokens":8192,"chat_template_kwargs":{"enable_thinking":False},"stream":True,"stream_options":{"include_usage":True}}
+        payload = {"model":MODEL,"messages":[{"role":"user","content":prompt}],"temperature":1.0,"top_p":0.95,"max_tokens":12288,"chat_template_kwargs":{"enable_thinking":False},"stream":True,"stream_options":{"include_usage":True}}
         headers = {"Authorization":f"Bearer {key}","Accept":"text/event-stream","Content-Type":"application/json"}
         start = time.perf_counter()
         first_token, usage, finish, status, error = None, None, None, None, None
