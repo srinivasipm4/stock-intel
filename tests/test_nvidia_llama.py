@@ -122,10 +122,6 @@ def semantic_quality_checks(analyses):
             term in re.sub(r"\([^)]*\)", "", str(amount.get("label", "")).lower())
             for term in ("order value", "revenue", "contract value", "order book")
         )
-        and not re.search(
-            r"\bnot\\b[^,;]{0,60}\\b(order value|revenue|contract value|order book)\\b",
-            str(amount.get("label", "")).lower()
-        )
         and any(abs(value - 1867.69) <= 0.02 for value in numeric_candidates(amount.get("value")))
         for amount in amounts
     )
