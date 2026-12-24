@@ -13,12 +13,15 @@ FUNCTION_NAMES = {
     "select_mainwatchlist_batch", "_disable_ai_provider",
     "_ai_provider_is_disabled", "_record_ai_provider_failure",
     "_get_ai_error_status_code", "_get_ai_retry_after_seconds",
+    "_ai_provider_usage_entry", "_record_ai_provider_attempt",
+    "_record_ai_provider_success", "_log_ai_provider_usage_summary",
     "_call_ai_with_retries",
 }
 ASSIGN_NAMES = {
     "MAINWATCHLIST_NORMAL_BATCH_SIZE", "MAINWATCHLIST_ROTATION_DAYS", "MAINWATCHLIST_COMPLETED_STATUSES", "MAINWATCHLIST_ERROR_RETRY_DAYS",
     "AI_RETRYABLE_STATUS_CODES", "AI_MAX_RETRY_ATTEMPTS",
     "AI_MAX_RETRY_DELAY_SECONDS", "AI_PROVIDER_DISABLED",
+    "AI_PROVIDER_USAGE",
 }
 nodes = []
 for node in TREE.body:
@@ -135,6 +138,45 @@ class AIProviderCircuitBreakerTests(unittest.TestCase):
         request = unittest.mock.Mock(side_effect=[error, "ok"])
         self.assertEqual(NAMESPACE["_call_ai_with_retries"]("Groq", request), "ok")
         self.assertEqual(request.call_count, 2)
+
+    def test_provider_usage_counts_successful_requests(self):
+        NAMESPACE["AI_PROVIDER_USAGE"].clear()
+        request = unittest.mock.Mock(return_value="ok")
+        result = NAMESPACE["_call_ai_with_retries"]("Groq", request)
+        self.assertEqual(result, "ok")
+        self.assertEqual(NAMESPACE["AI_PROVIDER_USAGE"]["Groq"], {
+            "attempts": 1, "successes": 1, "failures": 0,
+            "rate_limited": 0, "skipped": 0
+        })
+
+    def test_provider_usage_counts_retry_and_final_success(self):
+        NAMESPACE["AI_PROVIDER_USAGE"].clear()
+        from types import SimpleNamespace
+        response = SimpleNamespace(status_code=503, headers={})
+        error = requests.exceptions.HTTPError("503 unavailable", response=response)
+        request = unittest.mock.Mock(side_effect=[error, "ok"])
+        self.assertEqual(NAMESPACE["_call_ai_with_retries"]("Groq", request), "ok")
+        self.assertEqual(NAMESPACE["AI_PROVIDER_USAGE"]["Groq"], {
+            "attempts": 2, "successes": 1, "failures": 1,
+            "rate_limited": 0, "skipped": 0
+        })
+
+    def test_rate_limit_counts_failure_and_later_breaker_skips(self):
+        NAMESPACE["AI_PROVIDER_USAGE"].clear()
+        from types import SimpleNamespace
+        response = SimpleNamespace(status_code=429, headers={"Retry-After": "600"})
+        error = requests.exceptions.HTTPError("429 rate limited", response=response)
+        request = unittest.mock.Mock(side_effect=error)
+        with self.assertRaises(requests.exceptions.HTTPError):
+            NAMESPACE["_call_ai_with_retries"]("Groq", request)
+        blocked_request = unittest.mock.Mock(return_value="must not run")
+        with self.assertRaises(RuntimeError):
+            NAMESPACE["_call_ai_with_retries"]("Groq", blocked_request)
+        blocked_request.assert_not_called()
+        self.assertEqual(NAMESPACE["AI_PROVIDER_USAGE"]["Groq"], {
+            "attempts": 1, "successes": 0, "failures": 1,
+            "rate_limited": 1, "skipped": 1
+        })
 
 
 if __name__ == "__main__":
