@@ -18,8 +18,8 @@ on:
   schedule:
     # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
     - cron: "3,13,23,33,43,53 * * * 1-5"
-    # Daily MainWatchlist news and AI analysis at 17:00 IST (11:30 UTC).
-    - cron: "30 11 * * *"
+    # Daily MainWatchlist news and AI analysis at 17:01 IST (11:31 UTC).
+    - cron: "31 11 * * *"
     # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
     - cron: "30 15 * * *"
 
@@ -58,7 +58,7 @@ jobs:
           NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
           NVIDIA_NIM_MODEL: ${{ vars.NVIDIA_NIM_MODEL }}
           # MainWatchlist batch runs on its dedicated 17:00 IST schedule.
-          DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '30 11 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
+          DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '31 11 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
 
   financial-intel:
