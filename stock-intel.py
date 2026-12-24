@@ -1643,23 +1643,30 @@ def _call_openai_compatible_provider(
     url,
     api_key,
     model,
-    prompt
+    prompt,
+    temperature=0.2,
+    max_tokens=700,
+    extra_payload=None
 ):
     """Call an OpenAI-compatible chat completion API."""
 
     def make_request():
+        request_payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+            "max_tokens": max_tokens
+        }
+        if extra_payload:
+            request_payload.update(extra_payload)
+
         response = requests.post(
             url,
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
             },
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.2,
-                "max_tokens": 700
-            },
+            json=request_payload,
             timeout=30
         )
         response.raise_for_status()
@@ -2263,7 +2270,9 @@ Rules:
                 "https://api.groq.com/openai/v1/chat/completions",
                 groq_key,
                 "openai/gpt-oss-20b",
-                prompt
+                prompt,
+                temperature=0,
+                max_tokens=500
             )
             return parse_result(content)
         except Exception:
@@ -2277,7 +2286,10 @@ Rules:
                 "https://openrouter.ai/api/v1/chat/completions",
                 openrouter_key,
                 "openrouter/free",
-                prompt
+                prompt,
+                temperature=0,
+                max_tokens=1000,
+                extra_payload={"reasoning": {"effort": "low"}}
             )
             return parse_result(content)
         except Exception:
