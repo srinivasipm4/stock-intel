@@ -92,7 +92,7 @@ For acquisitions, identify consideration, stake, completion conditions and relat
 For penalties/litigation, capture authority, amount, company response/appeal and stated materiality impact.
 Do not infer share-price movement, profit, margins, cash receipt or business impact absent evidence.
 Use null for absent facts. Sentiment must be Positive, Negative or Neutral and reflect caveats.
-Return ONLY JSON exactly shaped as {"analyses":[...]} with one object per filing and exact IDs.
+Return ONLY the JSON object matching the supplied strict JSON schema. Include exactly one analysis per filing, preserving each exact filing ID. Do not add markdown, commentary, or text outside the JSON object.
 Each object fields: id, company, event_type, sentiment, confidence (0..1), summary (max 50 words),
 key_facts (array), risks (array), unknowns (array), unsupported_claims (array),
 amounts (array of objects with label, value, unit, status), binding_status (Binding, Non-binding, Proposed, Completed, Regulatory, Unclear).
@@ -117,7 +117,66 @@ def main():
     all_analyses, batch_metrics = [], []
     for index, batch in enumerate(batches, 1):
         prompt = make_prompt(batch)
-        payload = {"model":MODEL,"messages":[{"role":"user","content":prompt}],"temperature":1.0,"top_p":0.95,"max_tokens":12288,"chat_template_kwargs":{"enable_thinking":False},"stream":True,"stream_options":{"include_usage":True}}
+        output_schema = {
+            "type": "object",
+            "properties": {
+                "analyses": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "company": {"type": "string"},
+                            "event_type": {"type": "string"},
+                            "sentiment": {"type": "string", "enum": ["Positive", "Negative", "Neutral"]},
+                            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                            "summary": {"type": "string"},
+                            "key_facts": {"type": "array", "items": {"type": "string"}},
+                            "risks": {"type": "array", "items": {"type": "string"}},
+                            "unknowns": {"type": "array", "items": {"type": "string"}},
+                            "unsupported_claims": {"type": "array", "items": {"type": "string"}},
+                            "amounts": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "value": {"type": ["string", "number", "null"]},
+                                        "unit": {"type": "string"},
+                                        "status": {"type": "string"}
+                                    },
+                                    "required": ["label", "value", "unit", "status"],
+                                    "additionalProperties": False
+                                }
+                            },
+                            "binding_status": {
+                                "type": "string",
+                                "enum": ["Binding", "Non-binding", "Proposed", "Completed", "Regulatory", "Unclear"]
+                            }
+                        },
+                        "required": ["id", "company", "event_type", "sentiment", "confidence", "summary",
+                                     "key_facts", "risks", "unknowns", "unsupported_claims", "amounts", "binding_status"],
+                        "additionalProperties": False
+                    }
+                }
+            },
+            "required": ["analyses"],
+            "additionalProperties": False
+        }
+        payload = {
+            "model": MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "max_tokens": 12288,
+            "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "stock_filing_analysis", "strict": True, "schema": output_schema}
+            },
+            "stream": True,
+            "stream_options": {"include_usage": True}
+        }
         headers = {"Authorization":f"Bearer {key}","Accept":"text/event-stream","Content-Type":"application/json"}
         start = time.perf_counter()
         first_token, usage, finish, status, error = None, None, None, None, None
