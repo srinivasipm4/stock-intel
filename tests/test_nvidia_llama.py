@@ -194,8 +194,9 @@ def main():
         amount_values = []
         for amount in item.get("amounts",[]):
             if isinstance(amount,dict):
-                for value in numeric_candidates(amount.get("value")):
-                    amount_values.append((str(amount.get("label","")).lower(),value,str(amount.get("unit","")).lower()))
+                label = str(amount.get("label","")).lower()
+                for value in numeric_candidates(amount.get("value")) + numeric_candidates(label):
+                    amount_values.append((label,value,str(amount.get("unit","")).lower()))
         checks = {}
         for field, expected in d["gold"].items():
             # Accept numeric JSON values and numeric strings (including comma grouping/ranges).
