@@ -1695,6 +1695,36 @@ def _call_openai_compatible_provider(
     return _call_ai_with_retries(provider_name, make_request)
 
 
+def _try_nvidia_nim_fallback(prompt, result_parser=None, temperature=0.2, max_tokens=700):
+    """Try the evaluated Nemotron Super VL model, then Lightning."""
+    api_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
+    if not api_key:
+        logging.info("NVIDIA NIM API key is not configured; both Nemotron models skipped")
+        return None
+
+    models = [
+        ("NVIDIA NIM Super VL", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+        ("NVIDIA NIM Lightning", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    ]
+    endpoint = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+    for provider_name, model_name in models:
+        if _ai_provider_is_disabled(provider_name):
+            continue
+        try:
+            content = _call_openai_compatible_provider(
+                provider_name, endpoint, api_key, model_name, prompt,
+                temperature=temperature, max_tokens=max_tokens
+            )
+            result = result_parser(content) if result_parser else content
+            logging.info("AI analysis completed using %s (%s)", provider_name, model_name)
+            return result
+        except Exception:
+            logging.exception("%s fallback failed; trying next configured provider", provider_name)
+
+    return None
+
+
 def analyze_stock_drop(
     stock_name,
     stock_code,
@@ -2117,29 +2147,11 @@ Keep the response concise.
             "Cloudflare Workers AI credentials are not configured"
         )
 
-    # Provider 5: NVIDIA NIM hosted inference (OpenAI-compatible API).
-    nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = (os.getenv("NVIDIA_NIM_MODEL", "").strip() or "nvidia/nemotron-3.5-lightning-30b-a3b")
-
-    if (
-        nvidia_nim_key
-        and not test_openrouter_only
-        and not _ai_provider_is_disabled("NVIDIA NIM")
-    ):
-        try:
-            result = _call_openai_compatible_provider(
-                "NVIDIA NIM",
-                "https://integrate.api.nvidia.com/v1/chat/completions",
-                nvidia_nim_key,
-                nvidia_nim_model,
-                prompt
-            )
-            logging.info("Stock-drop analysis completed using NVIDIA NIM")
+    # Providers 2-3: evaluated NVIDIA Nemotron models, in tested order.
+    if not test_openrouter_only:
+        result = _try_nvidia_nim_fallback(prompt)
+        if result:
             return result
-        except Exception:
-            logging.exception("NVIDIA NIM backup failed")
-    elif not nvidia_nim_key:
-        logging.info("NVIDIA NIM API key is not configured; provider skipped")
 
     logging.error("All configured AI providers failed; no AI analysis was produced.")
     return (
@@ -2319,27 +2331,12 @@ Rules:
         except Exception:
             logging.exception("Cloudflare Workers AI sentiment analysis failed")
 
-    nvidia_nim_key = os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-    nvidia_nim_model = (
-        os.getenv("NVIDIA_NIM_MODEL", "").strip()
-        or "nvidia/nemotron-3.5-lightning-30b-a3b"
-    )
-    if (
-        nvidia_nim_key
-        and not test_openrouter_only
-        and not _ai_provider_is_disabled("NVIDIA NIM")
-    ):
-        try:
-            content = _call_openai_compatible_provider(
-                "NVIDIA NIM",
-                "https://integrate.api.nvidia.com/v1/chat/completions",
-                nvidia_nim_key,
-                nvidia_nim_model,
-                prompt
-            )
-            return parse_result(content)
-        except Exception:
-            logging.exception("NVIDIA NIM sentiment analysis failed")
+    if not test_openrouter_only:
+        result = _try_nvidia_nim_fallback(
+            prompt, result_parser=parse_result, temperature=0, max_tokens=500
+        )
+        if result is not None:
+            return result
 
     raise RuntimeError("All sentiment-analysis providers failed.")
 
