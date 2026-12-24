@@ -562,11 +562,11 @@ def collect_media_rss():
         "Business Standard Companies":
             "https://www.business-standard.com/rss/companies-101.rss",
         "Mint Markets":
-            "https://www.livemint.com/rss/marketsRSS",
+            "https://www.livemint.com/rss/markets",
         "Mint Companies":
-            "https://www.livemint.com/rss/companiesRSS",
+            "https://www.livemint.com/rss/companies",
         "Mint Industry":
-            "https://www.livemint.com/rss/industryRSS"
+            "https://www.livemint.com/rss/industry"
     }
 
     for source, feed_url in feeds.items():
