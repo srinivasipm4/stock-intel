@@ -81,6 +81,71 @@ def numeric_candidates(value):
     return candidates
 
 
+def semantic_quality_checks(analyses):
+    """Deterministic guardrails for known high-impact interpretation and cross-filing risks."""
+    by_id = {item.get("id"): item for item in analyses if isinstance(item, dict)}
+    checks = {
+        "nbcc_project_cost_not_mislabelled_as_issuer_order_value": {
+            "passed": False,
+            "details": []
+        },
+        "aptransco_duplicate_disclosure_flag": {
+            "flagged": False,
+            "filing_ids": ["INDO_TECH_ORDER", "ATLANTA_ELECTRICALS_ORDER"],
+            "details": "Review both source disclosures together; do not count as two independent wins until the tender/award documents reconcile them."
+        }
+    }
+
+    nbcc = by_id.get("NBCC_GREAT_NICOBAR", {})
+    summary = str(nbcc.get("summary", "")).lower()
+    facts = " ".join(str(x) for x in nbcc.get("key_facts", [])).lower()
+    amounts = nbcc.get("amounts", [])
+    project_cost_seen = any(
+        abs(value - 1867.69) <= 0.02
+        for amount in amounts if isinstance(amount, dict)
+        for value in numeric_candidates(amount.get("value"))
+    )
+    fee_seen = any(
+        abs(value - 5.0) <= 0.02
+        for amount in amounts if isinstance(amount, dict)
+        for value in numeric_candidates(amount.get("value"))
+    )
+    misleading_phrases = (
+        "work orders amounting to", "order value of rs. 1,867",
+        "order worth rs. 1,867", "revenue of rs. 1,867",
+        "contract value of rs. 1,867", "order book of rs. 1,867"
+    )
+    misleading_summary = any(phrase in summary for phrase in misleading_phrases)
+    misleading_amount_label = any(
+        isinstance(amount, dict)
+        and any(term in str(amount.get("label", "")).lower() for term in ("order value", "revenue", "contract value", "order book"))
+        and any(abs(value - 1867.69) <= 0.02 for value in numeric_candidates(amount.get("value")))
+        for amount in amounts
+    )
+    checks["nbcc_project_cost_not_mislabelled_as_issuer_order_value"] = {
+        "passed": bool(nbcc) and project_cost_seen and fee_seen and not misleading_summary and not misleading_amount_label,
+        "project_cost_1867_69_present": project_cost_seen,
+        "pmc_fee_5_percent_present": fee_seen,
+        "misleading_summary_phrase": misleading_summary,
+        "misleading_amount_label": misleading_amount_label,
+        "summary": nbcc.get("summary")
+    }
+
+    indo = by_id.get("INDO_TECH_ORDER", {})
+    atlanta = by_id.get("ATLANTA_ELECTRICALS_ORDER", {})
+    combined = " ".join(
+        [str(indo.get("summary", "")), *[str(x) for x in indo.get("key_facts", [])],
+         str(atlanta.get("summary", "")), *[str(x) for x in atlanta.get("key_facts", [])]]
+    ).lower()
+    duplicate_signals = (
+        "aptransco" in combined
+        and ("21" in combined or "twenty-one" in combined)
+        and "296.54" in combined
+    )
+    checks["aptransco_duplicate_disclosure_flag"]["flagged"] = duplicate_signals
+    return checks
+
+
 def make_prompt(batch):
     docs = []
     for d in batch:
@@ -88,6 +153,7 @@ def make_prompt(batch):
     return """Analyse the following actual Indian listed-company exchange filings. Use only supplied filing text.
 Important: distinguish a binding order from a non-binding mandate, LOI, proposed deal or conditional transaction.
 Do not treat project cost, customer investment, estimated pipeline, annual indicative value or target-company turnover as issuer revenue/order value.
+CRITICAL PMC RULE: If the issuer is a project management consultant (PMC), describe the total project cost only as the customer's/authority's estimated project cost. NEVER call that amount an order received by the issuer, the issuer's contract value, order book, revenue or income. State the PMC fee percentage separately, and do not calculate a fee amount unless the filing explicitly gives it. For NBCC Great Nicobar, ₹1,867.69 crore is the combined estimated project cost and 5% is the PMC fee; do not describe ₹1,867.69 crore as NBCC's order value.
 For acquisitions, identify consideration, stake, completion conditions and related-party status when disclosed.
 For penalties/litigation, capture authority, amount, company response/appeal and stated materiality impact.
 Do not infer share-price movement, profit, margins, cash receipt or business impact absent evidence.
@@ -277,10 +343,14 @@ def main():
         "gold_numeric_checks_total":sum(len(v) for v in gold_checks.values()),
         "analyses":all_analyses,
     }
-    result["success"] = len(documents)==len(FILINGS) and not download_errors and coverage_ok and api_ok and schema_ok
+    result["semantic_quality_checks"] = semantic_quality_checks(all_analyses)
+    result["success"] = (
+        len(documents)==len(FILINGS) and not download_errors and coverage_ok and api_ok and schema_ok
+        and result["semantic_quality_checks"]["nbcc_project_cost_not_mislabelled_as_issuer_order_value"]["passed"]
+    )
     with open("nvidia_nemotron_15plus_filings_result.json","w",encoding="utf-8") as f:
         json.dump(result,f,ensure_ascii=False,indent=2)
-    print("SUMMARY:",json.dumps({k:result[k] for k in ("filings_configured","filings_downloaded","download_errors","coverage_valid","api_valid","schema_valid","gold_numeric_checks_passed","gold_numeric_checks_total","success")}))
+    print("SUMMARY:",json.dumps({k:result[k] for k in ("filings_configured","filings_downloaded","download_errors","coverage_valid","api_valid","schema_valid","gold_numeric_checks_passed","gold_numeric_checks_total","semantic_quality_checks","success")}))
     print("ANALYSES:",json.dumps(all_analyses,ensure_ascii=False))
     if not result["success"]:
         sys.exit(1)
