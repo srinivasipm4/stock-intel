@@ -52,6 +52,35 @@ def download_doc(filing):
             time.sleep(2 * (attempt + 1))
     raise RuntimeError(f"{filing['id']} download/extraction failed: {error}")
 
+def parse_json_object(raw):
+    """Extract the first complete JSON object; retain any trailing model text for diagnostics."""
+    text = (raw or "").strip()
+    text = re.sub(r"^\s*```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*```\s*$", "", text)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("No JSON object found in model response")
+    decoder = json.JSONDecoder()
+    parsed, end = decoder.raw_decode(text, start)
+    trailing = text[end:].strip()
+    return parsed, trailing
+
+
+def numeric_candidates(value):
+    """Read numeric values from numbers or formatted strings, including Indian comma grouping and ranges."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [float(value)]
+    if not isinstance(value, str):
+        return []
+    candidates = []
+    for token in re.findall(r"(?<![A-Za-z])\d[\d,]*(?:\.\d+)?", value):
+        try:
+            candidates.append(float(token.replace(",", "")))
+        except ValueError:
+            pass
+    return candidates
+
+
 def make_prompt(batch):
     docs = []
     for d in batch:
@@ -124,10 +153,10 @@ def main():
             error = f"{type(exc).__name__}: {exc}"
         elapsed = time.perf_counter() - start
         raw = "".join(pieces).strip()
-        parsed, parse_error = None, None
+        parsed, parse_error, trailing_content = None, None, None
         try:
-            parsed = json.loads(raw) if raw else None
-        except json.JSONDecodeError as exc:
+            parsed, trailing_content = parse_json_object(raw)
+        except (json.JSONDecodeError, ValueError) as exc:
             parse_error = str(exc)
         arr = parsed.get("analyses") if isinstance(parsed,dict) else None
         expected = {d["id"] for d in batch}
@@ -149,8 +178,11 @@ def main():
             "batch":index,"filing_ids":[d["id"] for d in batch],"http_status":status,
             "response_seconds":round(elapsed,2),"ttft_seconds":round(first_token,2) if first_token is not None else None,
             "completion_tokens_per_second":tps,"finish_reason":finish,"usage":usage,
-            "json_valid":parsed is not None and parse_error is None,"schema_valid":schema_ok,
-            "fields_valid":fields_ok,"error":error,"parse_error":parse_error,"raw_response":raw
+            "json_valid":parsed is not None and parse_error is None,
+            "json_clean":parsed is not None and not trailing_content,
+            "trailing_content":trailing_content,
+            "schema_valid":schema_ok,"fields_valid":fields_ok,
+            "error":error,"parse_error":parse_error,"raw_response":raw
         })
         print(f"Batch {index}/{len(batches)}: HTTP {status}; {round(elapsed,2)} sec; TTFT {round(first_token,2) if first_token else None}; schema {schema_ok}; fields {fields_ok}")
     by_id = {x.get("id"):x for x in all_analyses}
@@ -161,11 +193,13 @@ def main():
         item = by_id.get(d["id"],{})
         amount_values = []
         for amount in item.get("amounts",[]):
-            if isinstance(amount,dict) and isinstance(amount.get("value"),(int,float)):
-                amount_values.append((str(amount.get("label","")).lower(),float(amount["value"]),str(amount.get("unit","")).lower()))
+            if isinstance(amount,dict):
+                for value in numeric_candidates(amount.get("value")):
+                    amount_values.append((str(amount.get("label","")).lower(),value,str(amount.get("unit","")).lower()))
         checks = {}
         for field, expected in d["gold"].items():
-            # Gold values are independently checked against disclosed source text and model amount list.
+            # Accept numeric JSON values and numeric strings (including comma grouping/ranges).
+            # This remains a value-presence check, not a semantic proof that the label is correct.
             tolerance = max(0.02, abs(expected)*0.0001)
             checks[field] = any(abs(value-expected)<=tolerance for _,value,_ in amount_values)
         gold_checks[d["id"]] = checks
