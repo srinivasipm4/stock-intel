@@ -11,6 +11,7 @@ on:
         options:
           - watchlist
           - daily_mainwatchlist
+          - ai_provider_test
           - financial_intel
           - finstack_test
           - upstox_test
@@ -60,6 +61,51 @@ jobs:
           # MainWatchlist batch runs on its dedicated 17:00 IST schedule.
           DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '31 11 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
+
+
+  ai-provider-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'ai_provider_test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run read-only AI provider diagnostic
+        env:
+          # The diagnostic imports the production module but never calls
+          # Telegram or alert-web-app functions. Dummy values keep those
+          # unused import-time settings from requiring notification secrets.
+          TELEGRAM_BOT_TOKEN: "diagnostic-disabled"
+          TELEGRAM_CHAT_ID: "diagnostic-disabled"
+          ALERT_API_SECRET: "diagnostic-disabled"
+          ALERT_WEB_APP_URL: "https://example.invalid"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
+          NVIDIA_NIM_MODEL: ${{ vars.NVIDIA_NIM_MODEL }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python ai-provider-diagnostic.py
+
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-provider-diagnostic
+          path: ai-provider-diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   financial-intel:
     if: ${{ (github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'financial_intel') }}
