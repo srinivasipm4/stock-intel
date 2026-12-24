@@ -79,6 +79,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Compile diagnostic and production module
+        run: python -m py_compile ai-provider-diagnostic.py stock-intel.py
+
       - name: Run read-only AI provider diagnostic
         env:
           # The diagnostic imports the production module but never calls
