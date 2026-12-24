@@ -67,9 +67,35 @@ def connect_to_spreadsheet():
     client = gspread.authorize(credentials)
     return client.open_by_key(SHEET_ID)
 
+def audit_mainwatchlist_rows(stocks):
+    """Drop unusable/duplicate rows while logging every data-quality issue."""
+    valid, seen_codes = [], set()
+    blank_codes = duplicate_codes = invalid_weekly = 0
+    for row_number, stock in enumerate(stocks or [], start=2):
+        code = str(stock.get("CODE", "")).strip().upper()
+        if not code:
+            blank_codes += 1
+            logging.warning("MainWatchlist data quality: row %s has a blank CODE; skipped.", row_number)
+            continue
+        if code in seen_codes:
+            duplicate_codes += 1
+            logging.warning("MainWatchlist data quality: duplicate CODE %s at row %s; duplicate row skipped.", code, row_number)
+            continue
+        seen_codes.add(code)
+        if parse_percentage(stock.get("Weekly % Change")) is None:
+            invalid_weekly += 1
+            logging.warning("MainWatchlist data quality: %s has missing/invalid Weekly %% Change; retained as normal priority until corrected.", code)
+        valid.append(stock)
+    logging.info(
+        "MainWatchlist data-quality audit: rows=%s valid_unique=%s blank_codes=%s duplicate_codes=%s invalid_weekly_change=%s",
+        len(stocks or []), len(valid), blank_codes, duplicate_codes, invalid_weekly
+    )
+    return valid
+
+
 def get_main_watchlist_stocks(spreadsheet):
     worksheet = spreadsheet.worksheet(MAIN_WATCHLIST_TAB)
-    stocks = worksheet.get_all_records()
+    stocks = audit_mainwatchlist_rows(worksheet.get_all_records())
 
     if not stocks:
         raise RuntimeError(
@@ -433,8 +459,51 @@ BSE_RSS_FEEDS = {
 }
 
 
+NEWS_PROVIDER_USAGE = {}
+NEWS_PROVIDER_DISABLED = {}
+
+def _news_usage_entry(provider_name):
+    return NEWS_PROVIDER_USAGE.setdefault(provider_name, {
+        "attempts": 0, "successes": 0, "failures": 0,
+        "rate_limited": 0, "skipped": 0
+    })
+
+def _news_provider_is_disabled(provider_name):
+    if provider_name in NEWS_PROVIDER_DISABLED:
+        _news_usage_entry(provider_name)["skipped"] += 1
+        logging.info("Skipping %s: run-level news-provider circuit breaker is open (%s)", provider_name, NEWS_PROVIDER_DISABLED[provider_name])
+        return True
+    return False
+
+def _record_news_provider_failure(provider_name, error):
+    stats = _news_usage_entry(provider_name)
+    stats["failures"] += 1
+    status = _get_ai_error_status_code(error)
+    error_text = (type(error).__name__ + " " + str(error)).lower()
+    limited = status == 429 or any(term in error_text for term in ("rate limit", "too many requests", "quota exceeded", "daily limit"))
+    if limited:
+        stats["rate_limited"] += 1
+    if limited or (status is not None and 400 <= status < 500):
+        NEWS_PROVIDER_DISABLED[provider_name] = f"HTTP {status or 'unknown'}: {str(error)[:180]}"
+        logging.warning("%s disabled for the remainder of this run: %s", provider_name, NEWS_PROVIDER_DISABLED[provider_name])
+
+def _log_news_provider_usage_summary():
+    if not NEWS_PROVIDER_USAGE:
+        logging.info("News provider usage summary: no external news API requests were made.")
+        return
+    logging.info("News provider usage summary (this workflow run):")
+    for provider_name in sorted(NEWS_PROVIDER_USAGE):
+        stats = NEWS_PROVIDER_USAGE[provider_name]
+        logging.info(
+            "NEWS_USAGE provider=%s attempts=%s successes=%s failures=%s rate_limited=%s skipped_after_breaker=%s",
+            provider_name, stats["attempts"], stats["successes"], stats["failures"], stats["rate_limited"], stats["skipped"]
+        )
+
+
 def collect_marketaux_news(stocks):
     """Fetch one bounded, India-filtered Marketaux batch for MainWatchlist."""
+    if _news_provider_is_disabled("Marketaux"):
+        return []
     api_key = os.getenv("MARKETAUX_API_KEY")
     if not api_key:
         logging.info("Marketaux skipped: MARKETAUX_API_KEY is not configured.")
@@ -479,12 +548,14 @@ def collect_marketaux_news(stocks):
     }
 
     try:
+        _news_usage_entry("Marketaux")["attempts"] += 1
         response = requests.get(
             "https://api.marketaux.com/v1/news/all",
             params=params,
             timeout=20
         )
         response.raise_for_status()
+        _news_usage_entry("Marketaux")["successes"] += 1
         payload = response.json()
         all_news = []
 
@@ -547,6 +618,9 @@ def collect_marketaux_news(stocks):
         return all_news
 
     except Exception as error:
+        stats = _news_usage_entry("Marketaux")
+        if stats["attempts"] > stats["successes"] + stats["failures"]:
+            _record_news_provider_failure("Marketaux", error)
         logging.warning("Marketaux MainWatchlist collection failed: %s", error)
         return []
 
@@ -1318,6 +1392,8 @@ def search_tavily_stock_news(
 ):
     """Search recent news for one stock when a major price alert occurs."""
 
+    if _news_provider_is_disabled("Tavily"):
+        return []
     api_key = os.getenv("TAVILY_API_KEY")
 
     if not api_key:
@@ -1334,6 +1410,7 @@ def search_tavily_stock_news(
         query += f" {aliases}"
 
     try:
+        _news_usage_entry("Tavily")["attempts"] += 1
         response = requests.post(
             "https://api.tavily.com/search",
             headers={
@@ -1353,6 +1430,7 @@ def search_tavily_stock_news(
         )
 
         response.raise_for_status()
+        _news_usage_entry("Tavily")["successes"] += 1
         payload = response.json()
 
         articles = []
@@ -1412,6 +1490,9 @@ def search_tavily_stock_news(
         return articles
 
     except Exception as error:
+        stats = _news_usage_entry("Tavily")
+        if stats["attempts"] > stats["successes"] + stats["failures"]:
+            _record_news_provider_failure("Tavily", error)
         logging.warning(
             "Tavily search failed for %s (%s): %s",
             stock_name,
@@ -1899,6 +1980,11 @@ The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
 
 Assess the evidence according to these rules:
+- Separate CONFIRMED FACTS (explicitly stated in a source), MANAGEMENT / THIRD-PARTY CLAIMS (attributed statements), ANALYST INTERPRETATION (your inference), and UNKNOWN / NOT DISCLOSED items. Never present an interpretation as a fact.
+- For every financial amount, classify it exactly as stated: order/contract value, project cost, capex/investment, revenue, profit, debt, penalty/claim, fundraising, or other. Identify whose amount it is and include currency/time period when supplied. Never relabel project cost or total project outlay as issuer order value, revenue or confirmed benefit.
+- If an amount belongs to a customer, government, consortium or another project participant, preserve that distinction. Do not aggregate amounts from separate disclosures.
+- If a key value is not disclosed, say “not disclosed”; do not estimate it. If sources conflict, describe the conflict rather than silently choosing one.
+- Keep source links adjacent to the claims they support; do not infer unsupported causation.
 - Relevance scores are deterministic screening weights, not probabilities,
   confidence percentages or proof that an article caused the price move.
 - DIRECT_COMPANY: Give this the highest weight. It names the company,
@@ -2989,20 +3075,45 @@ def collect_daily_batch_news(stocks):
         collect_exchange_rss,
         collect_media_rss
     ]
-    seen_urls = set()
+    seen_urls = {}
 
     def add_recent_articles(articles, collector_name):
         added = 0
+        duplicates_merged = 0
         for article in articles or []:
             if not is_within_news_window(article):
                 continue
             url = str(article.get("link", "")).strip()
             dedupe_key = canonicalize_news_url(url)
-            if not url or not dedupe_key or dedupe_key in seen_urls:
+            if not url or not dedupe_key:
                 continue
-            seen_urls.add(dedupe_key)
-            all_news.append(article)
+            source_name = str(article.get("source") or collector_name).strip()
+            existing_index = seen_urls.get(dedupe_key)
+            if existing_index is not None:
+                existing = all_news[existing_index]
+                sources = set(existing.get("source_names", []))
+                if existing.get("source"):
+                    sources.add(str(existing["source"]))
+                if source_name:
+                    sources.add(source_name)
+                existing["source_names"] = sorted(sources)
+                providers = set(existing.get("providers", []))
+                providers.add(str(article.get("provider") or collector_name))
+                providers.update(article.get("providers", []) or [])
+                existing["providers"] = sorted(providers)
+                for field in ("description", "summary", "entities", "company_names", "security_codes"):
+                    if not existing.get(field) and article.get(field):
+                        existing[field] = article[field]
+                duplicates_merged += 1
+                continue
+            article_copy = dict(article)
+            article_copy["source_names"] = [source_name] if source_name else []
+            article_copy["providers"] = [str(article.get("provider") or collector_name)]
+            seen_urls[dedupe_key] = len(all_news)
+            all_news.append(article_copy)
             added += 1
+        if duplicates_merged:
+            logging.info("Daily batch: %s merged %s duplicate article(s) across providers.", collector_name, duplicates_merged)
         return added
 
     for collector in collectors:
@@ -3368,6 +3479,23 @@ def create_news_fingerprint(news_items):
     ).hexdigest()
 
 
+def has_new_weekly_decline_crossing(current_change, previous_change, previous_date, run_date, threshold=-20.0, lookback_days=7):
+    """True only for a fresh <=threshold reading without a recent prior breach."""
+    current = parse_percentage(current_change)
+    previous = parse_percentage(previous_change)
+    if current is None or current > float(threshold):
+        return False
+    prior_day = _normalise_daily_log_date(previous_date)
+    run_day = _normalise_daily_log_date(run_date)
+    if not prior_day or not run_day or previous is None:
+        return True
+    try:
+        age_days = (datetime.strptime(run_day, "%Y-%m-%d").date() - datetime.strptime(prior_day, "%Y-%m-%d").date()).days
+    except ValueError:
+        return True
+    return not (0 <= age_days <= int(lookback_days) and previous <= float(threshold))
+
+
 def run_daily_mainwatchlist_batch():
     """Update every MainWatchlist stock daily; Telegram only on a -20% weekly crossing."""
 
@@ -3441,24 +3569,9 @@ def run_daily_mainwatchlist_batch():
         previous = previous_by_code.get(code, {})
         previous_change = parse_percentage(previous.get("weeklyChange"))
         previous_date = _normalise_daily_log_date(previous.get("runDate"))
-        try:
-            previous_is_recent = bool(previous_date) and (
-                datetime.strptime(run_date, "%Y-%m-%d").date()
-                - datetime.strptime(previous_date, "%Y-%m-%d").date()
-            ).days <= 7
-        except ValueError:
-            previous_is_recent = False
-
-        # A recent prior reading below -20% means the stock was already
-        # beyond the threshold; an older/missing reading cannot suppress
-        # a fresh crossing alert.
-        crossed_weekly_threshold = (
-            weekly_change <= -20.0
-            and not (
-                previous_is_recent
-                and previous_change is not None
-                and previous_change <= -20.0
-            )
+        crossed_weekly_threshold = has_new_weekly_decline_crossing(
+            weekly_change, previous_change, previous_date, run_date,
+            threshold=-20.0, lookback_days=7
         )
 
         today_record = today_by_code.get(code, {})
@@ -4110,6 +4223,8 @@ def run_watchlist_monitor():
 def main():
     logging.info("Starting Indian Stock Intelligence Agent")
     AI_PROVIDER_USAGE.clear()
+    NEWS_PROVIDER_USAGE.clear()
+    NEWS_PROVIDER_DISABLED.clear()
 
     try:
         if DAILY_BATCH_RUN:
@@ -4121,6 +4236,7 @@ def main():
         run_watchlist_monitor()
     finally:
         _log_ai_provider_usage_summary()
+        _log_news_provider_usage_summary()
 
 
 if __name__ == "__main__":

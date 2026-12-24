@@ -1,0 +1,97 @@
+import ast
+import logging
+import unittest
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+import requests
+
+SOURCE = Path("stock-intel.py").read_text(encoding="utf-8")
+TREE = ast.parse(SOURCE)
+FUNCTION_NAMES = {
+    "parse_percentage", "audit_mainwatchlist_rows",
+    "has_new_weekly_decline_crossing", "_normalise_daily_log_date",
+    "_news_usage_entry", "_news_provider_is_disabled",
+    "_record_news_provider_failure", "_get_ai_error_status_code",
+}
+ASSIGN_NAMES = {"NEWS_PROVIDER_USAGE", "NEWS_PROVIDER_DISABLED"}
+nodes = []
+for node in TREE.body:
+    if isinstance(node, ast.FunctionDef) and node.name in FUNCTION_NAMES:
+        nodes.append(node)
+    elif isinstance(node, ast.Assign) and any(
+        isinstance(target, ast.Name) and target.id in ASSIGN_NAMES
+        for target in node.targets
+    ):
+        nodes.append(node)
+NAMESPACE = {
+    "logging": logging, "datetime": datetime, "requests": requests,
+    "re": __import__("re"),
+}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
+
+class MainWatchlistDataQualityTests(unittest.TestCase):
+    def test_blank_and_duplicate_codes_removed_invalid_change_retained(self):
+        rows = [
+            {"CODE": "NSE:ABC", "Weekly % Change": "-2%"},
+            {"CODE": "", "Weekly % Change": "-4%"},
+            {"CODE": "NSE:ABC", "Weekly % Change": "-5%"},
+            {"CODE": "NSE:XYZ", "Weekly % Change": "N/A"},
+        ]
+        result = NAMESPACE["audit_mainwatchlist_rows"](rows)
+        self.assertEqual([row["CODE"] for row in result], ["NSE:ABC", "NSE:XYZ"])
+
+    def test_percentage_parser_handles_unicode_minus_and_decimal(self):
+        parse = NAMESPACE["parse_percentage"]
+        self.assertEqual(parse("−20.5%"), -20.5)
+        self.assertEqual(parse("-0.20"), -20.0)
+        self.assertIsNone(parse("not available"))
+
+class WeeklyThresholdCrossingTests(unittest.TestCase):
+    def test_first_breach_triggers(self):
+        self.assertTrue(NAMESPACE["has_new_weekly_decline_crossing"]("-21%", None, "", "2026-12-24"))
+
+    def test_existing_breach_within_seven_days_does_not_repeat(self):
+        self.assertFalse(NAMESPACE["has_new_weekly_decline_crossing"]("-23%", "-21%", "2026-12-20", "2026-12-24"))
+
+    def test_recovery_then_new_breach_triggers(self):
+        self.assertTrue(NAMESPACE["has_new_weekly_decline_crossing"]("-22%", "-18%", "2026-12-20", "2026-12-24"))
+
+    def test_old_breach_does_not_suppress_new_alert(self):
+        self.assertTrue(NAMESPACE["has_new_weekly_decline_crossing"]("-22%", "-25%", "2026-12-10", "2026-12-24"))
+
+    def test_above_threshold_does_not_trigger(self):
+        self.assertFalse(NAMESPACE["has_new_weekly_decline_crossing"]("-19.9%", "-18%", "2026-12-20", "2026-12-24"))
+
+class NewsProviderCircuitBreakerTests(unittest.TestCase):
+    def setUp(self):
+        NAMESPACE["NEWS_PROVIDER_USAGE"].clear()
+        NAMESPACE["NEWS_PROVIDER_DISABLED"].clear()
+
+    def test_rate_limit_opens_run_level_breaker_and_counts_skip(self):
+        response = SimpleNamespace(status_code=429, headers={})
+        error = requests.exceptions.HTTPError("429 rate limit", response=response)
+        NAMESPACE["_record_news_provider_failure"]("Tavily", error)
+        self.assertTrue(NAMESPACE["_news_provider_is_disabled"]("Tavily"))
+        self.assertEqual(NAMESPACE["NEWS_PROVIDER_USAGE"]["Tavily"]["rate_limited"], 1)
+        self.assertEqual(NAMESPACE["NEWS_PROVIDER_USAGE"]["Tavily"]["skipped"], 1)
+
+    def test_server_error_is_counted_without_opening_breaker(self):
+        response = SimpleNamespace(status_code=503, headers={})
+        error = requests.exceptions.HTTPError("503 unavailable", response=response)
+        NAMESPACE["_record_news_provider_failure"]("Marketaux", error)
+        self.assertFalse(NAMESPACE["_news_provider_is_disabled"]("Marketaux"))
+        self.assertEqual(NAMESPACE["NEWS_PROVIDER_USAGE"]["Marketaux"]["failures"], 1)
+
+class AnalysisPromptGuardrailTests(unittest.TestCase):
+    def test_prompt_separates_facts_claims_interpretations_and_unknowns(self):
+        for label in ("CONFIRMED FACTS", "MANAGEMENT / THIRD-PARTY CLAIMS", "ANALYST INTERPRETATION", "UNKNOWN / NOT DISCLOSED"):
+            self.assertIn(label, SOURCE)
+
+    def test_prompt_classifies_financial_amounts_and_disclaims_aggregation(self):
+        for label in ("order/contract value", "project cost", "capex/investment", "revenue", "profit", "debt", "penalty/claim"):
+            self.assertIn(label, SOURCE)
+        self.assertIn("Do not aggregate amounts from separate disclosures.", SOURCE)
+
+if __name__ == "__main__":
+    unittest.main()
