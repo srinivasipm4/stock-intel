@@ -26,6 +26,7 @@ MAIN_WATCHLIST_TAB = "MainWatchlist"
 VOLUME_TAB = "Volume_History"
 ALERT_LOG_TAB = "Alert_Log"
 DAILY_BATCH_LOG_TAB = "Daily_Batch_Log"
+TELEGRAM_LOG_TAB = "Telegram_Log"
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
@@ -66,6 +67,69 @@ def connect_to_spreadsheet():
 
     client = gspread.authorize(credentials)
     return client.open_by_key(SHEET_ID)
+
+
+# --------------------------------------------------
+# Best-effort Telegram output archive
+# --------------------------------------------------
+
+_TELEGRAM_LOG_WORKSHEET = None
+_TELEGRAM_LOG_HEADERS = [
+    "timestamp_ist",
+    "action",
+    "message_id",
+    "run_id",
+    "run_mode",
+    "message_text"
+]
+
+
+def log_telegram_message(action, message_id, message):
+    """Archive the exact Telegram text without affecting alert delivery."""
+    global _TELEGRAM_LOG_WORKSHEET
+
+    try:
+        if _TELEGRAM_LOG_WORKSHEET is None:
+            spreadsheet = connect_to_spreadsheet()
+            try:
+                worksheet = spreadsheet.worksheet(TELEGRAM_LOG_TAB)
+            except gspread.exceptions.WorksheetNotFound:
+                worksheet = spreadsheet.add_worksheet(
+                    title=TELEGRAM_LOG_TAB,
+                    rows=1000,
+                    cols=len(_TELEGRAM_LOG_HEADERS)
+                )
+
+            headers = worksheet.row_values(1)
+            if not headers:
+                worksheet.append_row(
+                    _TELEGRAM_LOG_HEADERS,
+                    value_input_option="RAW"
+                )
+            elif headers[:len(_TELEGRAM_LOG_HEADERS)] != _TELEGRAM_LOG_HEADERS:
+                raise RuntimeError(
+                    "Telegram_Log has an unexpected header row. "
+                    "Expected: " + ", ".join(_TELEGRAM_LOG_HEADERS)
+                )
+
+            _TELEGRAM_LOG_WORKSHEET = worksheet
+
+        _TELEGRAM_LOG_WORKSHEET.append_row(
+            [
+                datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"),
+                str(action),
+                str(message_id or ""),
+                os.getenv("GITHUB_RUN_ID", ""),
+                "daily_mainwatchlist" if DAILY_BATCH_RUN else "watchlist",
+                str(message or "")
+            ],
+            value_input_option="RAW"
+        )
+    except Exception:
+        # Telegram delivery/update already succeeded; logging is supplemental.
+        logging.exception(
+            "Could not archive Telegram output. Telegram delivery is unaffected."
+        )
 
 def get_main_watchlist_stocks(spreadsheet):
     worksheet = spreadsheet.worksheet(MAIN_WATCHLIST_TAB)
@@ -2371,7 +2435,9 @@ def send_telegram_message(message):
         raise RuntimeError("Telegram did not confirm message delivery.")
 
     sent_message = result.get("result", {})
-    return sent_message.get("message_id")
+    message_id = sent_message.get("message_id")
+    log_telegram_message("SEND", message_id, message)
+    return message_id
 
 
 def edit_telegram_message(message_id, message):
@@ -2406,6 +2472,7 @@ def edit_telegram_message(message_id, message):
             "Telegram did not confirm the alert update."
         )
 
+    log_telegram_message("EDIT", message_id, message)
     return True
 
 
