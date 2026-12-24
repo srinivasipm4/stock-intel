@@ -2154,6 +2154,13 @@ Keep the response concise.
     elif not api_key:
         logging.warning("Gemini API key is not configured")
 
+    # Provider 2: NVIDIA NIM (Super VL first, then Lightning).
+    if not test_openrouter_only:
+        result = _try_nvidia_nim_fallback(prompt)
+        if result:
+            return result
+
+
     # Provider 2: Groq
     groq_key = os.getenv("GROQ_API_KEY")
 
@@ -2232,12 +2239,6 @@ Keep the response concise.
         logging.warning(
             "Cloudflare Workers AI credentials are not configured"
         )
-
-    # Providers 2-3: evaluated NVIDIA Nemotron models, in tested order.
-    if not test_openrouter_only:
-        result = _try_nvidia_nim_fallback(prompt)
-        if result:
-            return result
 
     logging.error("All configured AI providers failed; no AI analysis was produced.")
     return (
@@ -2360,6 +2361,15 @@ Rules:
         except Exception:
             logging.exception("Gemini sentiment analysis failed")
 
+    # NVIDIA NIM is the first fallback after Gemini.
+    if not test_openrouter_only:
+        result = _try_nvidia_nim_fallback(
+            prompt, result_parser=parse_result, temperature=0, max_tokens=500
+        )
+        if result is not None:
+            return result
+
+
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key and not test_openrouter_only and not _ai_provider_is_disabled("Groq"):
         try:
@@ -2417,12 +2427,6 @@ Rules:
         except Exception:
             logging.exception("Cloudflare Workers AI sentiment analysis failed")
 
-    if not test_openrouter_only:
-        result = _try_nvidia_nim_fallback(
-            prompt, result_parser=parse_result, temperature=0, max_tokens=500
-        )
-        if result is not None:
-            return result
 
     raise RuntimeError("All sentiment-analysis providers failed.")
 
