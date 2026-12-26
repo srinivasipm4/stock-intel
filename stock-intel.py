@@ -554,9 +554,26 @@ def collect_marketaux_news(stocks):
             params=params,
             timeout=20
         )
+        logging.info(
+            "MARKETAUX_HTTP status=%s ticker_count=%s date_from=%s limit=%s "
+            "request_id=%s retry_after=%s",
+            response.status_code, len(symbols), published_after, params["limit"],
+            response.headers.get("x-request-id") or response.headers.get("x-correlation-id") or "unavailable",
+            response.headers.get("Retry-After") or "unavailable"
+        )
         response.raise_for_status()
         _news_usage_entry("Marketaux")["successes"] += 1
         payload = response.json()
+        meta = payload.get("meta") if isinstance(payload, dict) else {}
+        meta = meta if isinstance(meta, dict) else {}
+        logging.info(
+            "MARKETAUX_RESPONSE meta_found=%s meta_returned=%s data_count=%s "
+            "ticker_count=%s",
+            meta.get("found", "unavailable"),
+            meta.get("returned", "unavailable"),
+            len(payload.get("data") or []) if isinstance(payload, dict) else 0,
+            len(symbols)
+        )
         all_news = []
 
         for article in payload.get("data", []):
