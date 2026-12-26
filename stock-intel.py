@@ -1609,7 +1609,7 @@ def _safe_gemini_error_details(error):
         if secret:
             safe_text = safe_text.replace(secret, "[REDACTED]")
     safe_text = re.sub(
-        r"(?i)(AIza[0-9A-Za-z_-]{20,}|Bearer\\s+[A-Za-z0-9._~-]+)",
+        r"(?i)(AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._~-]+)",
         "[REDACTED]",
         safe_text
     )
