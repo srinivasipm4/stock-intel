@@ -108,6 +108,30 @@ class NvidiaEmptyResponseTests(unittest.TestCase):
         self.assertIn("NVIDIA NIM Super VL", DISABLED)
         self.assertIn("NVIDIA NIM Lightning", DISABLED)
 
+    def test_nemotron_requests_use_model_specific_reasoning_and_token_budgets(self):
+        provider_call = Mock(
+            side_effect=[
+                RuntimeError(
+                    "NVIDIA NIM Super VL returned empty message.content "
+                    "(finish_reason=length, reasoning_content_chars=80, "
+                    "completion_tokens=4096)."
+                ),
+                "Lightning final answer",
+            ]
+        )
+        NAMESPACE["_call_openai_compatible_provider"] = provider_call
+
+        result = NAMESPACE["_try_nvidia_nim_fallback"]("prompt", max_tokens=700)
+
+        self.assertEqual(result, "Lightning final answer")
+        self.assertEqual(provider_call.call_count, 2)
+        super_call = provider_call.call_args_list[0]
+        lightning_call = provider_call.call_args_list[1]
+        self.assertEqual(super_call.kwargs["max_tokens"], 4096)
+        self.assertEqual(super_call.kwargs["extra_payload"], {"reasoning_effort": "low"})
+        self.assertEqual(lightning_call.kwargs["max_tokens"], 4096)
+        self.assertEqual(lightning_call.kwargs["extra_payload"], {"reasoning_budget": 1024})
+
     def test_nvidia_fallback_does_not_return_reasoning_text(self):
         NAMESPACE["_call_openai_compatible_provider"] = Mock(
             side_effect=[

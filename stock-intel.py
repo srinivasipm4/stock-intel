@@ -1808,19 +1808,31 @@ def _try_nvidia_nim_fallback(prompt, result_parser=None, temperature=0.2, max_to
         logging.info("NVIDIA NIM API key is not configured; both Nemotron models skipped")
         return None
 
+    # Nemotron 3.5 spends completion tokens on internal reasoning by default.
+    # Give both models enough room for a final answer and constrain reasoning
+    # using the model-specific NVIDIA API controls.
     models = [
-        ("NVIDIA NIM Super VL", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
-        ("NVIDIA NIM Lightning", "nvidia/nemotron-3.5-lightning-30b-a3b")
+        (
+            "NVIDIA NIM Super VL",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            {"reasoning_effort": "low"}
+        ),
+        (
+            "NVIDIA NIM Lightning",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            {"reasoning_budget": 1024}
+        )
     ]
     endpoint = "https://integrate.api.nvidia.com/v1/chat/completions"
 
-    for provider_name, model_name in models:
+    for provider_name, model_name, model_options in models:
         if _ai_provider_is_disabled(provider_name):
             continue
         try:
             content = _call_openai_compatible_provider(
                 provider_name, endpoint, api_key, model_name, prompt,
-                temperature=temperature, max_tokens=max_tokens
+                temperature=temperature, max_tokens=max(max_tokens, 4096),
+                extra_payload=model_options
             )
             result = result_parser(content) if result_parser else content
             logging.info("AI analysis completed using %s (%s)", provider_name, model_name)
