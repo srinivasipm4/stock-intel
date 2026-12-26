@@ -12,7 +12,7 @@ TREE = ast.parse(SOURCE)
 HELPERS = [
     node for node in TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"analyze_stock_drop", "_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis", "_disable_ai_provider", "_ai_provider_is_disabled", "_record_ai_provider_failure", "_get_ai_error_status_code", "_get_ai_retry_after_seconds", "_call_ai_with_retries", "exchange_holiday_name"}
+    and node.name in {"analyze_stock_drop", "_xml_local_name", "_xml_element_text", "_extract_exchange_feed_items", "select_watchlist_context", "format_volume_context", "format_context_article", "format_stock_context", "_daily_article_search_text", "_daily_company_match_score", "_daily_has_sector_match", "_daily_has_market_context", "get_daily_stock_news", "is_excluded_from_news", "_exchange_issuer_conflicts", "match_news_to_stock", "calculate_volume_metrics", "collect_exchange_rss", "canonicalize_news_url", "parse_news_datetime", "update_watchlist_alert_with_analysis", "_disable_ai_provider", "_ai_provider_is_disabled", "_record_ai_provider_failure", "_get_ai_error_status_code", "_get_ai_retry_after_seconds", "_call_ai_with_retries"}
 ]
 MARKET_PATTERN_NODE = next(
     node for node in TREE.body
@@ -64,12 +64,6 @@ MARKET_HOURS_NODE = next(
     if isinstance(node, ast.FunctionDef) and node.name == "is_market_hours"
 )
 HELPERS.append(MARKET_HOURS_NODE)
-EXCHANGE_HOLIDAYS_NODE = next(
-    node for node in TREE.body
-    if isinstance(node, ast.Assign)
-    and any(isinstance(target, ast.Name) and target.id == "EXCHANGE_TRADING_HOLIDAYS" for target in node.targets)
-)
-HELPERS.append(EXCHANGE_HOLIDAYS_NODE)
 THRESHOLDS_NODE = next(
     node for node in TREE.body
     if isinstance(node, ast.Assign)
