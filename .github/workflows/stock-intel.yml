@@ -17,8 +17,10 @@ on:
           - upstox_test
           - dalal_fincrux_test
   schedule:
-    # Frequent filtered Watchlist monitoring, Monday-Friday (offset from round-minute slots)
-    - cron: "3,13,23,33,43,53 * * * 1-5"
+    # Watchlist monitoring only during 09:03-15:23 IST (03:33-09:53 UTC), Monday-Friday.
+    # Python also enforces the exchange holiday calendar as a second safeguard.
+    - cron: "33,43,53 3 * * 1-5"
+    - cron: "3,13,23,33,43,53 4-9 * * 1-5"
     # Daily MainWatchlist news and AI analysis at 17:01 IST (11:31 UTC).
     - cron: "31 11 * * *"
     # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
