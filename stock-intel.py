@@ -1753,22 +1753,47 @@ def _call_openai_compatible_provider(
         response.raise_for_status()
 
         payload = response.json()
-        result = (
-            payload.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-        )
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise RuntimeError(
+                f"{provider_name} returned no completion choices "
+                f"(response keys: {sorted(payload.keys())})."
+            )
+
+        choice = choices[0] if isinstance(choices[0], dict) else {}
+        message = choice.get("message") or {}
+        if not isinstance(message, dict):
+            message = {}
+        result = message.get("content", "")
 
         if isinstance(result, list):
-            result = "".join(
-                item.get("text", "") if isinstance(item, dict) else str(item)
-                for item in result
-            )
+            text_parts = []
+            for item in result:
+                if isinstance(item, dict):
+                    part = item.get("text", "")
+                    if part:
+                        text_parts.append(str(part))
+                elif item:
+                    text_parts.append(str(item))
+            result = "".join(text_parts)
 
         result = str(result or "").strip()
         if not result:
+            finish_reason = str(choice.get("finish_reason") or "not provided")
+            reasoning_content = message.get("reasoning_content")
+            reasoning_chars = (
+                len(reasoning_content.strip())
+                if isinstance(reasoning_content, str) else 0
+            )
+            usage = payload.get("usage") or {}
+            completion_tokens = usage.get("completion_tokens", "not provided")
             raise RuntimeError(
-                f"{provider_name} returned an empty response."
+                f"{provider_name} returned empty message.content "
+                f"(finish_reason={finish_reason}, "
+                f"reasoning_content_chars={reasoning_chars}, "
+                f"completion_tokens={completion_tokens}). "
+                "Reasoning text is diagnostic metadata, not a substitute "
+                "for the model's final answer."
             )
 
         return result
@@ -1800,8 +1825,24 @@ def _try_nvidia_nim_fallback(prompt, result_parser=None, temperature=0.2, max_to
             result = result_parser(content) if result_parser else content
             logging.info("AI analysis completed using %s (%s)", provider_name, model_name)
             return result
-        except Exception:
-            logging.exception("%s fallback failed; trying next configured provider", provider_name)
+        except Exception as error:
+            error_text = str(error)
+            if "returned empty message.content" in error_text or "returned no completion choices" in error_text:
+                _disable_ai_provider(
+                    provider_name,
+                    "invalid empty completion response; skipping this model "
+                    "for the remainder of the workflow run"
+                )
+                logging.warning(
+                    "%s returned no usable final answer (%s); model disabled "
+                    "for this run and the next Nemotron fallback will be tried.",
+                    provider_name, error_text
+                )
+            else:
+                logging.exception(
+                    "%s fallback failed; trying next configured provider",
+                    provider_name
+                )
 
     return None
 
