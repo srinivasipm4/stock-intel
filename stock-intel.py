@@ -3757,62 +3757,14 @@ def run_daily_mainwatchlist_batch():
 # Main alert engine
 # --------------------------------------------------
 
-# NSE Capital Market (equities) full-day trading holidays for 2026 and 2027.
-# Sources: NSE circulars NSE/CMTR/71775 (12-Dec-2025), NSE/CMTR/72260
-# (12-Jan-2026), and NSE/CMTR/78111 (22-Dec-2026).
-# Add each subsequent year's official NSE equity holidays before Jan 1.
-# Unknown years fail closed so a missing calendar cannot generate holiday alerts.
-EXCHANGE_TRADING_HOLIDAYS = {
-    "2026": {
-        "2026-01-15": "Maharashtra Municipal Corporation Election",
-        "2026-01-26": "Republic Day",
-        "2026-03-03": "Holi",
-        "2026-03-26": "Shri Ram Navami",
-        "2026-03-31": "Shri Mahavir Jayanti",
-        "2026-04-03": "Good Friday",
-        "2026-04-14": "Dr. B. R. Ambedkar Jayanti",
-        "2026-05-01": "Maharashtra Day",
-        "2026-05-28": "Bakri Id",
-        "2026-06-26": "Muharram",
-        "2026-09-14": "Ganesh Chaturthi",
-        "2026-10-02": "Mahatma Gandhi Jayanti",
-        "2026-10-20": "Dussehra",
-        "2026-11-10": "Diwali-Balipratipada",
-        "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
-        "2026-12-25": "Christmas",
-    },
-    "2027": {
-        "2027-01-26": "Republic Day",
-        "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)",
-        "2027-03-22": "Holi",
-        "2027-03-26": "Good Friday",
-        "2027-04-14": "Dr. B. R. Ambedkar Jayanti",
-        "2027-04-15": "Shri Ram Navami",
-        "2027-04-19": "Shri Mahavir Jayanti",
-        "2027-05-17": "Bakri Id",
-        "2027-06-16": "Muharram",
-        "2027-10-29": "Diwali Laxmi Pujan",
-    }
-}
-
-
-def exchange_holiday_name(day):
-    """Return the NSE equity holiday name, or a reason when the year is unconfigured."""
-    date_text = day.strftime("%Y-%m-%d")
-    calendar = EXCHANGE_TRADING_HOLIDAYS.get(str(day.year))
-    if calendar is None:
-        return f"holiday calendar not configured for {day.year}"
-    return calendar.get(date_text)
-
-
 def is_market_hours(now=None):
-    """Return True only on configured NSE trading days, Mon-Fri, 09:00-15:30 IST."""
+    """Return True Monday-Friday, 09:00-15:30 IST (no exchange holiday lookup)."""
     current = now or datetime.now(IST)
     if current.tzinfo is None:
         current = current.replace(tzinfo=IST)
     current = current.astimezone(IST)
 
-    if current.weekday() >= 5 or exchange_holiday_name(current.date()):
+    if current.weekday() >= 5:
         return False
 
     minutes_since_midnight = current.hour * 60 + current.minute
@@ -3823,8 +3775,8 @@ def run_watchlist_monitor():
     now_ist = datetime.now(IST)
     if not is_market_hours(now_ist):
         logging.info(
-            "Skipping frequent Watchlist monitor: outside market hours, weekend, "
-            "exchange holiday, or holiday calendar not configured. Current IST time: %s",
+            "Skipping frequent Watchlist monitor outside market hours or on weekend. "
+            "Current IST time: %s",
             now_ist.isoformat()
         )
         return
