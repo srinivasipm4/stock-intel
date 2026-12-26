@@ -45,12 +45,19 @@ class ExchangeHolidayGuardTests(unittest.TestCase):
     def test_outside_market_hours_is_blocked(self):
         self.assertFalse(NAMESPACE["is_market_hours"](self.market_time(2026, 12, 24, 15, 30)))
 
+    def test_2027_official_holiday_is_blocked(self):
+        self.assertEqual(
+            NAMESPACE["exchange_holiday_name"](date(2027, 10, 29)),
+            "Diwali Laxmi Pujan",
+        )
+        self.assertFalse(NAMESPACE["is_market_hours"](self.market_time(2027, 10, 29)))
+
     def test_unconfigured_year_fails_closed(self):
         self.assertEqual(
-            NAMESPACE["exchange_holiday_name"](date(2027, 1, 4)),
-            "holiday calendar not configured for 2027",
+            NAMESPACE["exchange_holiday_name"](date(2028, 1, 4)),
+            "holiday calendar not configured for 2028",
         )
-        self.assertFalse(NAMESPACE["is_market_hours"](self.market_time(2027, 1, 4)))
+        self.assertFalse(NAMESPACE["is_market_hours"](self.market_time(2028, 1, 4)))
 
     def test_workflow_cron_is_bounded_to_market_window(self):
         workflow = Path(".github/workflows/stock-intel.yml").read_text(encoding="utf-8")
