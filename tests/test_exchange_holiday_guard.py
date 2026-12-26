@@ -68,3 +68,5 @@ class ExchangeHolidayGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# Keep this focused regression suite in the repository-wide unittest discovery run.
