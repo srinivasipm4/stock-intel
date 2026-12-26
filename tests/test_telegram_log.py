@@ -2,7 +2,7 @@ import ast
 import logging
 import os
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -71,8 +71,8 @@ class TelegramLogTests(unittest.TestCase):
                 exceptions=SimpleNamespace(WorksheetNotFound=WorksheetNotFound)
             ),
             "datetime": datetime,
-            "IST": SimpleNamespace(),
-            "os": os,
+            "IST": timezone.utc,
+            "os": SimpleNamespace(getenv=lambda *args: ""),
             "DAILY_BATCH_RUN": False,
             "logging": logging,
         }
