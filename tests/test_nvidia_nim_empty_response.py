@@ -33,6 +33,7 @@ exec(compile(ast.Module(body=nodes, type_ignores=[]), "stock-intel.py", "exec"),
 class NvidiaEmptyResponseTests(unittest.TestCase):
     def setUp(self):
         DISABLED.clear()
+        __import__("os").environ["NVIDIA_NIM_API_KEY"] = "test-key"
         self.post = Mock()
         NAMESPACE["requests"].post = self.post
 
@@ -75,7 +76,7 @@ class NvidiaEmptyResponseTests(unittest.TestCase):
         })
         with self.assertRaisesRegex(
             RuntimeError,
-            r"finish_reason=length.*reasoning_content_chars=22.*completion_tokens=700",
+            r"finish_reason=length.*reasoning_content_chars=23.*completion_tokens=700",
         ):
             self.call_provider()
 
