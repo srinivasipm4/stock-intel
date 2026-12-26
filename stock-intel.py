@@ -3757,10 +3757,10 @@ def run_daily_mainwatchlist_batch():
 # Main alert engine
 # --------------------------------------------------
 
-# NSE Capital Market (equities) full-day trading holidays for 2026.
-# Source: NSE circular NSE/CMTR/71775 (12-Dec-2025), plus the 15-Jan-2026
-# Maharashtra municipal-election holiday shown on NSE's official holiday page.
-# Add the next calendar year's official NSE equity holidays here before Jan 1.
+# NSE Capital Market (equities) full-day trading holidays for 2026 and 2027.
+# Sources: NSE circulars NSE/CMTR/71775 (12-Dec-2025), NSE/CMTR/72260
+# (12-Jan-2026), and NSE/CMTR/78111 (22-Dec-2026).
+# Add each subsequent year's official NSE equity holidays before Jan 1.
 # Unknown years fail closed so a missing calendar cannot generate holiday alerts.
 EXCHANGE_TRADING_HOLIDAYS = {
     "2026": {
@@ -3780,6 +3780,18 @@ EXCHANGE_TRADING_HOLIDAYS = {
         "2026-11-10": "Diwali-Balipratipada",
         "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
         "2026-12-25": "Christmas",
+    },
+    "2027": {
+        "2027-01-26": "Republic Day",
+        "2027-03-10": "Id-Ul-Fitr (Ramadan Eid)",
+        "2027-03-22": "Holi",
+        "2027-03-26": "Good Friday",
+        "2027-04-14": "Dr. B. R. Ambedkar Jayanti",
+        "2027-04-15": "Shri Ram Navami",
+        "2027-04-19": "Shri Mahavir Jayanti",
+        "2027-05-17": "Bakri Id",
+        "2027-06-16": "Muharram",
+        "2027-10-29": "Diwali Laxmi Pujan",
     }
 }
 
