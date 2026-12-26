@@ -12,6 +12,7 @@ on:
           - watchlist
           - daily_mainwatchlist
           - ai_provider_test
+          - nvidia_lightning_test
           - financial_intel
           - finstack_test
           - upstox_test
@@ -28,7 +29,7 @@ on:
 
 jobs:
   monitor:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -109,6 +110,45 @@ jobs:
         with:
           name: ai-provider-diagnostic
           path: ai-provider-diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+
+  nvidia-lightning-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'nvidia_lightning_test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compile Lightning-only diagnostic
+        run: python -m py_compile nvidia-lightning-diagnostic.py stock-intel.py
+
+      - name: Run read-only NVIDIA Lightning diagnostic
+        env:
+          TELEGRAM_BOT_TOKEN: "diagnostic-disabled"
+          TELEGRAM_CHAT_ID: "diagnostic-disabled"
+          ALERT_API_SECRET: "diagnostic-disabled"
+          ALERT_WEB_APP_URL: "https://example.invalid"
+          GOOGLE_SERVICE_ACCOUNT_JSON: "{}"
+          NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
+        run: python nvidia-lightning-diagnostic.py
+
+      - name: Upload Lightning diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvidia-lightning-diagnostic
+          path: nvidia-lightning-diagnostic.json
           if-no-files-found: ignore
           retention-days: 14
 
