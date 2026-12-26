@@ -1,0 +1,40 @@
+name: Gemini one-call diagnostic
+
+on:
+  push:
+    branches:
+      - diagnostic/gemini-one-call-smoke
+
+permissions:
+  contents: read
+
+jobs:
+  gemini-one-call:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run one read-only Gemini request
+        env:
+          TELEGRAM_BOT_TOKEN: "diagnostic-disabled"
+          TELEGRAM_CHAT_ID: "diagnostic-disabled"
+          GOOGLE_SERVICE_ACCOUNT_JSON: "{}"
+          ALERT_API_SECRET: "diagnostic-disabled"
+          ALERT_WEB_APP_URL: "https://example.invalid"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python gemini-smoke-diagnostic.py
+      - name: Upload Gemini diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-smoke-diagnostic
+          path: gemini-smoke-diagnostic.json
+          if-no-files-found: ignore
+          retention-days: 7
