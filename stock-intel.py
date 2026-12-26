@@ -1571,6 +1571,51 @@ def _ai_provider_is_disabled(provider_name):
     return False
 
 
+def _safe_gemini_error_details(error):
+    """Extract structured API error/quota metadata without logging credentials."""
+    details = {}
+    for attribute in ("code", "status", "message", "details", "errors",
+                      "response_json", "body"):
+        value = getattr(error, attribute, None)
+        if value is not None and not callable(value):
+            details[attribute] = value
+
+    response = getattr(error, "response", None)
+    if response is not None:
+        for attribute in ("status_code",):
+            value = getattr(response, attribute, None)
+            if value is not None:
+                details[attribute] = value
+        headers = getattr(response, "headers", None) or {}
+        safe_headers = {
+            key: headers[key] for key in headers
+            if str(key).lower() in (
+                "retry-after", "x-request-id", "x-goog-request-id"
+            )
+        }
+        if safe_headers:
+            details["response_headers"] = safe_headers
+        body = getattr(response, "text", None)
+        if body:
+            try:
+                details["response_body"] = json.loads(body)
+            except (TypeError, ValueError):
+                details["response_body"] = str(body)[:6000]
+
+    # Remove any configured API key and common bearer/API-key patterns.
+    safe_text = json.dumps(details, ensure_ascii=False, default=str)
+    for secret_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        secret = os.getenv(secret_name, "")
+        if secret:
+            safe_text = safe_text.replace(secret, "[REDACTED]")
+    safe_text = re.sub(
+        r"(?i)(AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._~-]+)",
+        "[REDACTED]",
+        safe_text
+    )
+    return safe_text[:6000]
+
+
 def _record_ai_provider_failure(provider_name, error):
     stats = _ai_provider_usage_entry(provider_name)
     stats["failures"] += 1
@@ -1586,6 +1631,13 @@ def _record_ai_provider_failure(provider_name, error):
     )
     if rate_limited:
         stats["rate_limited"] += 1
+
+    if provider_name == "Gemini":
+        logging.error(
+            "GEMINI_API_ERROR status=%s exception_type=%s structured_details=%s",
+            status_code or "unknown", type(error).__name__,
+            _safe_gemini_error_details(error)
+        )
 
     if (
         rate_limited
