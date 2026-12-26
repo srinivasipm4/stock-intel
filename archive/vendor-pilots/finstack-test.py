@@ -1,6 +1,7 @@
-"""Archived read-only Finstack pilot for Adani Ports.
+"""Read-only Finstack pilot for Adani Ports.
 
-Retained for historical research; not part of production monitoring or CI.
+Fetches a small sample of financial datasets and prints diagnostics to the
+GitHub Actions log. Does not access Google Sheets or change project data.
 """
 import json
 import logging
