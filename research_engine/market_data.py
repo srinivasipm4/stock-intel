@@ -68,7 +68,7 @@ def normalize_bhavcopy_row(row: dict, exchange: str, source_name: str = "") -> d
         symbol, scrip_code, segment = raw_symbol, raw_scrip or raw_symbol, "EQUITY"
     else:
         symbol, scrip_code = raw_symbol.upper(), ""
-        segment = "SME" if raw_series in {"SM", "ST", "MT"} else "EQUITY"
+        segment = "SME" if raw_series == "SM" else "EQUITY"
     return {
         "exchange": ex,
         "segment": segment,
@@ -105,6 +105,9 @@ def validate_eod_row(record: dict) -> tuple[bool, list[str]]:
     if record.get("delivery_qty") is not None and record.get("volume") is not None:
         if record["delivery_qty"] > record["volume"]:
             errors.append("delivery_exceeds_traded_volume")
+    if record.get("delivery_pct") is not None:
+        if not 0 <= record["delivery_pct"] <= 100:
+            errors.append("delivery_pct_out_of_range")
     return not errors, errors
 
 
@@ -148,3 +151,36 @@ def select_security_records(records: Iterable[dict], key: SecurityKey) -> dict:
         "ambiguous_dates": duplicates,
         "candidate_count": len(candidates),
     }
+
+
+
+def _security_day_key(row: dict) -> tuple:
+    identity = row.get("scrip_code") if row.get("exchange") == "BSE" else row.get("symbol")
+    return (row.get("exchange"), identity, row.get("isin"), row.get("trade_date"))
+
+
+def enrich_with_delivery(bhavcopy_rows: list[dict], delivery_rows: list[dict]) -> dict:
+    """Join separate delivery files without guessing ambiguous security rows."""
+    index = {}
+    for row in delivery_rows:
+        index.setdefault(_security_day_key(row), []).append(row)
+    output, missing, ambiguous = [], [], []
+    for original in bhavcopy_rows:
+        key = _security_day_key(original)
+        candidates = index.get(key, [])
+        record = dict(original)
+        if len(candidates) == 1:
+            delivery = candidates[0]
+            record["delivery_qty"] = delivery.get("delivery_qty")
+            record["delivery_pct"] = delivery.get("delivery_pct")
+            if record.get("delivery_pct") is None and record.get("volume") and record.get("delivery_qty") is not None:
+                record["delivery_pct"] = 100.0 * record["delivery_qty"] / record["volume"]
+            record["delivery_status"] = "matched"
+        elif len(candidates) > 1:
+            ambiguous.append({"key": key, "count": len(candidates)})
+            record["delivery_status"] = "ambiguous"
+        else:
+            missing.append(key)
+            record["delivery_status"] = "not_available"
+        output.append(record)
+    return {"rows": output, "missing": missing, "ambiguous": ambiguous}
