@@ -93,7 +93,7 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
         quarter = int(match.group(5))
         month = {1: 3, 2: 6, 3: 9, 4: 12}[quarter]
         day = {1: 31, 2: 30, 3: 30, 4: 31}[quarter]
-        return date(year, month, day).isoformat()"
+        return date(year, month, day).isoformat()
     match = re.fullmatch(r"FY\s*[- ]?\s*(\d{2,4})", text, re.I)
     if match:
         if exclude_fiscal_year_labels:
