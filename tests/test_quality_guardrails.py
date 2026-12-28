@@ -10,7 +10,8 @@ SOURCE = Path("stock-intel.py").read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
 FUNCTION_NAMES = {
     "parse_percentage", "audit_mainwatchlist_rows",
-    "has_new_weekly_decline_crossing", "_normalise_daily_log_date",
+    "has_new_weekly_decline_crossing", "should_retry_mainwatchlist_priority",
+    "_normalise_daily_log_date",
     "_news_usage_entry", "_news_provider_is_disabled",
     "_record_news_provider_failure", "_get_ai_error_status_code",
 }
@@ -120,3 +121,21 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         body = SOURCE[start:end]
         self.assertNotIn("analyze_news_sentiment(", body)
         self.assertIn("record_news_article(article)", body)
+
+class MainWatchlistPriorityRetryTests(unittest.TestCase):
+    def test_ai_failure_retries_priority_event_within_seven_days(self):
+        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-24"}
+        self.assertTrue(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-25"))
+
+    def test_analysis_saved_but_alert_not_sent_retries_priority_event(self):
+        prior = {"priority": "PRIORITY", "status": "ANALYSED", "runDate": "2026-12-24"}
+        self.assertTrue(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-26"))
+
+    def test_confirmed_or_uncertain_delivery_is_not_retried(self):
+        for status in ("TELEGRAM_SENT", "ALERT_PENDING"):
+            prior = {"priority": "PRIORITY", "status": status, "runDate": "2026-12-24"}
+            self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-25"))
+
+    def test_priority_retry_expires_after_seven_days(self):
+        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-10"}
+        self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-18"))

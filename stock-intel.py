@@ -3695,6 +3695,27 @@ def has_new_weekly_decline_crossing(current_change, previous_change, previous_da
     return not (0 <= age_days <= int(lookback_days) and previous <= float(threshold))
 
 
+def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days=7):
+    """Retry an unfinished priority event within its original seven-day window."""
+    previous_record = previous_record or {}
+    if str(previous_record.get("priority", "")).strip().upper() != "PRIORITY":
+        return False
+    if str(previous_record.get("status", "")).strip().upper() not in {"ERROR", "ANALYSED"}:
+        return False
+    previous_day = _normalise_daily_log_date(previous_record.get("runDate"))
+    current_day = _normalise_daily_log_date(run_date)
+    if not previous_day or not current_day:
+        return False
+    try:
+        age_days = (
+            datetime.strptime(current_day, "%Y-%m-%d").date()
+            - datetime.strptime(previous_day, "%Y-%m-%d").date()
+        ).days
+    except ValueError:
+        return False
+    return 0 < age_days <= int(lookback_days)
+
+
 def run_daily_mainwatchlist_batch():
     """Update every MainWatchlist stock daily; Telegram only on a -20% weekly crossing."""
 
@@ -3730,13 +3751,19 @@ def run_daily_mainwatchlist_batch():
     for stock in stocks:
         code = str(stock.get("CODE", "")).strip()
         previous = previous_by_code.get(code, {})
-        stock["_fresh_weekly_crossing"] = has_new_weekly_decline_crossing(
+        fresh_crossing = has_new_weekly_decline_crossing(
             stock.get("Weekly % Change"),
             previous.get("weeklyChange"),
             previous.get("runDate"),
             run_date,
             threshold=-20.0,
             lookback_days=7
+        )
+        # An AI/logging failure or an unsent alert is unfinished work, not a
+        # second crossing. Retry it within the same seven-day event window.
+        stock["_fresh_weekly_crossing"] = (
+            fresh_crossing
+            or should_retry_mainwatchlist_priority(previous, run_date)
         )
         if stock["_fresh_weekly_crossing"]:
             fresh_crossing_count += 1
