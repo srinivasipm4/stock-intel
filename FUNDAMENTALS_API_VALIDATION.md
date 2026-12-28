@@ -42,11 +42,14 @@ Official documentation:
 - HTTP status and JSON envelope.
 - Returned NSE symbol and served statement basis.
 - Presence and shape of financial sections.
-- Available quarterly periods and overlap between providers. Only Fincrux quarterly_results and quarterly shareholding are used for quarterly alignment; P&L, balance-sheet, cash-flow and ratio periods are reported separately until their cadence is confirmed. Annual shareholding dates are also excluded from quarterly overlap.
-- Freshness fields where supplied.
+- Available quarterly periods and overlap between providers. Fincrux period discovery walks nested arrays and objects, including periods beside or inside nested financials objects/arrays, and normalises ISO dates, month/year labels and quarter labels. Only Fincrux quarterly_results and quarterly shareholding are used for quarterly alignment; P&L, balance-sheet, cash-flow and ratio periods are reported separately until their cadence is confirmed. Annual shareholding dates are also excluded from quarterly overlap.
+- A strict Fincrux PASS requires the expected issuer and basis, valid section schemas, non-empty financial rows, at least one extractable reporting period, and at least one extractable quarterly_results period. Non-empty arrays with zero reporting periods are a validation failure, not a PASS.
+- DalalOS freshness is separated into reporting date (as_of), cache refresh time (cached_at), cache age (data_age_seconds), stale flag, reason codes/text, filing date, source-check status and newer-filing indication. An old reporting period is not automatically a stale API cache.
 - Explicit rate-limit, authentication, plan-limit, no-data, and schema outcomes.
 
-Numeric financial values are deliberately not compared yet. DalalOS and Fincrux use different response structures, and values must first be mapped by exact line item, period, currency, units, and consolidated/standalone basis. A successful HTTP 200 alone is not an accuracy pass.
+Numeric financial values must not be compared until exact line items, reporting periods, currency, scale/units, statement basis, and flow-vs-stock semantics are mapped. In particular, revenue from operations must not be compared with total income, and balance-sheet point-in-time values must not be compared with quarterly flows. The current pilot does not claim a numeric accuracy pass without those checks. A successful HTTP 200 alone is not an accuracy pass.
+
+Important evidence limitation: the nested-array example currently covered by tests is a synthetic fixture (array[].financials...), not a captured live Fincrux response. No live Fincrux or DalalOS response was available in this validation session. The next live run must preserve only sanitized schema metadata and selected numeric reconciliation values; never publish API keys or unrestricted raw responses.
 
 ## Safety
 
