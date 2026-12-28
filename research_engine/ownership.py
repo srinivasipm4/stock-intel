@@ -10,7 +10,7 @@ def local_name(tag: str) -> str:
 
 
 def _normal(value: str) -> str:
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\\1 \\2", str(value or ""))
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(value or ""))
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
