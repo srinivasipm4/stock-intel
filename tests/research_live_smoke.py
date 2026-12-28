@@ -178,9 +178,17 @@ def run(start: date, lookback: int) -> dict:
         latest = index.get("latest")
         if not latest:
             raise RuntimeError("NSE shareholding API returned no RELIANCE XBRL filing")
-        expected_isin = str((latest.get("raw_metadata") or {}).get("isin") or "").strip()
+        raw_metadata = latest.get("raw_metadata") or {}
+        expected_isin = str(raw_metadata.get("isin") or raw_metadata.get("ISIN") or "").strip()
         if not expected_isin:
-            raise RuntimeError("Latest RELIANCE filing metadata omitted its ISIN")
+            expected_isin = next((
+                str(row.get("isin") or "").strip()
+                for row in master_rows
+                if row.get("symbol") == "RELIANCE" and row.get("segment") == "EQUITY"
+                and row.get("isin")
+            ), "")
+        if not expected_isin:
+            raise RuntimeError("No RELIANCE ISIN found in filing metadata or dated MII security master")
         xbrl_payload = download_shareholding_xbrl(latest, session=session)
         parsed = extract_shareholding_xbrl(xbrl_payload, {expected_isin})
         if not parsed["identity_valid"] or not parsed["facts"]:
@@ -203,7 +211,7 @@ def run(start: date, lookback: int) -> dict:
             session.close()
 
     try:
-        nav_payload = fetch_public_csv("https://www.amfiindia.com/spages/NAVAll.txt")
+        nav_payload = fetch_public_csv("https://portal.amfiindia.com/spages/NAVAll.txt")
         nav = parse_amfi_nav_text(nav_payload)
         if nav["row_count"] == 0:
             raise RuntimeError("AMFI NAV export contained no parseable scheme rows")
