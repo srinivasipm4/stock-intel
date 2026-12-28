@@ -53,3 +53,18 @@ Numeric financial values are deliberately not compared yet. DalalOS and Fincrux 
 - No automatic retry, backoff, or force-refresh.
 - No full raw provider payload or API key is written to the report.
 - No production code, Sheets, Telegram, or monitoring schedule is changed.
+
+
+## Local quota ledger, cache and circuit breaker (isolated pilot)
+
+The one-shot runner now uses `provider_quota.py` with a local SQLite ledger.
+
+- DalalOS usage is tracked by calendar month in Asia/Kolkata; Fincrux usage is tracked by IST calendar day.
+- Each network request reserves one unit before it is sent. DalalOS actual credit usage is reconciled when the response includes `X-DalalOS-Credits-Charged`; if absent, the one-unit reservation remains as a conservative estimate.
+- Successful API envelopes are cached for six hours using a credential-free request identity (provider, endpoint, symbol and non-secret parameters). Cache hits do not consume quota.
+- HTTP 401, 402, 403 and 429 open the provider circuit for the current quota window. No retry is performed. Other HTTP failures are recorded without retry; they do not automatically open the quota circuit.
+- The default local database is `.stock_intel_provider_quota.sqlite3`. Set `PROVIDER_LEDGER_PATH` to a durable private path when running locally. GitHub-hosted workflow runners are ephemeral; their local SQLite file does not persist across separate workflow runs.
+- The ledger never stores API keys or credential-bearing URLs. Do not upload the SQLite database or raw provider responses as public artifacts.
+- The current hard caps are DalalOS 500 credits/month and Fincrux 5 requests/day. The planned operating targets (300/month and 3/day respectively) remain policy targets; the hard-cap reserve is not automatically assigned to routine use.
+
+Tests cover IST quota windows, atomic cap enforcement, charge reconciliation, cache expiry/keying, and no-retry circuit-breaker behaviour. The API runner tests additionally verify cache reuse and that a second request is skipped after HTTP 429.
