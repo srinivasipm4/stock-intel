@@ -123,7 +123,10 @@ sector, industry and basic industry. Its July 2023 guide describes 12 macro
 sectors, 22 sectors, 59 industries and 197 basic industries. Company assignment
 is based primarily on audited consolidated annual-report revenue; multi-line
 businesses are classified by segment-revenue contribution. The public guide is
-a taxonomy, not a complete free company-wise mapping file.
+a taxonomy, not a complete free company-wise mapping file. NSE Indices states
+that it retains proprietary rights in the classification material and asks
+users to obtain prior consent for commercial use. Do not redistribute the
+taxonomy or use it commercially without permission.
 
 Do not label the workbook's existing custom Sector/Industry values as official
 NSE/BSE classifications without issuer-level evidence. For any manually
