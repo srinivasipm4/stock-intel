@@ -264,6 +264,15 @@ def run(start: date, lookback: int) -> dict:
                 )}
                 for fact in parsed["facts"] if fact.get("is_percentage_concept_candidate")
             ][:5],
+            "sample_unclassified_percentage_facts": [
+                {key: fact.get(key) for key in (
+                    "concept", "raw_value", "context_ref", "period", "unit_ref",
+                    "unit", "dimensions",
+                )}
+                for fact in parsed["facts"]
+                if fact.get("is_percentage_concept_candidate")
+                and fact.get("shareholder_group_candidate") == "unclassified"
+            ][:10],
             "eligible_for_ownership_scoring": parsed["eligible_for_ownership_scoring"],
             "scoring_blockers": parsed["scoring_blockers"],
             "xml_preview": xbrl_payload[:500].decode("utf-8", errors="replace"),
