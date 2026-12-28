@@ -15,6 +15,7 @@ from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
 from research_engine.price_metrics import calculate_price_metrics
 from research_engine.backtest import evaluate_point_in_time_signals
+from research_engine.corporate_actions import adjust_price_history_for_corporate_actions
 
 
 class SecurityIdentityTests(unittest.TestCase):
@@ -460,7 +461,7 @@ class PriceMetricTests(unittest.TestCase):
         self.assertIsNotNone(result["sma20"])
         self.assertIsNotNone(result["sma50"])
         self.assertEqual(result["delivery_pct_latest"], 35)
-        self.assertEqual(result["52w_status"], "REQUIRES_200_PLUS_SPLIT_ADJUSTED_SESSIONS")
+        self.assertEqual(result["52w_status"], "REQUIRES_252_SPLIT_BONUS_ADJUSTED_SESSIONS")
 
     def test_raw_prices_are_flagged_for_corporate_action_adjustment(self):
         rows = [{"trade_date": "2026-12-24", "close": 100, "volume": 10}]
@@ -502,44 +503,111 @@ class BacktestTests(unittest.TestCase):
         result = evaluate_point_in_time_signals([], {})
         self.assertEqual(result["status"], "BLOCKED_SURVIVORSHIP_BIAS")
 
-    def test_rejects_lookahead_and_evaluates_adjusted_forward_return(self):
+    def test_entry_is_first_session_after_signal_not_same_day_close(self):
         history = {"NSE:ABC": [
             {"trade_date": "2026-01-01", "adjusted_close": 100},
             {"trade_date": "2026-01-02", "adjusted_close": 120},
             {"trade_date": "2026-01-03", "adjusted_close": 200},
         ]}
-        signals = [
-            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01",
-             "data_available_at": "2026-01-02", "score": 90},
-            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01",
-             "data_available_at": "2026-01-01", "score": 90},
-        ]
+        signals = [{
+            "stock_code": "NSE:ABC",
+            "signal_timestamp_utc": "2026-01-01T10:00:00+00:00",
+            "data_available_at_utc": "2026-01-01T09:59:00+00:00",
+            "score": 90,
+        }]
         result = evaluate_point_in_time_signals(
             signals, history, holding_sessions=2,
             historical_universe_includes_delisted=True
         )
-        self.assertEqual(len(result["rejected"]), 1)
         self.assertEqual(result["evaluated"], 1)
-        self.assertTrue(result["outcomes"][0]["multibagger_2x"])
+        self.assertEqual(result["outcomes"][0]["entry_date"], "2026-01-02")
+        self.assertEqual(result["outcomes"][0]["exit_date"], "2026-01-03")
+        self.assertAlmostEqual(result["outcomes"][0]["forward_return"], 200 / 120 - 1)
 
-    def test_backtest_rejects_missing_availability_timestamp_and_duplicate_sessions(self):
+    def test_rejects_lookahead_missing_and_naive_timestamps(self):
         history = {"NSE:ABC": [
-            {"trade_date": "2026-01-01", "adjusted_close": 100},
-            {"trade_date": "2026-01-02", "adjusted_close": 110},
-            {"trade_date": "2026-01-02", "adjusted_close": 111},
+            {"trade_date": "2026-01-02", "adjusted_close": 120},
+            {"trade_date": "2026-01-03", "adjusted_close": 200},
         ]}
         signals = [
-            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01"},
-            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01",
-             "data_available_at": "2026-01-01"},
+            {"stock_code": "NSE:ABC", "signal_timestamp_utc": "2026-01-01T10:00:00+00:00",
+             "data_available_at_utc": "2026-01-01T10:01:00+00:00"},
+            {"stock_code": "NSE:ABC", "signal_timestamp_utc": "2026-01-01T10:00:00",
+             "data_available_at_utc": "2026-01-01T09:00:00+00:00"},
+            {"stock_code": "NSE:ABC", "signal_timestamp_utc": "2026-01-01T10:00:00+00:00"},
         ]
         result = evaluate_point_in_time_signals(
             signals, history, holding_sessions=1,
             historical_universe_includes_delisted=True
         )
-        reasons = {item["reason"] for item in result["rejected"]}
-        self.assertIn("missing_data_availability_timestamp", reasons)
-        self.assertIn("duplicate_price_sessions", reasons)
+        reasons = [item["reason"] for item in result["rejected"]]
+        self.assertIn("lookahead_data", reasons)
+        self.assertIn("naive_signal_timestamp_utc", reasons)
+        self.assertIn("missing_data_available_at_utc", reasons)
+
+    def test_rejects_duplicate_price_sessions_and_censors_short_history(self):
+        duplicate_history = {"NSE:ABC": [
+            {"trade_date": "2026-01-02", "adjusted_close": 120},
+            {"trade_date": "2026-01-02", "adjusted_close": 121},
+        ]}
+        signal = [{
+            "stock_code": "NSE:ABC",
+            "signal_timestamp_utc": "2026-01-01T10:00:00+00:00",
+            "data_available_at_utc": "2026-01-01T09:00:00+00:00",
+        }]
+        duplicate = evaluate_point_in_time_signals(
+            signal, duplicate_history, holding_sessions=1,
+            historical_universe_includes_delisted=True
+        )
+        self.assertEqual(duplicate["rejected"][0]["reason"], "duplicate_price_sessions")
+        short = evaluate_point_in_time_signals(
+            signal, {"NSE:ABC": [{"trade_date": "2026-01-02", "adjusted_close": 120}]},
+            holding_sessions=2, historical_universe_includes_delisted=True
+        )
+        self.assertEqual(short["censored"][0]["reason"], "insufficient_forward_history")
+
+
+class CorporateActionTests(unittest.TestCase):
+    def test_one_for_five_subdivision_adjusts_pre_ex_date_prices(self):
+        records = [
+            {"trade_date": "2026-11-05", "close": 900, "open": 910, "high": 920, "low": 890},
+            {"trade_date": "2026-11-06", "close": 180, "open": 181, "high": 184, "low": 178},
+        ]
+        actions = [{
+            "action_id": "ORIANA_5_TO_1", "action_type": "subdivision",
+            "ex_date": "2026-11-06", "old_shares": 1, "new_shares": 5,
+            "source_url": "https://www.nseindia.com/filing.pdf",
+        }]
+        result = adjust_price_history_for_corporate_actions(records, actions)
+        self.assertAlmostEqual(result["rows"][0]["adjusted_close"], 180)
+        self.assertAlmostEqual(result["rows"][0]["adjusted_open"], 182)
+        self.assertAlmostEqual(result["rows"][1]["adjusted_close"], 180)
+        self.assertEqual(result["rows"][1]["adjustment_factor"], 1.0)
+
+    def test_one_for_one_bonus_factor(self):
+        result = adjust_price_history_for_corporate_actions(
+            [{"trade_date": "2026-01-01", "close": 200}],
+            [{"action_type": "bonus", "ex_date": "2026-01-02",
+              "existing_shares": 1, "bonus_shares": 1,
+              "source_url": "https://www.nseindia.com/bonus.pdf"}]
+        )
+        self.assertEqual(result["rows"][0]["adjusted_close"], 100)
+
+    def test_cash_dividend_is_explicitly_excluded_from_price_adjustments(self):
+        result = adjust_price_history_for_corporate_actions(
+            [{"trade_date": "2026-01-01", "close": 100}],
+            [{"action_type": "dividend", "ex_date": "2026-01-02",
+              "cash_amount": 5, "source_url": "https://www.nseindia.com/dividend.pdf"}]
+        )
+        self.assertEqual(result["rows"][0]["adjusted_close"], 100)
+        self.assertEqual(len(result["excluded_actions"]), 1)
+
+    def test_split_requires_source_ratio_and_ex_date(self):
+        with self.assertRaises(ValueError):
+            adjust_price_history_for_corporate_actions(
+                [{"trade_date": "2026-01-01", "close": 100}],
+                [{"action_type": "split", "old_shares": 1, "new_shares": 5}]
+            )
 
 
 class NSEReportResolverTests(unittest.TestCase):
