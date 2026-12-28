@@ -108,7 +108,7 @@ def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str,
             "score": signal.get("score"),
             "forward_return": ratio - 1,
             "multibagger_2x": ratio >= 2.0,
-            "return_type": "split_bonus_adjusted_price_return_excludes_cash_dividends",
+            "return_type": "split_bonus_dividend_rights_price_adjusted_not_dividend_reinvested_total_return",
         })
 
     returns = [item["forward_return"] for item in results]
