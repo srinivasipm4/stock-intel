@@ -4,8 +4,16 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import re
 from datetime import date, datetime, timezone
 from dateutil import parser as date_parser
+
+
+ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
+
+
+def is_valid_isin(value: str) -> bool:
+    return bool(ISIN_RE.fullmatch(str(value or "").strip().upper()))
 
 
 def _first(row, names):
@@ -55,7 +63,9 @@ def parse_security_master_csv(payload: bytes, exchange: str,
         symbol = _first(row, ("TckrSymb", "TCKR_SYMB", "SYMBOL", "Symbol", "SC_NAME", "SecurityName")).upper()
         code = _first(row, ("FinInstrmId", "SC_CODE", "SCRIP_CD", "SecurityCode", "ScripCode"))
         series = _first(row, ("SctySrs", "SCTY_SRS", "SERIES", "Series")).upper()
-        isin = _first(row, ("ISIN", "ISIN_CODE", "ISINCode")).upper()
+        isin_raw = _first(row, ("ISIN", "ISIN_CODE", "ISINCode")).upper()
+        isin_valid = is_valid_isin(isin_raw)
+        isin = isin_raw if isin_valid else ""
         start = _parse_date(_first(row, (
             "FinInstrmActlStartDt", "SctyActlStartDt", "TradgStartDt",
             "ListgDt", "ListingDate", "ListDt", "EffectiveFrom",
@@ -68,6 +78,7 @@ def parse_security_master_csv(payload: bytes, exchange: str,
         output.append({
             "exchange": exchange.upper(), "symbol": symbol, "scrip_code": code,
             "series": series, "segment": segment, "isin": isin,
+            "isin_raw": isin_raw, "isin_valid": isin_valid,
             "effective_from": start, "effective_to": end,
             "observed_on": as_of_date,
             "is_deleted": _first(row, ("DelFlg", "DeleteFlag")).upper() == "Y",
@@ -97,17 +108,20 @@ def reconcile_watchlist_security(row: dict, master_rows: list[dict]) -> dict:
                 "security": None, "candidate_count": 0}
 
     # NSE may publish SM and ST rows with separate instrument IDs for one
-    # ISIN. Treat the ISIN as the NSE security identity and retain series/IDs
-    # as metadata. BSE identities remain tied to their numeric scrip code.
-    # Rows without an ISIN remain distinct and fail closed.
+    # ISIN. Treat a valid ISIN as the NSE identity and retain series/IDs as
+    # metadata. BSE identities remain tied to their numeric scrip code.
     identities = {}
+    invalid_nse_isin_rows = []
     for item in matches:
         isin = str(item.get("isin") or "").strip().upper()
         code = str(item.get("scrip_code") or "").strip().lstrip("0")
-        if not isin:
-            identity_key = ("unverified", len(identities), str(item.get("series") or ""))
+        if key.exchange == "NSE" and not is_valid_isin(isin):
+            invalid_nse_isin_rows.append(item)
+            continue
+        if key.exchange == "NSE":
+            identity_key = (isin, "")
         else:
-            identity_key = (isin, "" if key.exchange == "NSE" else code)
+            identity_key = (isin, code)
         if identity_key not in identities:
             identities[identity_key] = dict(item)
             identities[identity_key]["series_variants"] = []
@@ -118,6 +132,13 @@ def reconcile_watchlist_security(row: dict, master_rows: list[dict]) -> dict:
         if code and code not in identities[identity_key]["instrument_id_variants"]:
             identities[identity_key]["instrument_id_variants"].append(code)
 
+    if invalid_nse_isin_rows:
+        return {
+            "status": "unverified" if not identities else "ambiguous",
+            "watchlist_code": row.get("CODE"), "security": None,
+            "candidate_count": len(identities) + len(invalid_nse_isin_rows),
+            "reason": "NSE master contains rows without a valid ISIN",
+        }
     if len(identities) == 1:
         security = next(iter(identities.values()))
         security["series_variants"].sort()
