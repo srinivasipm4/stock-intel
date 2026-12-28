@@ -142,9 +142,18 @@ def fetch_data_gov_in_resource(resource_url: str, api_key: str, *,
         headers={"User-Agent": "StockIntelResearch/0.1"},
         allow_redirects=False,
     )
-    response.raise_for_status()
-    validate_public_data_url(response.url)
-    payload = response.json()
+    if 300 <= getattr(response, "status_code", 200) < 400:
+        location = response.headers.get("Location")
+        response.close()
+        if location:
+            validate_public_data_url(urljoin(resource_url, location))
+        raise ValueError("data.gov.in API redirect is not followed; use its canonical resource URL")
+    try:
+        response.raise_for_status()
+        validate_public_data_url(response.url)
+        payload = response.json()
+    finally:
+        response.close()
     if not isinstance(payload, dict) or not isinstance(payload.get("records", []), list):
         raise ValueError("Unexpected data.gov.in response schema")
     return {
