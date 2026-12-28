@@ -131,6 +131,10 @@ def audit_watchlist_eod(watchlist_rows: list[dict], eod_records: list[dict]) -> 
     })
     mixed_trade_dates = len(trade_dates) > 1
     incomplete = any(statuses[k] for k in ("missing", "ambiguous", "invalid", "duplicate")) or mixed_trade_dates
+    trade_dates = sorted({
+        item["trade_date"] for item in statuses["matched"] if item.get("trade_date")
+    })
+    mixed_trade_dates = len(trade_dates) > 1
     return {
         "unique_security_count": len(seen),
         "rows_seen": len(watchlist_rows or []),
