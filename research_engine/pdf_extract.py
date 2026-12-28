@@ -26,12 +26,14 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
         for index in range(scanned):
             page = document[index]
             textpage = page.get_textpage()
-            text = textpage.get_text_range()
-            for key, pattern in STATEMENT_PATTERNS.items():
-                if pattern.search(text):
-                    found[key].append(index + 1)
-            textpage.close()
-            page.close()
+            try:
+                text = textpage.get_text_range()
+                for key, pattern in STATEMENT_PATTERNS.items():
+                    if pattern.search(text):
+                        found[key].append(index + 1)
+            finally:
+                textpage.close()
+                page.close()
     finally:
         document.close()
     return {"page_count_scanned": scanned, "matches": found}
