@@ -47,65 +47,63 @@ def _percentage_ratio(numerator, denominator):
     return percentage if 0 <= percentage <= 100 else None
 
 
-def calculate_financial_metrics(current: Mapping, previous: Mapping | None = None) -> dict:
-    """Calculate only ratios whose inputs and reporting periods are supplied."""
-    previous = previous or {}
-    revenue_growth = None
-    pat_growth = None
-    if previous:
-        revenue_growth = _growth(current.get("revenue"), previous.get("revenue"))
-        pat_growth = _growth(current.get("pat"), previous.get("pat"))
+def calculate_financial_metrics(
+    revenue: float,
+    pat: float,
+    average_equity: float,
+    ebit: float,
+    capital_employed: float,
+    operating_cash_flow: float,
+    total_debt: float,
+    total_equity: float,
+    promoter_pledge_pct: float | None = None,
+    *,
+    pat_attributable_to_owners: float | None = None,
+    previous_revenue: float | None = None,
+    previous_pat: float | None = None,
+    ebitda: float | None = None,
+    average_total_assets: float | None = None,
+    current_assets: float | None = None,
+    current_liabilities: float | None = None,
+    finance_costs: float | None = None,
+    capital_expenditure: float | None = None,
+) -> dict:
+    """Calculate deterministic ratios from same-basis, same-unit financial facts.
+
+    Monetary inputs must use one consistent unit (for example INR crore).
+    average_equity should be average equity attributable to owners when
+    pat_attributable_to_owners is supplied; otherwise ROE is group PAT over
+    average total equity. capital_employed is average capital employed.
+    capital_expenditure is supplied as a positive magnitude.
+    """
+    roe_numerator = pat_attributable_to_owners if pat_attributable_to_owners is not None else pat
     return {
-        "revenue_growth": revenue_growth,
-        "pat_growth": pat_growth,
-        "roe": safe_ratio(current.get("pat"), current.get("average_equity")),
-        "roce": safe_ratio(current.get("ebit"), current.get("capital_employed")),
-        "operating_cash_to_pat": safe_ratio(current.get("operating_cash_flow"), current.get("pat")),
-        "debt_to_equity": safe_ratio(current.get("total_debt"), current.get("total_equity")),
-        "promoter_pledge_pct": _percentage_ratio(current.get("pledged_promoter_shares"), current.get("promoter_shares")),
-    }
-
-
-SECTOR_METRIC_REQUIREMENTS = {
-    "banks": ("ROA", "NIM", "cost_to_income", "GNPA", "NNPA", "slippages", "credit_cost", "CET1", "CRAR", "deposit_growth", "advances_growth"),
-    "nbfcs": ("ROA", "ROE", "NIM_or_NTM", "GNPA_or_stage3", "credit_cost", "provision_coverage", "CRAR", "debt_equity", "gearing"),
-    "non_financial": ("revenue_growth", "EBITDA_margin", "ROCE", "operating_cash_flow", "cash_conversion", "debt_equity", "working_capital_days"),
-}
-
-
-def score_opportunity(component_scores: Mapping[str, float | None],
-                      weights: Mapping[str, float] | None = None) -> dict:
-    """Reweight available validated component scores only when coverage is adequate."""
-    weights = dict(weights or OPPORTUNITY_WEIGHTS)
-    if not weights or any(not math.isfinite(float(v)) or float(v) <= 0 for v in weights.values()):
-        raise ValueError("All opportunity weights must be finite and positive")
-    if set(component_scores) - set(weights):
-        raise ValueError("Unknown opportunity-score component supplied")
-    available = {}
-    for name, value in component_scores.items():
-        if value is None:
-            continue
-        score = float(value)
-        if not 0 <= score <= 100:
-            raise ValueError(f"{name} score must be between 0 and 100")
-        if weights.get(name, 0) <= 0:
-            raise ValueError(f"{name} weight must be positive")
-        available[name] = score
-    covered_weight = sum(weights[name] for name in available) / sum(weights.values())
-    if len(available) < MIN_COMPONENTS or covered_weight < MIN_WEIGHT_COVERAGE:
-        return {
-            "status": "INSUFFICIENT_DATA", "score": None,
-            "available_components": len(available),
-            "weight_coverage": covered_weight,
-            "available_weight": sum(weights[n] for n in available),
-        }
-    available_weight = sum(weights[name] for name in available)
-    score = sum(available[name] * weights[name] for name in available) / available_weight
-    return {
-        "status": "CALCULATED", "score": round(score, 2),
-        "available_components": len(available),
-        "weight_coverage": covered_weight,
-        "available_weight": available_weight,
+        "revenue_growth": safe_ratio(revenue - previous_revenue, previous_revenue)
+            if previous_revenue is not None else None,
+        "profit_growth": safe_ratio(pat - previous_pat, previous_pat)
+            if previous_pat is not None else None,
+        "roe": safe_ratio(roe_numerator, average_equity),
+        "roe_basis": (
+            "owners_pat_over_average_owner_equity"
+            if pat_attributable_to_owners is not None
+            else "group_pat_over_average_total_equity"
+        ),
+        "roce": safe_ratio(ebit, capital_employed),
+        "roce_basis": "ebit_over_average_capital_employed",
+        "operating_cash_to_pat": safe_ratio(operating_cash_flow, pat),
+        "operating_cash_to_pat_basis": "group_operating_cash_flow_over_group_pat",
+        "debt_to_equity": safe_ratio(total_debt, total_equity),
+        "debt_to_equity_basis": "gross_borrowings_over_total_equity",
+        "promoter_pledge_pct": promoter_pledge_pct,
+        "ebitda_margin": safe_ratio(ebitda, revenue) if ebitda is not None else None,
+        "roa": safe_ratio(pat, average_total_assets) if average_total_assets is not None else None,
+        "current_ratio": safe_ratio(current_assets, current_liabilities)
+            if current_assets is not None and current_liabilities is not None else None,
+        "interest_coverage": safe_ratio(ebit, finance_costs) if finance_costs is not None else None,
+        "free_cash_flow": (
+            operating_cash_flow - capital_expenditure
+            if capital_expenditure is not None else None
+        ),
     }
 
 
