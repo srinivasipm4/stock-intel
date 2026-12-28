@@ -23,5 +23,5 @@ jobs:
       - name: Run rotation tests
         run: python -m unittest discover -s tests -v
       - name: Optional live NSE source validation (non-blocking)
-        run: python tests/research_live_smoke.py --lookback-days 10
+        run: PYTHONPATH=. python tests/research_live_smoke.py --lookback-days 10
         continue-on-error: true
