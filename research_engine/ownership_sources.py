@@ -49,6 +49,12 @@ def _get_official(session, url: str, *, timeout: int = 30,
 
 
 def make_nse_session(timeout: int = 30) -> requests.Session:
+    """Prepare browser-like headers without an unnecessary homepage request.
+
+    The NSE homepage can return 403 from automated CI runners even when
+    specific public JSON/file endpoints are accessible. Endpoint requests
+    are checked independently, and redirects are validated before following.
+    """
     session = requests.Session()
     session.headers.update({
         "User-Agent": (
@@ -60,25 +66,6 @@ def make_nse_session(timeout: int = 30) -> requests.Session:
         "Accept-Language": "en-IN,en;q=0.9",
         "Referer": NSE_SHAREHOLDING_PAGE,
     })
-    # NSE's edge sometimes returns 403 to the root page while still allowing
-    # the API after a page-level cookie warm-up. Try the relevant filing page
-    # and a market-data page; do not abort before attempting the API itself.
-    bootstrap_urls = (
-        NSE_SHAREHOLDING_PAGE,
-        "https://www.nseindia.com/market-data/live-equity-market",
-        "https://www.nseindia.com/",
-    )
-    for bootstrap_url in bootstrap_urls:
-        try:
-            response = session.get(bootstrap_url, timeout=timeout)
-            status = response.status_code
-            final_url = response.url
-            response.close()
-            validate_official_download_url(final_url)
-            if status < 400:
-                break
-        except requests.RequestException:
-            continue
     return session
 
 
