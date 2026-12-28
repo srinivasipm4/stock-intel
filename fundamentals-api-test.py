@@ -90,7 +90,8 @@ def _shape_metadata(value: Any, *, max_depth: int = 3) -> dict:
             for child in node[:3]:
                 walk(child, f"{path}[]", depth + 1)
 
-    walk(value, "", 0)
+    root_path = "array" if isinstance(value, list) else "object" if isinstance(value, dict) else ""
+    walk(value, root_path, 0)
     return {
         "root_type": "object" if isinstance(value, dict) else "array" if isinstance(value, list) else type(value).__name__,
         "type_counts_sampled": type_counts,
