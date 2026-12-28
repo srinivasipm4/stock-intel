@@ -28,6 +28,7 @@ from research_engine.news import (
 )
 from research_engine.pdf_extract import (
     download_public_pdf, locate_statement_pages, extract_selected_pages,
+    extract_statement_line_items,
 )
 
 
