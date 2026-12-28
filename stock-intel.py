@@ -1901,7 +1901,7 @@ def _call_openai_compatible_provider(
                 "Content-Type": "application/json"
             },
             json=request_payload,
-            timeout=30
+            timeout=60
         )
         response.raise_for_status()
 
@@ -3776,9 +3776,26 @@ def run_daily_mainwatchlist_batch():
         )
         # An AI/logging failure or an unsent alert is unfinished work, not a
         # second crossing. Retry it within the same seven-day event window.
-        stock["_fresh_weekly_crossing"] = (
-            fresh_crossing
-            or should_retry_mainwatchlist_priority(previous, run_date)
+        retry_priority = (
+            not fresh_crossing
+            and should_retry_mainwatchlist_priority(previous, run_date)
+        )
+        stock["_fresh_weekly_crossing"] = fresh_crossing or retry_priority
+        # Preserve the original event reading on retries. The live weekly
+        # reading may have recovered above -20% while the original event is
+        # still eligible for its one permitted completion attempt.
+        stock["_priority_crossing_value"] = (
+            parse_percentage(stock.get("Weekly % Change"))
+            if fresh_crossing
+            else parse_percentage(previous.get("weeklyChange"))
+            if retry_priority
+            else None
+        )
+        stock["_priority_crossing_date"] = (
+            run_date if fresh_crossing
+            else _normalise_daily_log_date(previous.get("runDate"))
+            if retry_priority
+            else ""
         )
         if stock["_fresh_weekly_crossing"]:
             fresh_crossing_count += 1
@@ -3939,8 +3956,9 @@ def run_daily_mainwatchlist_batch():
                     "🚨 MAINWATCHLIST WEEKLY DECLINE ALERT\n\n"
                     f"Stock: {name}\n"
                     f"Code: {code}\n"
-                    f"Weekly % Change: {weekly_change:.2f}%\n"
-                    "Threshold crossed: -20% (weekly)\n"
+                    f"Current weekly % change: {weekly_change:.2f}%\n"
+                    f"Original -20% crossing: {stock.get('_priority_crossing_value') if stock.get('_priority_crossing_value') is not None else weekly_change:.2f}% "
+                    f"on {stock.get('_priority_crossing_date') or run_date}\n"
                 )
                 if day_volume_change is not None:
                     message += (
