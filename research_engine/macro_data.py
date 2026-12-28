@@ -32,3 +32,25 @@ def parse_public_csv(payload: bytes, source: str) -> dict:
     return {"source": source, "headers": reader.fieldnames or [],
             "row_count": len(rows), "rows": rows,
             "status": "parsed" if reader.fieldnames else "missing_headers"}
+
+
+
+def parse_amfi_nav_text(payload: bytes) -> dict:
+    """Parse AMFI's semicolon-delimited NAV text without treating NAV as AUM/flows."""
+    text = payload.decode("utf-8-sig", errors="replace")
+    rows = []
+    for line in text.splitlines():
+        parts = [item.strip() for item in line.split(";")]
+        if len(parts) < 6 or not parts[0].isdigit():
+            continue
+        rows.append({
+            "scheme_code": parts[0],
+            "isin_dividend": parts[1],
+            "isin_growth": parts[2],
+            "isin_reinvestment": parts[3],
+            "scheme_name": parts[4],
+            "nav": parts[5],
+            "date": parts[6] if len(parts) > 6 else "",
+        })
+    return {"source": "AMFI NAV text", "row_count": len(rows), "rows": rows,
+            "data_type": "scheme_nav_not_fii_dii_or_stock_ownership"}
