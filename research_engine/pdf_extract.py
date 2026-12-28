@@ -106,7 +106,9 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
     import pypdfium2 as pdfium
     document = pdfium.PdfDocument(pdf_path)
     found = {key: [] for key in STATEMENT_PATTERNS}
+    heading_matches = {key: [] for key in STATEMENT_PATTERNS}
     evidence_scores = {key: {} for key in STATEMENT_PATTERNS}
+    evidence_candidates = {key: [] for key in STATEMENT_PATTERNS}
     scanned = min(len(document), max(1, int(pages_to_scan)))
     try:
         for index in range(scanned):
@@ -117,10 +119,22 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
                 for key, pattern in STATEMENT_PATTERNS.items():
                     if not pattern.search(text):
                         continue
+                    page_number = index + 1
+                    heading_matches[key].append(page_number)
                     score = score_statement_page_text(key, text)
                     if score >= STATEMENT_MIN_EVIDENCE[key]:
-                        found[key].append(index + 1)
-                        evidence_scores[key][index + 1] = score
+                        found[key].append(page_number)
+                        evidence_scores[key][page_number] = score
+                    else:
+                        relevant_lines = [
+                            line.strip() for line in str(text).splitlines()
+                            if re.search(r"(cash|operat|flow|net)", line, re.I)
+                        ]
+                        if relevant_lines:
+                            evidence_candidates[key].append({
+                                "page": page_number, "score": score,
+                                "relevant_lines": relevant_lines[:12],
+                            })
             finally:
                 textpage.close()
                 page.close()
@@ -133,7 +147,9 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
     return {
         "page_count_scanned": scanned,
         "matches": found,
+        "heading_matches": heading_matches,
         "evidence_scores": evidence_scores,
+        "evidence_candidates": evidence_candidates,
     }
 
 
