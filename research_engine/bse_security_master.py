@@ -76,18 +76,25 @@ def parse_bse_security_master_csv(payload: bytes | str, observed_on: date,
         if not code.isdigit() or not ISIN_RE.fullmatch(isin):
             invalid.append({"line": line_number, "scrip_code": code, "isin": isin})
             continue
+        raw_fields = {
+            "scrip_code": code, "instrument_code": field("instrument_code").upper(),
+            "group": field("group").upper(), "scrip_name": field("scrip_name"),
+            "isin": isin, "security_type": security_type or "EQ_UNSPECIFIED",
+        }
         records.append({
             "exchange": "BSE",
             "segment": "EQUITY",
             "scrip_code": code,
-            "symbol": field("instrument_code").upper(),
-            "group": field("group").upper(),
-            "company_name": field("scrip_name"),
+            "symbol": raw_fields["instrument_code"],
+            "series": raw_fields["group"],
+            "group": raw_fields["group"],
+            "company_name": raw_fields["scrip_name"],
             "isin": isin,
             "security_type": security_type or "EQ_UNSPECIFIED",
             "observed_on": observed_on.isoformat(),
             "date_basis": "observed_manual_bse_security_master",
             "source_file": source_file,
+            "raw_fields": raw_fields,
         })
     if not records:
         raise ValueError("BSE security master produced no valid equity records")
