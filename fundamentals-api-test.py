@@ -52,12 +52,18 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
     match = re.fullmatch(r"(\d{4})[-/](0?[1-9]|1[0-2])", text)
     if match:
         return f"{int(match.group(1)):04d}-{int(match.group(2)):02d}"
-    match = re.fullmatch(r"([A-Za-z]{3,9})[ -]+(\d{4})", text)
+    match = re.fullmatch(r"([A-Za-z]{3,9})[ ._/-]+(\d{2,4})", text)
     if match:
         try:
             from datetime import datetime
-            parsed = datetime.strptime(match.group(1)[:3].title() + " " + match.group(2), "%b %Y")
-            return parsed.strftime("%Y-%m")
+            from calendar import monthrange
+            year = int(match.group(2))
+            year = year + 2000 if year < 100 else year
+            parsed = datetime.strptime(match.group(1)[:3].title(), "%b")
+            month = parsed.month
+            # Financial statement column labels such as "Sep 2026" denote
+            # a period-end date, not a month-only bucket.
+            return date(year, month, monthrange(year, month)[1]).isoformat()
         except ValueError:
             return None
     for fmt in ("%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y"):
