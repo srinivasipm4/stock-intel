@@ -7,7 +7,7 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, 
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
-from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
+from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource
 from research_engine.storage import connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report)
@@ -328,6 +328,17 @@ class MacroAndStorageTests(unittest.TestCase):
         result = parse_public_csv(b"Date,Value\n2026-12-28,6.5\n", "RBI DBIE")
         self.assertEqual(result["row_count"], 1)
         self.assertEqual(result["source"], "RBI DBIE")
+
+    def test_official_excel_import_preserves_sheet_fields(self):
+        import io
+        import pandas as pd
+        buffer = io.BytesIO()
+        pd.DataFrame([{"Period": "2026-Q3", "Value": 123.45}]).to_excel(buffer, index=False)
+        result = parse_public_excel(buffer.getvalue(), "RBI DBIE")
+        self.assertEqual(result["status"], "parsed")
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["rows"][0]["Period"], "2026-Q3")
+        self.assertAlmostEqual(result["rows"][0]["Value"], 123.45)
 
     def test_sqlite_url_deduplication_is_idempotent(self):
         connection = connect(":memory:")
