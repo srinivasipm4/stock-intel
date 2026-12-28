@@ -42,13 +42,17 @@ def load_watchlist_xlsx(path: str | Path, sheet_name: str = "MainWatchlist") -> 
             start=header_row_index + 1,
         ):
             values = list(values)
-            if code_index >= len(values) or values[code_index] in (None, ""):
-                records.append({"_row_number": row_number, "CODE": ""})
+            # Excel's used range can extend hundreds of empty formatted rows.
+            # Ignore fully empty rows, but retain a genuinely populated row
+            # whose CODE cell is blank so the audit can flag it.
+            if not any(value not in (None, "") for value in values):
                 continue
             record = {
                 headers[i]: values[i] if i < len(values) else None
                 for i in range(len(headers)) if headers[i]
             }
+            if code_index >= len(values) or values[code_index] in (None, ""):
+                record["CODE"] = ""
             record["_row_number"] = row_number
             records.append(record)
         return records
