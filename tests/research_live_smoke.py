@@ -485,6 +485,8 @@ def run(start: date, lookback: int) -> dict:
             "byte_count": downloaded["byte_count"],
             "page_count_scanned": located["page_count_scanned"],
             "statement_page_matches": matches,
+            "statement_heading_matches": located.get("heading_matches", {}),
+            "statement_evidence_candidates": located.get("evidence_candidates", {}),
             "selected_pages": selected_numbers,
             "required_terms_found": [term for term in required_terms.values()
                                      if term.lower() in combined_text.lower()],
