@@ -267,29 +267,34 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
 
     dalal_periods = set(report["providers"]["dalalos"].get("period_ends", []))
     fincrux_period_sections = report["providers"]["fincrux"].get("section_periods", {})
-    # Do not mix annual shareholding snapshots into quarterly financial-period
-    # alignment. Keep annual ownership periods visible as a separate series.
-    quarterly_section_names = (
-        "quarterly_results", "profit_and_loss", "balance_sheet",
-        "cash_flows", "ratios", "shareholding_quarterly",
-    )
+    # Fincrux documents quarterly_results and quarterly shareholding as
+    # quarterly sections. Its P&L, balance-sheet, cash-flow and ratio arrays
+    # can carry annual periods, so do not silently merge them into a quarterly
+    # comparison until their cadence is confirmed from provider data.
+    quarterly_section_names = ("quarterly_results", "shareholding_quarterly")
+    other_financial_section_names = ("profit_and_loss", "balance_sheet", "cash_flows", "ratios")
     fincrux_quarterly_periods: set[str] = set()
     for section_name in quarterly_section_names:
         fincrux_quarterly_periods.update(
             fincrux_period_sections.get(section_name, [])
         )
+    fincrux_other_section_periods = {
+        name: sorted(set(fincrux_period_sections.get(name, [])))
+        for name in other_financial_section_names
+    }
     fincrux_annual_shareholding_periods = set(
         fincrux_period_sections.get("shareholding_yearly", [])
     )
     report["period_alignment"] = {
-        "period_basis": "quarterly_financial_and_quarterly_shareholding_only",
+        "period_basis": "quarterly_results_and_quarterly_shareholding_only",
         "dalalos_periods": sorted(dalal_periods),
         "fincrux_quarterly_periods": sorted(fincrux_quarterly_periods),
+        "fincrux_other_section_periods": fincrux_other_section_periods,
         "fincrux_annual_shareholding_periods": sorted(fincrux_annual_shareholding_periods),
         "overlap": sorted(dalal_periods & fincrux_quarterly_periods),
         "dalalos_only": sorted(dalal_periods - fincrux_quarterly_periods),
         "fincrux_only": sorted(fincrux_quarterly_periods - dalal_periods),
-        "note": "Quarterly periods only; annual shareholding dates are reported separately. Numeric values are not compared until exact line items, units, currency, and reporting bases are independently mapped.",
+        "note": "Quarterly alignment uses only quarterly_results and quarterly shareholding. P&L, balance sheet, cash flows and ratios are reported separately until their cadence is confirmed; annual shareholding is separate. Numeric values are not compared until exact line items, units, currency, and reporting bases are independently mapped.",
     }
 
     statuses = [item.get("status") for item in report["providers"].values()]
