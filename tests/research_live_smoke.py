@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 import json
 import os
+import re
 from datetime import date, timedelta
 import sys
 import tempfile
