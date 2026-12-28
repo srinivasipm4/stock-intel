@@ -30,6 +30,12 @@ OFFICIAL_SOURCES = (
         "Check series SM and retain ISIN and trade date from the dated official file.",
     ),
     SourceDescriptor(
+        "NSE MII Security Master", "NSE", "security_master",
+        "https://www.nseindia.in/all-reports",
+        "dynamic_exchange_download",
+        "Use dated securities file to map symbols, series and ISIN; store effective dates for corporate actions.",
+    ),
+    SourceDescriptor(
         "NSE Security Deliverable Data", "NSE", "delivery",
         "https://www.nseindia.com/all-reports-equity-market",
         "dynamic_exchange_download",
@@ -54,7 +60,7 @@ def _allowed_host(host: str) -> bool:
     value = (host or "").lower().rstrip(".")
     return (
         value == "nseindia.in" or value.endswith(".nseindia.in")
-        or value == "nseindia.com" or value.endswith(".nseindia.com")
+        or value == "nseindia.com" or value.endswith(".nseindia.com") or value == "nseindia.in" or value.endswith(".nseindia.in")
     )
 
 
@@ -79,6 +85,7 @@ def discover_nse_report_links(html_payload: bytes) -> list[dict]:
         "regular_eod": ("udiff common bhavcopy final",),
         "sme_eod": ("sme - bhavcopy file", "sme bhavcopy file"),
         "delivery": ("security-wise delivery", "security deliverable"),
+        "security_master": ("mii - security file", "security file"),
     }
     found = []
     for anchor in document.xpath("//a[@href]"):
