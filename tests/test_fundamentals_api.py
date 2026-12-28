@@ -157,6 +157,22 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
         self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
 
+    def test_run_aligns_fincrux_indian_fiscal_quarter_with_dalalos_period_end(self):
+        dalal = dalalos_payload()
+        fincrux = fincrux_payload()
+        fincrux["data"]["quarterly_results"] = [
+            {"period": "Q2 FY27", "financials": {"sales": 330601}}
+        ]
+        responses = [FakeResponse(payload=dalal), FakeResponse(payload=fincrux)]
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+            "DALAL_API_KEY": "test-dalal-key",
+            "FINCRUX_API_KEY": "test-fincrux-key",
+            "PROVIDER_LEDGER_PATH": str(Path(temp) / "quota.sqlite3"),
+        }, clear=False), patch.object(api_test.requests, "get", side_effect=responses):
+            report = api_test.run("ADANIPORTS", "consolidated")
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["period_alignment"]["overlap"], ["2026-09-30"])
+
     def test_fincrux_fails_nonempty_arrays_with_zero_reporting_periods(self):
         payload = fincrux_payload()
         for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
