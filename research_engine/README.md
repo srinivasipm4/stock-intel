@@ -97,3 +97,23 @@ The `bse_security_master.py` parser accepts a manually downloaded
 NSE MII records by ISIN only. Duplicate mappings are quarantined. BSE
 automation remains disabled; the RELIANCE live-smoke fixture is separately
 cross-checked against an official NSE archive filing.
+
+
+## Financial ratio basis
+
+The fact-based ratio helper requires explicit statement basis
+(`CONSOLIDATED` or `STANDALONE`), normalized currency (`INR_CRORE`),
+period type (`ANNUAL` or `QUARTERLY`), and a comparable growth basis
+(`YOY` for annual; `YOY` or `QOQ` for quarterly). It keeps group PAT
+separate from PAT attributable to owners: ROE uses owners' PAT and average
+owners' equity when supplied, while operating-cash-flow/PAT uses group PAT.
+ROCE uses EBIT over average capital employed; debt/equity uses gross
+borrowings over total equity. Balance-sheet totals are checked separately
+with `validate_balance_sheet_equation`.
+
+A real-data calculation fixture uses Reliance Industries' FY2025-26
+consolidated annual report. It validates growth, ROE, ROCE, operating cash
+conversion, leverage, EBITDA margin, ROA, current ratio, interest coverage,
+free cash flow and the balance-sheet equation. This validates ratio math
+against published figures; it does not claim that the PDF extraction pipeline
+has yet been validated on the original report bytes.
