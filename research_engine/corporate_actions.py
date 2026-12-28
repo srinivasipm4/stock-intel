@@ -1,10 +1,15 @@
-"""Effective-dated corporate-action price adjustments for splits and bonus issues."""
+"""Effective-dated price adjustments for splits, bonus, dividends and rights.
+
+All actions must be backed by an official source, with an exchange ex-date and
+explicit numeric terms. Unsupported actions are reported and never guessed.
+"""
 from __future__ import annotations
 
 from datetime import date, datetime
 
 
-SUPPORTED = {"split", "subdivision", "stock_split", "bonus", "consolidation"}
+SUPPORTED = {"split", "subdivision", "stock_split", "bonus", "consolidation",
+             "cash_dividend", "dividend", "rights_issue"}
 
 
 def _day(value):
@@ -15,38 +20,60 @@ def _day(value):
     return date.fromisoformat(str(value)[:10])
 
 
-def _factor(action: dict) -> float | None:
+def _factor(action: dict) -> float:
     kind = str(action.get("action_type") or "").strip().lower().replace(" ", "_")
     if kind not in SUPPORTED:
-        return None
+        raise ValueError(f"Unsupported corporate action: {kind}")
     if not action.get("source_url"):
         raise ValueError("Corporate actions require a source URL")
     if not action.get("ex_date"):
         raise ValueError("Corporate actions require an ex-date")
+
     if kind == "bonus":
         existing = float(action.get("existing_shares") or 0)
         bonus = float(action.get("bonus_shares") or 0)
         if existing <= 0 or bonus <= 0:
-            raise ValueError("Bonus action requires positive existing_shares and bonus_shares")
+            raise ValueError("Bonus requires positive existing_shares and bonus_shares")
         return existing / (existing + bonus)
-    old_shares = float(action.get("old_shares") or 0)
-    new_shares = float(action.get("new_shares") or 0)
-    if old_shares <= 0 or new_shares <= 0:
-        raise ValueError("Split/consolidation requires positive old_shares and new_shares")
-    return old_shares / new_shares
+
+    if kind in {"split", "subdivision", "stock_split", "consolidation"}:
+        old_shares = float(action.get("old_shares") or 0)
+        new_shares = float(action.get("new_shares") or 0)
+        if old_shares <= 0 or new_shares <= 0:
+            raise ValueError("Split/consolidation requires positive old_shares and new_shares")
+        return old_shares / new_shares
+
+    if kind in {"cash_dividend", "dividend"}:
+        previous_close = float(action.get("previous_close") or 0)
+        dividend = float(action.get("dividend_per_share") or 0)
+        if previous_close <= 0 or dividend <= 0 or dividend >= previous_close:
+            raise ValueError("Cash dividend requires 0 < dividend_per_share < previous_close")
+        # Back-adjust the pre-ex-date price by the theoretical ex-dividend factor.
+        return (previous_close - dividend) / previous_close
+
+    if kind == "rights_issue":
+        old_shares = float(action.get("existing_shares") or 0)
+        new_shares = float(action.get("rights_shares") or 0)
+        previous_close = float(action.get("previous_close") or 0)
+        subscription = float(action.get("subscription_price") or 0)
+        if old_shares <= 0 or new_shares <= 0 or previous_close <= 0 or subscription < 0:
+            raise ValueError("Rights issue requires share ratio, previous_close and subscription_price")
+        terp = (old_shares * previous_close + new_shares * subscription) / (old_shares + new_shares)
+        return terp / previous_close
+
+    raise ValueError(f"Unsupported corporate action: {kind}")
 
 
 def adjust_price_history_for_corporate_actions(records: list[dict],
                                                actions: list[dict]) -> dict:
-    """Adjust only historical prices before each ex-date.
+    """Adjust only observations before each verified ex-date.
 
-    Splits, subdivisions, consolidations and bonus issues are supported.
-    Cash dividends, rights issues and demergers are intentionally not adjusted
-    because their fair-value adjustment needs additional verified inputs.
+    Outputs are split/bonus/dividend/rights price-adjusted, not a dividend-
+    reinvested total-return index. Each action retains its source and factor.
+    Demergers, mergers, buybacks and complex capital reorganisations are
+    excluded pending an explicitly validated fair-value methodology.
     """
-    normalized = []
-    applied_actions = []
-    excluded_actions = []
+    normalized, applied_actions, excluded_actions = [], [], []
     for action in actions or []:
         kind = str(action.get("action_type") or "").strip().lower().replace(" ", "_")
         if kind not in SUPPORTED:
@@ -57,10 +84,14 @@ def adjust_price_history_for_corporate_actions(records: list[dict],
             })
             continue
         factor = _factor(action)
-        normalized.append((_day(action["ex_date"]), factor, action))
+        ex_date = _day(action["ex_date"])
+        if not 0 < factor <= 1:
+            raise ValueError(f"Adjustment factor outside (0, 1]: {kind} / {factor}")
+        normalized.append((ex_date, factor, action))
         applied_actions.append({
-            "action_type": kind, "ex_date": _day(action["ex_date"]).isoformat(),
+            "action_type": kind, "ex_date": ex_date.isoformat(),
             "factor": factor, "source_url": action["source_url"],
+            "action_id": action.get("action_id"),
         })
 
     output = []
@@ -87,5 +118,5 @@ def adjust_price_history_for_corporate_actions(records: list[dict],
         "rows": output,
         "applied_actions": applied_actions,
         "excluded_actions": excluded_actions,
-        "return_basis": "price_return_split_bonus_adjusted_excludes_cash_dividends",
+        "return_basis": "split_bonus_cash_dividend_rights_price_adjusted_not_dividend_reinvested_total_return",
     }
