@@ -133,3 +133,25 @@ Track monthly: calls/credits, useful additions, verified matches, disagreements,
 - No replacement of NSE/BSE filings, Google News/RSS, local EOD files, or deterministic calculations.
 - No AI call solely to interpret a provider response when deterministic validation suffices.
 - No production Sheet, Telegram, scheduler, or monitoring changes.
+
+
+## DalalOS bulk-screen pilot implementation
+
+A manual-only pilot now exists in `dalalos_screen_pilot.py`:
+
+- Calls `POST /v1/screen/query` with an explicit expression and a maximum page size of 100.
+- Pins subsequent offset pages to the first page's `pagination.snapshot_id`; a changed snapshot fails closed rather than mixing generations.
+- Uses the response's `X-DalalOS-Credits-Charged` header to reconcile a conservative pre-request reservation.
+- Reserves approximately one credit per 25 requested rows (minimum two) per offset page; actual provider header charge wins.
+- Caches successful pages for six hours in the local SQLite quota database.
+- Intersects results with a local MainWatchlist export by exact NSE symbol and/or ISIN; conflicting symbol-to-ISIN rows are surfaced for review.
+- Does not write to Sheets, Telegram, or production state and has no scheduled workflow.
+
+Important limitation: the screen endpoint screens DalalOS's published market universe, not an arbitrary user-supplied list of 190–250 symbols. The pilot returns a capped sample of candidates, then reports which MainWatchlist identifiers appear in that sample. A missing symbol means only "not present in this sampled screen", not "not covered by DalalOS". It is not a complete fundamentals refresh.
+
+Published endpoint details: `POST /screen/query` accepts up to 100 rows per page, `offset` and `snapshot_id`; cursor continuation for an oversized response is free, while bulk-route pricing scales at roughly one credit per 25 requested rows (minimum two). A 250-row sample across three offset pages therefore has a planning estimate of about 10 credits, subject to the actual response headers and any plan changes.
+
+Run only when a local watchlist JSON export and the DalalOS key are available. Example:
+`DALAL_API_KEY=... python dalalos_screen_pilot.py --query "Return on capital employed > 15% AND Revenue growth > 10%" --watchlist-json mainwatchlist-identifiers.json --max-rows 250`
+
+The query is a research filter, not a buy/sell rule. Keep candidate ranking separate from official filing verification and the project's existing -20% event priority.
