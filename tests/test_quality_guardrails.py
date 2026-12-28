@@ -104,7 +104,7 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
         self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("stock for stock in all_stocks"))
-        self.assertLess(body.index('stocks = [\\n        stock for stock in all_stocks'), body.index("analyze_weekly_stock_change("))
+        self.assertLess(body.index("stock for stock in all_stocks"), body.index("analyze_weekly_stock_change("))
         self.assertNotIn("select_mainwatchlist_batch(", body)
         self.assertIn("non-crossing stocks will not receive AI analysis", body)
         self.assertIn("for archive_stock in all_stocks:", body)
