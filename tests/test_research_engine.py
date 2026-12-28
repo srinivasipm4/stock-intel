@@ -252,7 +252,7 @@ class MacroAndStorageTests(unittest.TestCase):
 
     def test_amfi_nav_parser_does_not_label_nav_as_ownership_or_flows(self):
         result = parse_amfi_nav_text(
-            b"12345;INF000000001;INF000000002;INF000000003;Example Equity Fund;123.456;28-Dec-2026\\n"
+            b"12345;INF000000001;INF000000002;INF000000003;Example Equity Fund;123.456;28-Dec-2026\n"
         )
         self.assertEqual(result["row_count"], 1)
         self.assertEqual(result["data_type"], "scheme_nav_not_fii_dii_or_stock_ownership")
@@ -278,7 +278,7 @@ class MacroAndStorageTests(unittest.TestCase):
 class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
     def test_security_master_csv_gzip_and_effective_date_parsing(self):
         import gzip
-        csv_payload = b"TradgStartDt,TckrSymb,SctySrs,ISIN,FinInstrmId\\n2026-01-01,GGBL,SM,INE0R8C01018,\\n"
+        csv_payload = b"TradgStartDt,TckrSymb,SctySrs,ISIN,FinInstrmId\n2026-01-01,GGBL,SM,INE0R8C01018,\n"
         parsed = parse_security_master_csv(gzip.compress(csv_payload), "NSE")
         self.assertEqual(parsed[0]["symbol"], "GGBL")
         self.assertEqual(parsed[0]["segment"], "SME")
@@ -325,11 +325,11 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
 class DeliveryDataTests(unittest.TestCase):
     def test_delivery_file_join_uses_security_and_date(self):
         bhav = parse_bhavcopy_csv(
-            "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,TtlTradgVol\\n2026-12-24,GGBL,SM,INE0R8C01018,120,140,118,135,1000",
+            "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,TtlTradgVol\n2026-12-24,GGBL,SM,INE0R8C01018,120,140,118,135,1000",
             "NSE"
         )
         delivery = parse_bhavcopy_csv(
-            "TradDt,TckrSymb,SctySrs,ISIN,DlvryQty\\n2026-12-24,GGBL,SM,INE0R8C01018,400",
+            "TradDt,TckrSymb,SctySrs,ISIN,DlvryQty\n2026-12-24,GGBL,SM,INE0R8C01018,400",
             "NSE"
         )
         result = enrich_with_delivery(bhav, delivery)
