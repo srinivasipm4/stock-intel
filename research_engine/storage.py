@@ -128,7 +128,11 @@ def insert_security_master_snapshots(connection, rows: list[dict]) -> dict:
             raw_fields["_normalized_effective_to"] = (
                 effective_to.isoformat() if hasattr(effective_to, "isoformat") else str(effective_to)[:10]
             )
-        raw_fields["_date_basis"] = str(row.get("date_basis") or "observed_daily_snapshot_inference")
+        default_basis = (
+            "official_exchange_effective_dates" if effective_from
+            else "observed_daily_snapshot_inference"
+        )
+        raw_fields["_date_basis"] = str(row.get("date_basis") or default_basis)
         cursor = connection.execute(
             """INSERT OR IGNORE INTO security_master_snapshots
                (exchange,segment,symbol,series,scrip_code,isin,observed_on,raw_fields_json)
