@@ -31,8 +31,9 @@ def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str,
     """Evaluate forward price returns without same-day-close lookahead.
 
     Signal and data-availability timestamps must be timezone-aware. Entry is
-    the first adjusted close strictly after the signal date. Returns include
-    verified split/bonus adjustments but exclude cash dividends.
+    the first caller-supplied adjusted close strictly after the signal date.
+    This function cannot infer which corporate-action adjustments the caller
+    applied; it never adds or reinvests cash dividends.
     """
     if not historical_universe_includes_delisted:
         return {
@@ -108,7 +109,7 @@ def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str,
             "score": signal.get("score"),
             "forward_return": ratio - 1,
             "multibagger_2x": ratio >= 2.0,
-            "return_type": "split_bonus_dividend_rights_price_adjusted_not_dividend_reinvested_total_return",
+            "return_type": "caller_supplied_adjusted_close_price_return_not_total_return",
         })
 
     returns = [item["forward_return"] for item in results]
@@ -124,5 +125,6 @@ def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str,
         "outcomes": results,
         "transaction_costs_included": False,
         "benchmark_adjustment_included": False,
-        "cash_dividend_adjustment_included": False,
+        "adjustment_basis": "unknown_from_price_history_input",
+        "cash_dividend_adjustment_included": None,
     }
