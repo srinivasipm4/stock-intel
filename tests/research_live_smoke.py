@@ -46,6 +46,7 @@ def _download_latest(dataset: str, start: date, lookback: int) -> dict:
 
 def run(start: date, lookback: int) -> dict:
     report = {"as_of_search": start.isoformat(), "results": {}, "errors": {}, "skipped": {}}
+    master_rows = []
 
     try:
         udiff = _download_latest("udiff_eod", start, lookback)
