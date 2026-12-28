@@ -22,8 +22,8 @@ After the workflow file is on the default branch, the manual GitHub Actions work
 The workflow is manual-only. It makes at most one request to each provider per run and never retries HTTP 429.
 
 Published free-tier limits:
-- DalalOS Free: 50 REST credits per month; most routes cost one credit per call.
-- Fincrux Hobby: five API requests per day.
+- DalalOS Free: 500 REST credits/month (REST and MCP allowances are separate). Most REST routes cost one credit; financial trends cost four; bulk routes scale at roughly one credit per 25 requested rows with a minimum of two; the changes/filings feed costs one credit per filing returned. Credits reset on the first of each month IST.
+- Fincrux Hobby: five API requests per day (account-level).
 
 Fincrux's limit is not sufficient for a daily 190–250-stock fundamentals sweep. DalalOS has materially more free capacity and publishes bulk-screen pricing; a 190–250-row screen may cost roughly 8–10 credits if the documented bulk pricing applies. This must be confirmed from the actual X-DalalOS-Credits-Charged response before any schedule is designed. Keep Fincrux for selective deep checks and both providers outside the 10-minute market monitor. The current workflow validates one symbol and must not be looped over the universe. Avoid rerunning after a quota response.
 
