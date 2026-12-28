@@ -6,6 +6,7 @@ from research_engine.identifiers import (parse_watchlist_code, validate_security
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
+from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
@@ -139,6 +140,58 @@ class MarketDataTests(unittest.TestCase):
             z.writestr("bhav.csv", self.NSE_CSV)
         rows = parse_bhavcopy_zip(buf.getvalue(), "NSE", "zip-fixture")
         self.assertEqual(len(rows), 2)
+
+
+class WorkbookAuditTests(unittest.TestCase):
+    def test_loads_mainwatchlist_codes_from_xlsx(self):
+        import tempfile
+        from pathlib import Path
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "watchlist.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "MainWatchlist"
+            sheet.append(["CODE", "Company"])
+            sheet.append(["NSE:ABC", "ABC Limited"])
+            sheet.append(["BOM:500001", "BSE Limited"])
+            workbook.save(path)
+            rows = load_watchlist_xlsx(path)
+        self.assertEqual([row["CODE"] for row in rows], ["NSE:ABC", "BOM:500001"])
+
+    def test_eod_audit_matches_nse_sme_and_bse_and_flags_duplicates(self):
+        rows = [
+            {"_row_number": 2, "CODE": "NSE:ABC"},
+            {"_row_number": 3, "CODE": "BOM:500001"},
+            {"_row_number": 4, "CODE": "NSE:SME:GGBL"},
+            {"_row_number": 5, "CODE": "NSE:ABC"},
+        ]
+        trade_day = date(2026, 12, 28)
+        records = [
+            {"exchange": "NSE", "symbol": "ABC", "series": "EQ", "trade_date": trade_day, "close": 10},
+            {"exchange": "BSE", "scrip_code": "500001", "trade_date": trade_day, "close": 20},
+            {"exchange": "NSE", "symbol": "GGBL", "series": "SM", "trade_date": trade_day, "close": 30},
+        ]
+        result = audit_watchlist_eod(rows, records)
+        self.assertEqual(result["counts"]["matched"], 3)
+        self.assertEqual(result["counts"]["duplicate"], 1)
+        self.assertEqual(result["status"], "INCOMPLETE")
+        self.assertEqual(result["trade_dates"], ["2026-12-28"])
+
+    def test_eod_audit_rejects_mixed_trade_dates_and_ambiguous_matches(self):
+        rows = [
+            {"_row_number": 2, "CODE": "NSE:ABC"},
+            {"_row_number": 3, "CODE": "NSE:XYZ"},
+        ]
+        records = [
+            {"exchange": "NSE", "symbol": "ABC", "series": "EQ", "trade_date": date(2026, 12, 24)},
+            {"exchange": "NSE", "symbol": "XYZ", "series": "EQ", "trade_date": date(2026, 12, 28)},
+            {"exchange": "NSE", "symbol": "XYZ", "series": "BE", "trade_date": date(2026, 12, 28)},
+        ]
+        result = audit_watchlist_eod(rows, records)
+        self.assertTrue(result["mixed_trade_dates"])
+        self.assertEqual(result["counts"]["ambiguous"], 1)
+        self.assertEqual(result["status"], "INCOMPLETE")
 
 
 class OwnershipTests(unittest.TestCase):
