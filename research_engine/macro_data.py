@@ -17,7 +17,11 @@ ALLOWED_EXACT_HOSTS = {
 
 def _allowed_host(host: str) -> bool:
     host = (host or "").lower().rstrip(".")
-    return host in ALLOWED_EXACT_HOSTS
+    return (
+        host in ALLOWED_EXACT_HOSTS
+        or host.endswith(".amfiindia.com")
+        or host.endswith(".rbi.org.in")
+    )
 
 
 def validate_public_data_url(url: str) -> None:
