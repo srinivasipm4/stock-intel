@@ -91,3 +91,32 @@ def security_match(record: dict, key: SecurityKey) -> bool:
     symbol = str(record.get("symbol") or "").strip().upper()
     segment = str(record.get("segment") or "EQUITY").strip().upper()
     return symbol == key.symbol_or_code and segment in {key.segment, "SM" if key.segment == "SME" else key.segment}
+
+
+
+@dataclass(frozen=True)
+class EffectiveSecurityIdentity:
+    exchange: str
+    segment: str
+    symbol_or_code: str
+    isin: str | None
+    effective_from: date
+    effective_to: date | None = None
+
+    def active_on(self, on_date: date) -> bool:
+        return self.effective_from <= on_date and (
+            self.effective_to is None or on_date <= self.effective_to
+        )
+
+
+def resolve_effective_identity(records: Iterable[EffectiveSecurityIdentity],
+                               exchange: str, symbol_or_code: str,
+                               on_date: date) -> EffectiveSecurityIdentity:
+    """Resolve a symbol on a date; fail closed if zero or multiple records match."""
+    matches = [r for r in records
+               if r.exchange.upper() == exchange.upper()
+               and r.symbol_or_code.upper() == symbol_or_code.upper()
+               and r.active_on(on_date)]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one effective security identity; found {len(matches)}")
+    return matches[0]
