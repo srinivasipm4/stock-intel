@@ -32,19 +32,26 @@ def parse_security_master_csv(payload: bytes, exchange: str,
     raw = gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
     text = raw.decode("utf-8-sig", errors="replace")
     sample = text[:8192]
-    try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;|\\t")
-    except csv.Error:
-        dialect = csv.excel
-    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    first_line = next((line for line in sample.splitlines() if line.strip()), "")
+    # MII security files are pipe-delimited, while some portal exports are
+    # comma-delimited. Prefer the header's clear delimiter; use Sniffer only
+    # when the header is genuinely ambiguous.
+    counts = {delimiter: first_line.count(delimiter) for delimiter in (",", "|", ";", "\\t")}
+    delimiter, count = max(counts.items(), key=lambda item: item[1])
+    if count == 0:
+        try:
+            delimiter = csv.Sniffer().sniff(sample, delimiters=",;|\\t").delimiter
+        except csv.Error:
+            delimiter = ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     output = []
     for row in reader:
-        symbol = _first(row, ("TckrSymb", "SYMBOL", "Symbol", "SC_NAME", "SecurityName")).upper()
+        symbol = _first(row, ("TckrSymb", "TCKR_SYMB", "SYMBOL", "Symbol", "SC_NAME", "SecurityName")).upper()
         code = _first(row, ("FinInstrmId", "SC_CODE", "SCRIP_CD", "SecurityCode", "ScripCode"))
-        series = _first(row, ("SctySrs", "SERIES", "Series")).upper()
-        isin = _first(row, ("ISIN", "ISIN_CODE", "ISINCode")).upper()
-        start = _parse_date(_first(row, ("FinInstrmActlStartDt", "SctyActlStartDt", "TradgStartDt", "ListingDate", "ListDt", "EffectiveFrom")))
-        end = _parse_date(_first(row, ("FinInstrmActlEndDt", "SctyActlEndDt", "LstTrdngDt", "DelistingDate", "EffectiveTo")))
+        series = _first(row, ("SctySrs", "SCTY_SRS", "SERIES", "Series")).upper()
+        isin = _first(row, ("ISIN", "ISIN_CODE", "ISINCode", "ISINCode")).upper()
+        start = _parse_date(_first(row, ("FinInstrmActlStartDt", "FinInstrmActlStartDt", "SctyActlStartDt", "TradgStartDt", "ListingDate", "ListDt", "EffectiveFrom")))
+        end = _parse_date(_first(row, ("FinInstrmActlEndDt", "FinInstrmActlEndDt", "SctyActlEndDt", "LstTrdngDt", "DelistingDate", "EffectiveTo")))
         segment = "SME" if series == "SM" else "EQUITY"
         output.append({
             "exchange": exchange.upper(), "symbol": symbol, "scrip_code": code,
