@@ -485,6 +485,16 @@ def run(start: date, lookback: int) -> dict:
         }
         combined_text = "\\n".join(extracted_text.values())
         missing_terms = [term for term in required_terms.values() if term.lower() not in combined_text.lower()]
+        required_cash_flow_values = {
+            "operating_cash_flow_fy2026_inr_crore": "1,92,113",
+            "investing_cash_flow_fy2026_inr_crore": "(1,01,089)",
+            "financing_cash_flow_fy2026_inr_crore": "(51,549)",
+            "net_increase_cash_fy2026_inr_crore": "39,475",
+        }
+        missing_cash_flow_values = [
+            key for key, value in required_cash_flow_values.items()
+            if value not in combined_text
+        ]
         report["results"]["pdf_financial_statement"] = {
             "source_url": downloaded["url"],
             "byte_count": downloaded["byte_count"],
@@ -496,9 +506,18 @@ def run(start: date, lookback: int) -> dict:
             "required_terms_found": [term for term in required_terms.values()
                                      if term.lower() in combined_text.lower()],
             "missing_required_terms": missing_terms,
+            "cash_flow_numeric_markers_found": [
+                key for key, value in required_cash_flow_values.items()
+                if value in combined_text
+            ],
+            "missing_cash_flow_numeric_markers": missing_cash_flow_values,
         }
-        if missing_terms or len(selected_numbers) < 3:
-            raise RuntimeError(f"RIL annual-report PDF extraction incomplete: {missing_terms}")
+        if missing_terms or missing_cash_flow_values or len(selected_numbers) < 3:
+            raise RuntimeError(
+                "RIL annual-report PDF extraction incomplete: "
+                f"missing_terms={missing_terms}, "
+                f"missing_cash_flow_values={missing_cash_flow_values}"
+            )
     except Exception as exc:
         report["errors"]["pdf_financial_statement"] = str(exc)[:1500]
 
