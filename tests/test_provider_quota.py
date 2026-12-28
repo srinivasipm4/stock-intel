@@ -58,6 +58,29 @@ class ProviderQuotaLedgerTests(unittest.TestCase):
         ledger.reconcile_charge("dalalos", window, 1, 3)
         self.assertTrue(ledger.is_open("dalalos"))
 
+    def test_routine_target_preserves_priority_reserve(self):
+        ledger = ProviderQuotaLedger(
+            Path(self.temp.name) / "reserve.sqlite3",
+            dalalos_monthly_cap=500,
+            dalalos_routine_target=3,
+        )
+        ledger.reserve("dalalos", 3)
+        with self.assertRaises(QuotaExceeded):
+            ledger.reserve("dalalos", 1)
+        ledger.reserve("dalalos", 1, priority=True)
+        self.assertEqual(ledger.usage("dalalos")["used"], 4)
+
+    def test_priority_request_still_cannot_exceed_hard_cap(self):
+        ledger = ProviderQuotaLedger(
+            Path(self.temp.name) / "hard-cap.sqlite3",
+            dalalos_monthly_cap=2,
+            dalalos_routine_target=1,
+        )
+        ledger.reserve("dalalos", 1, priority=True)
+        ledger.reserve("dalalos", 1, priority=True)
+        with self.assertRaises(QuotaExceeded):
+            ledger.reserve("dalalos", 1, priority=True)
+
     def test_cache_is_reused_until_expiry(self):
         now = datetime(2026, 12, 29, 10, 0, tzinfo=IST)
         key = self.ledger.cache_key("dalalos", "/stocks/ABC/financials",
