@@ -619,6 +619,23 @@ class ScoringTests(unittest.TestCase):
         self.assertIsNone(result["revenue_growth"])
         self.assertIsNone(result["pat_growth"])
 
+    def test_promoter_pledge_is_reported_as_percent_not_fraction(self):
+        result = calculate_financial_metrics(
+            {"pledged_promoter_shares": 10, "promoter_shares": 40}
+        )
+        self.assertEqual(result["promoter_pledge_pct"], 25.0)
+
+    def test_invalid_promoter_pledge_ratio_is_not_reported(self):
+        result = calculate_financial_metrics(
+            {"pledged_promoter_shares": 60, "promoter_shares": 40}
+        )
+        self.assertIsNone(result["promoter_pledge_pct"])
+
+    def test_invalid_missing_component_weight_is_rejected(self):
+        with self.assertRaises(ValueError):
+            score_opportunity({"business_quality": 80},
+                              {"business_quality": 1, "growth_reinvestment": -1})
+
     def test_insufficient_data_guardrail(self):
         result = score_opportunity({"business_quality": 80, "growth_reinvestment": 70})
         self.assertEqual(result["status"], "INSUFFICIENT_DATA")
@@ -782,6 +799,15 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[0]["normal_market_status_raw"], "6")
         self.assertTrue(parsed[1]["is_deleted"])
         self.assertEqual(parsed[1]["effective_to"], date(2027, 1, 1))
+
+    def test_mii_epoch_milliseconds_are_parsed_as_utc_dates(self):
+        payload = "\\n".join([
+            "TckrSymb|SctySrs|ISIN|ListgDt|RmvlDt",
+            "GGBL|SM|INE0R8C01018|1767225600000|0",
+        ]).encode()
+        parsed = parse_security_master_csv(payload, "NSE", date(2026, 12, 28))
+        self.assertEqual(parsed[0]["effective_from"], date(2026, 1, 1))
+        self.assertIsNone(parsed[0]["effective_to"])
 
     def test_watchlist_security_master_match_is_exact(self):
         master = [
@@ -1089,6 +1115,16 @@ class PriceMetricTests(unittest.TestCase):
         self.assertIsNotNone(result["sma50"])
         self.assertEqual(result["delivery_pct_latest"], 35)
         self.assertEqual(result["52w_status"], "REQUIRES_252_SPLIT_BONUS_ADJUSTED_SESSIONS")
+
+    def test_mixed_raw_and_adjusted_prices_do_not_produce_false_technical_metrics(self):
+        rows = [
+            {"trade_date": "2026-12-23", "close": 100},
+            {"trade_date": "2026-12-24", "close": 101, "adjusted_close": 101},
+        ]
+        result = calculate_price_metrics(rows)
+        self.assertTrue(result["mixed_price_basis"])
+        self.assertIsNone(result["daily_return"])
+        self.assertIsNone(result["weekly_return"])
 
     def test_raw_prices_are_flagged_for_corporate_action_adjustment(self):
         rows = [{"trade_date": "2026-12-24", "close": 100, "volume": 10}]
