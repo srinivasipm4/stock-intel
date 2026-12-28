@@ -123,10 +123,12 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         dalal["data"]["periods"] = [{"period_end": "2026-03-31"}]
         fincrux = fincrux_payload()
         fincrux["data"]["quarterly_results"] = [{"period_end": "2026-09-30"}]
-        fincrux["data"]["profit_and_loss"] = [{"period_end": "2026-09-30"}]
-        fincrux["data"]["balance_sheet"] = [{"period_end": "2026-09-30"}]
-        fincrux["data"]["cash_flows"] = [{"period_end": "2026-09-30"}]
-        fincrux["data"]["ratios"] = [{"period_end": "2026-09-30"}]
+        # These sections may be annual in Fincrux's response. They must
+        # not create a false quarterly overlap with DalalOS.
+        fincrux["data"]["profit_and_loss"] = [{"period_end": "2026-03-31"}]
+        fincrux["data"]["balance_sheet"] = [{"period_end": "2026-03-31"}]
+        fincrux["data"]["cash_flows"] = [{"period_end": "2026-03-31"}]
+        fincrux["data"]["ratios"] = [{"period_end": "2026-03-31"}]
         fincrux["data"]["shareholding_quarterly"] = [{"period_end": "2026-09-30"}]
         fincrux["data"]["shareholding_yearly"] = [{"period_end": "2026-03-31"}]
         responses = [
@@ -139,11 +141,13 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         }, clear=False), patch.object(api_test.requests, "get", side_effect=responses):
             report = api_test.run("ADANIPORTS", "consolidated")
         alignment = report["period_alignment"]
-        self.assertEqual(alignment["period_basis"], "quarterly_financial_and_quarterly_shareholding_only")
+        self.assertEqual(alignment["period_basis"], "quarterly_results_and_quarterly_shareholding_only")
         self.assertEqual(alignment["overlap"], [])
         self.assertEqual(alignment["dalalos_only"], ["2026-03-31"])
         self.assertEqual(alignment["fincrux_only"], ["2026-09-30"])
         self.assertEqual(alignment["fincrux_annual_shareholding_periods"], ["2026-03-31"])
+        self.assertEqual(alignment["fincrux_other_section_periods"]["profit_and_loss"], ["2026-03-31"])
+        self.assertEqual(alignment["fincrux_other_section_periods"]["cash_flows"], ["2026-03-31"])
 
     def test_http_429_is_recorded_without_retry(self):
         response = FakeResponse(status_code=429)
