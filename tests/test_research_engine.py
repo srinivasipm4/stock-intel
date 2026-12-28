@@ -282,6 +282,18 @@ class BSESecurityMasterTests(unittest.TestCase):
         self.assertEqual(crosswalk["status"], "COMPLETE")
         self.assertEqual(crosswalk["matches"][0]["bse_scrip_code"], "500325")
 
+    def test_crosswalk_rejects_mixed_observation_dates_within_one_master(self):
+        result = build_exchange_identifier_crosswalk(
+            [{"symbol": "RELIANCE", "isin": "INE002A01018", "observed_on": "2026-12-28"}],
+            [
+                {"scrip_code": "500325", "isin": "INE002A01018", "observed_on": "2026-12-28"},
+                {"scrip_code": "500325", "isin": "INE002A01018", "observed_on": "2026-12-27"},
+            ],
+        )
+        self.assertEqual(result["match_count"], 1)
+        self.assertEqual(result["status"], "INCOMPLETE")
+        self.assertFalse(result["matches"][0]["observation_dates_aligned"])
+
     def test_crosswalk_marks_misaligned_snapshot_dates_incomplete(self):
         result = build_exchange_identifier_crosswalk(
             [{"symbol": "RELIANCE", "isin": "INE002A01018", "observed_on": "2026-12-28"}],
