@@ -3869,32 +3869,20 @@ def run_daily_mainwatchlist_batch():
                 matched_news = matched_news_by_code.get(code, [])
                 fingerprint = create_news_fingerprint(matched_news)
 
-                old_fingerprint = str(
-                    previous.get("newsFingerprint", "")
-                ).strip()
-                previous_analysis = str(previous.get("analysis", "")).strip()
-
-                if (
-                    not is_fresh_priority
-                    and fingerprint
-                    and fingerprint == old_fingerprint
-                    and previous_analysis
-                ):
-                    analysis = previous_analysis
-                    status = "UNCHANGED"
-                else:
-                    analysis = clean_stock_analysis_output(
-                        analyze_weekly_stock_change(
-                            name, code, company, aliases,
-                            weekly_change, matched_news,
-                            volume_metrics=calculate_volume_metrics(volume_rows, code),
-                            sector=str(stock.get("Sector", "")).strip(),
-                            daily_change=parse_percentage(stock.get("Change"))
-                        )
+                # This queue contains only fresh -20% crossings or eligible
+                # retries. Always obtain a fresh stock-specific AI assessment.
+                analysis = clean_stock_analysis_output(
+                    analyze_weekly_stock_change(
+                        name, code, company, aliases,
+                        weekly_change, matched_news,
+                        volume_metrics=calculate_volume_metrics(volume_rows, code),
+                        sector=str(stock.get("Sector", "")).strip(),
+                        daily_change=parse_percentage(stock.get("Change"))
                     )
-                    if not analysis or "AI analysis unavailable" in analysis:
-                        raise RuntimeError("AI analysis failed")
-                    status = "ANALYSED" if matched_news else "NO_RELEVANT_NEWS"
+                )
+                if not analysis or "AI analysis unavailable" in analysis:
+                    raise RuntimeError("AI analysis failed")
+                status = "ANALYSED" if matched_news else "NO_RELEVANT_NEWS"
 
                 # Save a dated record for every stock, including those without news.
                 save_daily_batch_progress(

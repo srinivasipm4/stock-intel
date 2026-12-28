@@ -142,3 +142,25 @@ class MainWatchlistPriorityRetryTests(unittest.TestCase):
     def test_priority_retry_expires_after_seven_days(self):
         prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-10"}
         self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-18"))
+
+
+class MainWatchlistNoRoutineAiTests(unittest.TestCase):
+    def test_only_priority_queue_enters_stock_ai_loop(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        queue = body.index('stocks = [\n        stock for stock in all_stocks')
+        loop = body.index('for stock in stocks:', queue)
+        ai = body.index('analyze_weekly_stock_change(', loop)
+        self.assertLess(queue, loop)
+        self.assertLess(loop, ai)
+        self.assertNotIn('select_mainwatchlist_batch(', body)
+        self.assertIn('non-crossing stocks will not receive AI analysis', body)
+
+    def test_news_archive_covers_full_universe_without_sentiment_ai(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertIn('for archive_stock in all_stocks:', body)
+        self.assertIn('record_news_article(article)', body)
+        self.assertNotIn('analyze_news_sentiment(', body)
