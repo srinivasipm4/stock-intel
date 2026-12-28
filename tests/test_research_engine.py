@@ -570,6 +570,8 @@ class OwnershipTests(unittest.TestCase):
             "in-bse-shp:NonResidentIndiansMember": "non_resident_indian_candidate",
             "in-bse-shp:InvestorEducationAndProtectionFundMember": "investor_education_protection_fund_candidate",
             "in-bse-shp:CustodianOrDRHolderMember": "custodian_or_depository_receipt_holder_candidate",
+            "in-bse-shp:OtherNonInstitutionsMember": "other_non_institutions_candidate",
+            "in-bse-shp:UnitTrustOfIndiaMember": "mutual_funds",
         }
         for member, expected in cases.items():
             with self.subTest(member=member):
