@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode, urljoin
 import re
 
 from dateutil import parser as date_parser
 import feedparser
+import requests
 from lxml import etree
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -64,6 +65,94 @@ def parse_rss_atom(payload: bytes, source: str, source_timezone=None) -> dict:
         })
     return {"entries": entries, "bozo": bool(parsed.bozo),
             "bozo_exception": str(parsed.bozo_exception)[:300] if parsed.bozo else ""}
+
+
+RSS_ALLOWED_HOSTS = {
+    "www.nseindia.com", "nsearchives.nseindia.com",
+    "www.bseindia.com", "beta.bseindia.com", "news.google.com",
+}
+BSE_ANNOUNCEMENTS_RSS = "https://www.bseindia.com/data/xml/announcements.xml"
+BSE_NOTICES_RSS = "https://www.bseindia.com/data/xml/notices.xml"
+
+
+def build_google_news_rss_url(query: str, recency: str = "7d",
+                              hl: str = "en-IN", gl: str = "IN",
+                              ceid: str = "IN:en") -> str:
+    """Build a free Google News RSS search URL for a company or ticker."""
+    query = str(query or "").strip()
+    if not query:
+        raise ValueError("Google News RSS query cannot be empty")
+    if recency not in {"1d", "7d", "30d"}:
+        raise ValueError("Google News RSS recency must be 1d, 7d or 30d")
+    return "https://news.google.com/rss/search?" + urlencode({
+        "q": f"{query} when:{recency}",
+        "hl": hl, "gl": gl, "ceid": ceid,
+    })
+
+
+def fetch_rss_feed(url: str, source: str, timeout: int = 25,
+                   max_bytes: int = 8_000_000) -> dict:
+    """Fetch an allowlisted exchange/Google RSS feed with bounded redirects."""
+    current = str(url or "").strip()
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; StockIntelResearch/1.0)",
+        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+    }
+    response = None
+    try:
+        for _ in range(6):
+            parts = urlsplit(current)
+            if (parts.scheme != "https" or parts.hostname not in RSS_ALLOWED_HOSTS
+                    or parts.username or parts.password or parts.port not in (None, 443)):
+                raise ValueError("RSS URL host is not allowlisted")
+            response = requests.get(
+                current, headers=headers, timeout=timeout, allow_redirects=False,
+                stream=True,
+            )
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                response.close()
+                response = None
+                if not location:
+                    raise ValueError("RSS redirect omitted its Location header")
+                current = urljoin(current, location)
+                continue
+            response.raise_for_status()
+            if response.url:
+                final = urlsplit(response.url)
+                if final.scheme != "https" or final.hostname not in RSS_ALLOWED_HOSTS:
+                    raise ValueError("RSS response redirected outside the allowlist")
+            chunks, size = [], 0
+            for chunk in response.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ValueError("RSS response exceeds maximum size")
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+            parsed = parse_rss_atom(payload, source)
+            parsed["feed_url"] = current
+            parsed["byte_count"] = size
+            return parsed
+        raise ValueError("RSS feed exceeded maximum redirect count")
+    finally:
+        if response is not None:
+            response.close()
+
+
+def fetch_bse_announcements_rss(timeout: int = 25) -> dict:
+    return fetch_rss_feed(BSE_ANNOUNCEMENTS_RSS, "BSE_ANNOUNCEMENTS", timeout)
+
+
+def fetch_bse_notices_rss(timeout: int = 25) -> dict:
+    return fetch_rss_feed(BSE_NOTICES_RSS, "BSE_NOTICES", timeout)
+
+
+def fetch_google_news_rss(query: str, recency: str = "7d",
+                          timeout: int = 25) -> dict:
+    url = build_google_news_rss_url(query, recency=recency)
+    return fetch_rss_feed(url, "GOOGLE_NEWS", timeout)
 
 
 def parse_xbrl_xml_safely(payload: bytes) -> etree._Element:
