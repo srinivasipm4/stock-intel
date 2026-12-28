@@ -2,12 +2,22 @@
 
 This pilot is separate from production monitoring. It does not write to Google Sheets, send Telegram messages, or alter the stock-monitor workflow.
 
-## Manual run
+## Isolated one-shot run before merge
 
-1. In GitHub Actions, select **Isolated DalalOS and Fincrux Fundamentals Test**.
-2. Run it with symbol `ADANIPORTS` and statement basis `consolidated`.
-3. The workflow reads repository secrets `DALAL_API_KEY` and `FINCRUX_API_KEY`. Do not put either key in workflow inputs, code, logs, or artifacts.
-4. Download the `fundamentals-api-validation-report` artifact.
+The workflow file is currently only on this unmerged PR branch. GitHub does not expose a new `workflow_dispatch` workflow for manual runs until the workflow file exists on the repository's default branch. Do not merge this PR just to enable the test.
+
+For an isolated live check before merge, check out `feature/fundamentals-api-validation` in a local or isolated VM and run:
+
+```bash
+python -m pip install requests
+export DALAL_API_KEY="(set securely in your shell)"
+export FINCRUX_API_KEY="(set securely in your shell)"
+TEST_SYMBOL=ADANIPORTS TEST_STATEMENT_BASIS=consolidated REPORT_PATH=fundamentals-api-report.json python fundamentals-api-test.py
+```
+
+The script makes at most one request to each provider, writes a sanitized report, and does not write to Google Sheets, Telegram, or production monitoring. Do not paste keys into chat, source files, shell history, logs, or artifacts.
+
+After the workflow file is on the default branch, the manual GitHub Actions workflow can also be used to run the same one-company check and upload the `fundamentals-api-validation-report` artifact.
 
 The workflow is manual-only. It makes at most one request to each provider per run and never retries HTTP 429.
 
