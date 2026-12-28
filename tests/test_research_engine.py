@@ -83,6 +83,22 @@ class SecurityIdentityTests(unittest.TestCase):
         self.assertEqual(identity.isin, "INE0R8C01018")
         self.assertEqual(history["ambiguous_observations"], [])
 
+    def test_official_same_isin_series_variants_merge_into_one_effective_interval(self):
+        snapshots = [
+            {"exchange": "NSE", "segment": "SME", "symbol": "GGBL",
+             "series": "SM", "scrip_code": "24439", "isin": "INE0R8C01018",
+             "observed_on": date(2026, 12, 28),
+             "effective_from": date(2014, 7, 13), "effective_to": None},
+            {"exchange": "NSE", "segment": "SME", "symbol": "GGBL",
+             "series": "ST", "scrip_code": "24442", "isin": "INE0R8C01018",
+             "observed_on": date(2026, 12, 28),
+             "effective_from": date(2014, 7, 13), "effective_to": None},
+        ]
+        history = build_effective_security_history(snapshots)
+        self.assertEqual(len(history["records"]), 1)
+        identity = resolve_effective_identity(history["records"], "NSE", "GGBL", date(2026, 12, 28))
+        self.assertEqual(identity.isin, "INE0R8C01018")
+
     def test_official_exchange_effective_dates_override_snapshot_inference(self):
         snapshots = [
             {"exchange": "NSE", "segment": "EQUITY", "symbol": "RELIANCE",
