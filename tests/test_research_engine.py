@@ -486,6 +486,10 @@ class OwnershipTests(unittest.TestCase):
         self.assertTrue(result["identity_valid"])
         self.assertEqual(result["facts"][0]["shareholder_group_candidate"], "promoter_promoter_group")
         self.assertFalse(result["eligible_for_ownership_scoring"])
+        self.assertIn(
+            "percentage_scale_and_unit_semantics_not_independently_verified",
+            result["scoring_blockers"],
+        )
 
     def test_rejects_mismatched_issuer(self):
         result = extract_shareholding_xbrl(self.SAMPLE, {"OTHER"})
