@@ -152,7 +152,11 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
         # distinct issuer/security identity. NSE can publish parallel SM/ST
         # rows for one SME listing; only an ISIN or exchange-code transition
         # should create a new effective identity.
-        identity = (isin, code)
+        # NSE can assign separate instrument IDs to SM/ST series variants
+        # for one ISIN. The ISIN is the security identity; the instrument ID
+        # and series remain source metadata. BSE watchlist identity is its
+        # numeric scrip code, so retain that code within the identity tuple.
+        identity = (isin, code if exchange == "BSE" else "")
         grouped.setdefault(key, []).append({
             "observed_on": observed, "identity": identity,
             "effective_from": effective_from, "effective_to": effective_to,
