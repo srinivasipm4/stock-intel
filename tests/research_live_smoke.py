@@ -23,7 +23,10 @@ def _download_latest(dataset: str, start: date, lookback: int) -> dict:
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             failures.append({"date": day.isoformat(), "status": status, "error": str(exc)[:180]})
-            if status not in (None, 404):
+            # A 404 may mean a non-trading day or a missing report. Network,
+            # throttling and access errors stop immediately rather than retrying
+            # many dates against an exchange endpoint.
+            if status != 404:
                 break
     raise RuntimeError(json.dumps({"dataset": dataset, "failures": failures[-5:]}))
 
