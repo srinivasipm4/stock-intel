@@ -13,7 +13,7 @@ from research_engine.source_catalog import download_nse_report, download_nse_dai
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
-from research_engine.ownership import extract_shareholding_xbrl
+from research_engine.ownership import extract_shareholding_xbrl, reconcile_shareholding_summary
 from research_engine.bse_security_master import build_exchange_identifier_crosswalk
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.institutional_data import fetch_fii_dii_activity
@@ -236,6 +236,9 @@ def run(start: date, lookback: int) -> dict:
         expected_entity_id = crosswalk["matches"][0]["bse_entity_id_for_xbrl"]
         parsed = extract_shareholding_xbrl(xbrl_payload, {expected_entity_id})
         target_period = str(latest["as_on_date"])
+        summary_reconciliation = reconcile_shareholding_summary(
+            parsed["facts"], latest.get("raw_metadata", {}), target_period
+        )
         shareholding_percentage_facts = [
             fact for fact in parsed["facts"]
             if fact.get("concept") == "shareholdingasapercentageoftotalnumberofshares"
@@ -304,6 +307,7 @@ def run(start: date, lookback: int) -> dict:
                 )}
                 for fact in shareholding_percentage_facts
             ],
+            "summary_reconciliation": summary_reconciliation,
             "eligible_for_ownership_scoring": parsed["eligible_for_ownership_scoring"],
             "scoring_blockers": parsed["scoring_blockers"],
             "xml_preview": xbrl_payload[:500].decode("utf-8", errors="replace"),
