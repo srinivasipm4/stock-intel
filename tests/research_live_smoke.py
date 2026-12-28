@@ -6,7 +6,7 @@ import json
 from datetime import date, timedelta
 import sys
 
-from research_engine.source_catalog import download_nse_report
+from research_engine.source_catalog import download_nse_report, download_latest_nse_catalogue_report
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 
@@ -18,6 +18,8 @@ def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> 
 
 
 def _download_latest(dataset: str, start: date, lookback: int) -> dict:
+    if dataset in {"sme_eod", "security_master"}:
+        return download_latest_nse_catalogue_report(dataset, start, lookback)
     failures = []
     for offset in range(lookback + 1):
         day = start - timedelta(days=offset)
