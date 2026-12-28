@@ -242,6 +242,15 @@ class BSESecurityMasterTests(unittest.TestCase):
         self.assertEqual(crosswalk["status"], "COMPLETE")
         self.assertEqual(crosswalk["matches"][0]["bse_scrip_code"], "500325")
 
+    def test_crosswalk_marks_misaligned_snapshot_dates_incomplete(self):
+        result = build_exchange_identifier_crosswalk(
+            [{"symbol": "RELIANCE", "isin": "INE002A01018", "observed_on": "2026-12-28"}],
+            [{"scrip_code": "500325", "isin": "INE002A01018", "observed_on": "2026-09-30"}],
+        )
+        self.assertEqual(result["match_count"], 1)
+        self.assertEqual(result["status"], "INCOMPLETE")
+        self.assertEqual(len(result["date_mismatches"]), 1)
+
     def test_crosswalk_quarantines_duplicate_bse_codes_for_same_isin(self):
         nse = [{"symbol": "RELIANCE", "isin": "INE002A01018"}]
         bse = [
