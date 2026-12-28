@@ -1,4 +1,4 @@
-"""Optional live NSE smoke test; read-only and non-blocking in CI."""
+"""Optional live-source smoke; direct NSE downloads require a permission reference."""
 from __future__ import annotations
 
 import argparse
@@ -566,7 +566,11 @@ def run(start: date, lookback: int) -> dict:
             "udiff_eod", "sme_eod", "security_master", "full_bhavcopy",
             "ownership_xbrl", "fii_dii",
         ):
-            if key in report["errors"]:
+            if (
+                key in report["errors"]
+                and "NSE direct automated collection is disabled by default"
+                in report["errors"][key]
+            ):
                 report["skipped"][key] = report["errors"].pop(key)
         report["skipped"]["nse_direct_exchange_downloads"] = (
             "Skipped: NSE direct automated collection requires express written permission. "
