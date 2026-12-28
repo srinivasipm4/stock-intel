@@ -257,6 +257,13 @@ def run(start: date, lookback: int) -> dict:
                 and fact.get("shareholder_group_candidate") == "unclassified"
                 for fact in parsed["facts"]
             ),
+            "unclassified_percentage_dimension_counts": dict(Counter(
+                dimension.get("member", "")
+                for fact in parsed["facts"]
+                if fact.get("is_percentage_concept_candidate")
+                and fact.get("shareholder_group_candidate") == "unclassified"
+                for dimension in fact.get("dimensions", [])
+            )),
             "sample_percentage_facts": [
                 {key: fact.get(key) for key in (
                     "concept", "raw_value", "context_ref", "period", "unit_ref",
