@@ -64,7 +64,7 @@ class DalalScreenPilotTests(unittest.TestCase):
                 [{"symbol": "ABC", "isin": "INE000A01000"},
                  {"symbol": "XYZ", "isin": "INE000C01000"},
                  {"symbol": "MISSING", "isin": "INE000D01000"}],
-                max_rows=3, ledger_path=Path(temp) / "quota.sqlite3",
+                max_rows=3, page_size=2, ledger_path=Path(temp) / "quota.sqlite3",
             )
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["matched_watchlist_symbols"], ["ABC", "XYZ"])
@@ -85,7 +85,7 @@ class DalalScreenPilotTests(unittest.TestCase):
         ), patch.object(pilot.requests, "post", side_effect=responses) as post:
             report = pilot.run(
                 "ROE > 10%", [{"symbol": "ABC"}, {"symbol": "XYZ"}],
-                max_rows=2, ledger_path=Path(temp) / "quota.sqlite3",
+                max_rows=2, page_size=1, ledger_path=Path(temp) / "quota.sqlite3",
             )
         self.assertEqual(report["status"], "SNAPSHOT_MISMATCH")
         self.assertEqual(post.call_count, 2)
