@@ -206,7 +206,7 @@ def run(start: date, lookback: int) -> dict:
             "INTEGRATED_FILING_GOVERNANCE_207621_30102026195907_iXBRL_WEB.html"
         )
         crosswalk = build_exchange_identifier_crosswalk(
-            [{"symbol": "RELIANCE", "isin": expected_isin, "observed_on": args.date.isoformat()}],
+            [{"symbol": "RELIANCE", "isin": expected_isin, "observed_on": latest["as_on_date"]}],
             [{"scrip_code": "500325", "symbol": "RELIANCE", "isin": "INE002A01018",
               "observed_on": "2026-09-30"}],
         )
