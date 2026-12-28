@@ -115,6 +115,9 @@ def calculate_financial_metrics_from_facts(
     revenue_growth = _growth(revenue, previous_revenue) if previous_revenue is not None else None
     pat_growth = _growth(pat, previous_pat) if previous_pat is not None else None
     return {
+        "statement_basis": statement_basis,
+        "currency_unit": currency_unit,
+        "period_type": period_type,
         "revenue_growth": revenue_growth,
         "pat_growth": pat_growth,
         "profit_growth": pat_growth,
