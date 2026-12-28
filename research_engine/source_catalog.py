@@ -223,6 +223,60 @@ def validate_nse_report_payload(dataset: str, payload: bytes) -> dict:
 
 
 
+def _fetch_nse_json(url: str, *, timeout: int = 30,
+                   max_bytes: int = 20 * 1024 * 1024) -> dict:
+    """Fetch NSE JSON with redirect allowlisting and a bounded response body."""
+    current_url = url
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "Referer": "https://www.nseindia.com/all-reports",
+    }
+    for _ in range(6):
+        validate_official_download_url(current_url)
+        response = requests.get(
+            current_url, timeout=timeout, headers=headers,
+            allow_redirects=False, stream=True,
+        )
+        try:
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                if not location:
+                    raise ValueError("NSE JSON redirect omitted Location header")
+                current_url = urljoin(current_url, location)
+                validate_official_download_url(current_url)
+                continue
+            response.raise_for_status()
+            validate_official_download_url(response.url or current_url)
+            length = response.headers.get("Content-Length")
+            if length and int(length) > max_bytes:
+                raise ValueError("NSE JSON response exceeds configured size limit")
+            parts, total = [], 0
+            for chunk in response.iter_content(chunk_size=128 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("NSE JSON response exceeds configured size limit")
+                parts.append(chunk)
+            payload = b"".join(parts)
+            if not payload:
+                raise ValueError("NSE JSON response is empty")
+            import json
+            try:
+                return json.loads(payload.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise ValueError("NSE endpoint returned invalid JSON") from exc
+        finally:
+            response.close()
+    raise ValueError("NSE JSON request exceeded maximum redirects")
+
+
 def download_nse_daily_report(dataset: str, as_of_date: date,
                               lookback_days: int = 10,
                               timeout: int = 30) -> dict:
@@ -238,21 +292,7 @@ def download_nse_daily_report(dataset: str, as_of_date: date,
         raise ValueError("lookback_days must not be negative")
     segment = "sme" if dataset == "sme_eod" else "CM"
     api_url = f"https://www.nseindia.com/api/daily-reports?key={segment}"
-    response = requests.get(
-        api_url, timeout=timeout,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-IN,en;q=0.9",
-            "Referer": "https://www.nseindia.com/all-reports",
-        },
-    )
-    response.raise_for_status()
-    metadata = response.json()
+    metadata = _fetch_nse_json(api_url, timeout=timeout)
     earliest = date.fromordinal(as_of_date.toordinal() - lookback_days)
     candidates = []
     for bucket in ("CurrentDay", "PreviousDay"):
