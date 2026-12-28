@@ -92,6 +92,16 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(typo_result["status"], "PASS")
         self.assertEqual(typo_result["quarterly_section_key"], "quaterly_results")
 
+    def test_fincrux_extracts_provider_specific_period_fields(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            {"financial_year": "FY2026", "quarter_end_date": "2026-09-30", "total_revenue": 100}
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
+        self.assertIn("quarter_end_date", result["section_period_fields"]["quarterly_results"])
+        self.assertIn("total_revenue", result["section_row_fields"]["quarterly_results"])
+
     def test_fincrux_rejects_empty_financial_sections(self):
         payload = fincrux_payload()
         for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
