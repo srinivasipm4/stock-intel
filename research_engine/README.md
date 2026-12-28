@@ -36,7 +36,7 @@ Telegram, GitHub Actions dispatch, or production mutation code.
 - AI output is supplemental. Deterministic source facts and calculations remain
   reproducible without AI.
 
-## Local tests
+## Local tests and workbook audit
 
 Install base and isolated dependencies:
 
@@ -44,6 +44,19 @@ Install base and isolated dependencies:
 pip install -r requirements.txt
 pip install -r requirements-research.txt
 python -m unittest discover -s tests -v
+```
+
+Run a metadata-only audit of the MainWatchlist workbook without any exchange
+EOD files or network access:
+
+```bash
+python -m research_engine.workbook_audit --workbook Stock\ Analysis.xlsx --sheet MainWatchlist --metadata-only --output watchlist_metadata_audit.json
+```
+
+For full exchange coverage, supply dated NSE and/or BSE official EOD files:
+
+```bash
+python -m research_engine.workbook_audit --workbook Stock\ Analysis.xlsx --sheet MainWatchlist --nse NSE_UDiFF.zip --bse BSE_Bhavcopy.csv --output market_coverage_audit.json
 ```
 
 Live source checks are separate from unit tests and must be run with a dated
@@ -118,9 +131,10 @@ with `validate_balance_sheet_equation`.
 A real-data calculation fixture uses Reliance Industries' FY2025-26
 consolidated annual report. It validates growth, ROE, ROCE, operating cash
 conversion, leverage, EBITDA margin, ROA, current ratio, interest coverage,
-free cash flow and the balance-sheet equation. This validates ratio math
-against published figures; it does not claim that the PDF extraction pipeline
-has yet been validated on the original report bytes.
+free cash flow and the balance-sheet equation. The live PDF smoke also
+downloads the original 147-page report, locates the consolidated statements,
+and extracts current/comparative operating, investing, financing and net
+cash-movement values from the cash-flow statement in INR crore.
 
 
 ## Free RSS news sources
