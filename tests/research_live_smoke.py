@@ -119,6 +119,7 @@ def run(start: date, lookback: int) -> dict:
         rows = parse_security_master_csv(
             master["content"], "NSE", date.fromisoformat(master["trade_date"])
         )
+        master_rows = rows
         as_of = date.fromisoformat(master["trade_date"])
         by_symbol = {}
         for row in rows:
