@@ -38,13 +38,14 @@ def parse_security_master_csv(payload: bytes, exchange: str,
         code = _first(row, ("FinInstrmId", "SC_CODE", "SCRIP_CD", "SecurityCode", "ScripCode"))
         series = _first(row, ("SctySrs", "SERIES", "Series")).upper()
         isin = _first(row, ("ISIN", "ISIN_CODE", "ISINCode")).upper()
-        start = _parse_date(_first(row, ("TradgStartDt", "ListingDate", "ListDt", "EffectiveFrom")))
-        end = _parse_date(_first(row, ("LstTrdngDt", "DelistingDate", "EffectiveTo")))
+        start = _parse_date(_first(row, ("FinInstrmActlStartDt", "SctyActlStartDt", "TradgStartDt", "ListingDate", "ListDt", "EffectiveFrom")))
+        end = _parse_date(_first(row, ("FinInstrmActlEndDt", "SctyActlEndDt", "LstTrdngDt", "DelistingDate", "EffectiveTo")))
         segment = "SME" if series == "SM" else "EQUITY"
         output.append({
             "exchange": exchange.upper(), "symbol": symbol, "scrip_code": code,
             "series": series, "segment": segment, "isin": isin,
-            "effective_from": start or as_of_date, "effective_to": end,
+            "effective_from": start, "effective_to": end,
+            "observed_on": as_of_date,
             "raw_fields": {str(k): str(v) for k, v in row.items()},
         })
     return output
