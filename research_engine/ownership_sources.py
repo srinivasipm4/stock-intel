@@ -1,23 +1,17 @@
-"""NSE shareholding-pattern filing index and XBRL download adapter.
-
-The NSE page exposes a public JSON-backed filing table. The API is not
-formally documented; this module therefore validates response shape, issuer
-symbol, URL host and XBRL identity before returning filing data.
-"""
+"""NSE shareholding-pattern filing discovery and safe XBRL download adapter."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from urllib.parse import urljoin
-import re
 import requests
 
 from dateutil import parser as date_parser
-
 from .source_catalog import validate_official_download_url
 
 
 NSE_SHAREHOLDING_PAGE = "https://www.nseindia.in/companies-listing/corporate-filings-shareholding-pattern"
 NSE_SHAREHOLDING_API = "https://www.nseindia.com/api/corporate-share-holdings-master"
+_REDIRECTS = {301, 302, 303, 307, 308}
 
 
 def _parse_nse_date(value):
@@ -27,6 +21,31 @@ def _parse_nse_date(value):
         return date_parser.parse(str(value), dayfirst=True, fuzzy=False).date()
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def _get_official(session, url: str, *, timeout: int = 30,
+                  stream: bool = False, max_redirects: int = 5):
+    current = url
+    for _ in range(max_redirects + 1):
+        validate_official_download_url(current)
+        response = session.get(
+            current, timeout=timeout, stream=stream,
+            allow_redirects=False,
+            headers={"Referer": NSE_SHAREHOLDING_PAGE, "Accept": "*/*"},
+        )
+        if response.status_code in _REDIRECTS:
+            location = response.headers.get("Location")
+            response.close()
+            if not location:
+                raise ValueError("NSE redirect omitted Location header")
+            current = urljoin(current, location)
+            # Validate the target before a second network request.
+            validate_official_download_url(current)
+            continue
+        response.raise_for_status()
+        validate_official_download_url(response.url or current)
+        return response
+    raise ValueError("NSE redirect limit exceeded")
 
 
 def make_nse_session(timeout: int = 30) -> requests.Session:
@@ -41,16 +60,21 @@ def make_nse_session(timeout: int = 30) -> requests.Session:
         "Accept-Language": "en-IN,en;q=0.9",
         "Referer": NSE_SHAREHOLDING_PAGE,
     })
-    bootstrap = session.get("https://www.nseindia.com/", timeout=timeout)
-    bootstrap.raise_for_status()
-    validate_official_download_url(bootstrap.url)
+    response = session.get(
+        "https://www.nseindia.com/", timeout=timeout, allow_redirects=False
+    )
+    if response.status_code in _REDIRECTS:
+        response.close()
+        raise ValueError("Unexpected redirect while initialising NSE session")
+    response.raise_for_status()
+    validate_official_download_url(response.url)
     return session
 
 
 def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
                                     session: requests.Session | None = None,
                                     timeout: int = 30) -> dict:
-    """Return validated filings for one exact NSE ticker and segment."""
+    """Return filings for an exact NSE ticker; discard missing/conflicting symbols."""
     ticker = str(symbol or "").strip().upper()
     if not ticker or not ticker.replace("-", "").replace("&", "").isalnum():
         raise ValueError("A valid NSE symbol is required")
@@ -69,9 +93,18 @@ def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
                 "X-Requested-With": "XMLHttpRequest",
             },
             timeout=timeout,
+            allow_redirects=False,
         )
+        if response.status_code in _REDIRECTS:
+            location = response.headers.get("Location")
+            response.close()
+            if not location:
+                raise ValueError("NSE shareholding API redirect omitted Location")
+            target = urljoin(NSE_SHAREHOLDING_API, location)
+            redirect = _get_official(client, target, timeout=timeout)
+            response = redirect
         response.raise_for_status()
-        validate_official_download_url(response.url)
+        validate_official_download_url(response.url or NSE_SHAREHOLDING_API)
         body = response.json()
         if isinstance(body, dict):
             records = body.get("data") or body.get("records")
@@ -90,7 +123,7 @@ def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
             response_symbol = str(
                 item.get("symbol") or item.get("symbolName") or item.get("underlyingSymbol") or ""
             ).strip().upper()
-            if not response_symbol or response_symbol != ticker:
+            if response_symbol != ticker:
                 continue
             as_on = _parse_nse_date(item.get("date") or item.get("asOnDate") or item.get("periodEndDate"))
             submission = _parse_nse_date(item.get("submissionDate") or item.get("broadcastDate"))
@@ -125,45 +158,32 @@ def download_shareholding_xbrl(filing: dict, *,
                                session: requests.Session | None = None,
                                timeout: int = 30,
                                max_bytes: int = 20 * 1024 * 1024) -> bytes:
-    """Download one XBRL file, validating each redirect before following it."""
+    """Download one XBRL from the validated NSE host allowlist."""
     url = str(filing.get("xbrl_url") or "").strip()
     validate_official_download_url(url)
     own_session = session is None
     client = session or make_nse_session(timeout)
-    current_url = url
     try:
-        for _ in range(6):
-            validate_official_download_url(current_url)
-            response = client.get(current_url, timeout=timeout, stream=True,
-                                  allow_redirects=False)
-            if response.status_code in {301, 302, 303, 307, 308}:
-                location = response.headers.get("Location")
-                response.close()
-                if not location:
-                    raise ValueError("XBRL redirect omitted its Location header")
-                current_url = urljoin(current_url, location)
-                continue
-            try:
-                response.raise_for_status()
-                validate_official_download_url(response.url)
-                length = response.headers.get("Content-Length")
-                if length and int(length) > max_bytes:
+        response = _get_official(client, url, timeout=timeout, stream=True)
+        try:
+            length = response.headers.get("Content-Length")
+            if length and int(length) > max_bytes:
+                raise ValueError("Shareholding XBRL exceeds configured size limit")
+            chunks, total = [], 0
+            for chunk in response.iter_content(chunk_size=128 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
                     raise ValueError("Shareholding XBRL exceeds configured size limit")
-                parts, total = [], 0
-                for chunk in response.iter_content(chunk_size=128 * 1024):
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise ValueError("Shareholding XBRL exceeds configured size limit")
-                    parts.append(chunk)
-                payload = b"".join(parts)
-                if not re.search(rb"<(?:[A-Za-z_][\w.-]*:)?xbrl\b", payload[:4096], re.I):
-                    raise ValueError("NSE shareholding response is not an XBRL document")
-                return payload
-            finally:
-                response.close()
-        raise ValueError("XBRL download exceeded the maximum redirect count")
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+            stripped = payload.lstrip()
+            if not (stripped.startswith(b"<?xml") or stripped.startswith(b"<xbrl") or stripped.startswith(b"<xbrli:xbrl")):
+                raise ValueError("NSE shareholding download is not an XBRL/XML document")
+            return payload
+        finally:
+            response.close()
     finally:
         if own_session:
             client.close()
