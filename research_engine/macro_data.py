@@ -101,24 +101,36 @@ def parse_public_excel(payload: bytes, source: str, sheet_name=0) -> dict:
 
 
 def parse_amfi_nav_text(payload: bytes) -> dict:
-    """Parse AMFI scheme NAV text; these are not FII/DII stock holdings or flows."""
+    """Parse AMFI's 8-column semicolon NAV export with its official field order."""
     text = payload.decode("utf-8-sig", errors="replace")
     rows = []
+    header = None
     for line in text.splitlines():
         parts = [item.strip() for item in line.split(";")]
-        if len(parts) < 6 or not parts[0].isdigit():
+        if not parts or not parts[0]:
+            continue
+        if parts[0].lower() == "scheme code":
+            header = [item.lower() for item in parts]
+            continue
+        if not parts[0].isdigit() or len(parts) < 8:
+            continue
+        try:
+            nav_value = float(parts[6].replace(",", ""))
+        except (TypeError, ValueError):
             continue
         rows.append({
             "scheme_code": parts[0],
-            "isin_dividend": parts[1],
-            "isin_growth": parts[2],
-            "isin_reinvestment": parts[3],
-            "scheme_name": parts[4],
-            "nav": parts[5],
-            "date": parts[6] if len(parts) > 6 else "",
+            "isin_dividend_or_growth": parts[1],
+            "isin_reinvestment": parts[2],
+            "scheme_name": parts[3],
+            "plan": parts[4],
+            "option": parts[5],
+            "nav": nav_value,
+            "date": parts[7],
         })
     return {
         "source": "AMFI NAV text",
+        "headers": header,
         "row_count": len(rows),
         "rows": rows,
         "data_type": "scheme_nav_not_fii_dii_or_stock_ownership",
