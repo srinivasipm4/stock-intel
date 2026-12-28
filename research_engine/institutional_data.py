@@ -106,6 +106,10 @@ def parse_fii_dii_activity(payload) -> dict:
         "finality": "PROVISIONAL",
         "market_level_only": True,
         "stock_specific": False,
+        "scope_note": (
+            "NSE publishes separate NSE-only and combined BSE/NSE/MSEI datasets; "
+            "the default API endpoint's correspondence to either scope is unverified."
+        ),
         "source_note": (
             "NSE states that FII/FPI and DII activity is provisional and subject "
             "to custodial confirmation; final FPI figures should be checked with NSDL/CDSL."
