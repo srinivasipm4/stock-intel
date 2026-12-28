@@ -632,7 +632,8 @@ class ScoringTests(unittest.TestCase):
         self.assertAlmostEqual(values["operating_cash_to_pat"], 0.75)
 
     def test_financial_metrics_reconcile_with_ril_fy2025_26_consolidated_report(self):
-        # Source: RIL Integrated Annual Report 2025-26, Consolidated Financial
+        # Source: https://www.ril.com/ar2025-26/RIL_IAR%202026.pdf
+        # RIL Integrated Annual Report 2025-26, Consolidated Financial
         # Statements, printed pages 196-201. All monetary values are INR crore.
         # ROE uses owners' PAT / average owners' equity; ROCE uses EBIT /
         # average capital employed (total assets less current liabilities).
