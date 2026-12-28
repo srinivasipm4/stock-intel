@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from io import BytesIO
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 import zipfile
 import gzip
 import re
@@ -71,7 +71,9 @@ def _allowed_host(host: str) -> bool:
 
 def validate_official_download_url(url: str) -> None:
     parts = urlsplit(str(url or ""))
-    if parts.scheme != "https" or not _allowed_host(parts.hostname or ""):
+    if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
+        raise ValueError("Official download URL must use HTTPS without credentials or a nonstandard port")
+    if not _allowed_host(parts.hostname or ""):
         raise ValueError(
             "Automated file retrieval is enabled only for official NSE hosts. "
             "BSE files require manual import until automation terms or a data licence are confirmed."
