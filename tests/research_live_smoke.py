@@ -14,6 +14,7 @@ from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.bse_security_master import build_exchange_identifier_crosswalk
+from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.institutional_data import fetch_fii_dii_activity
 from research_engine.macro_data import (
     fetch_public_csv, parse_amfi_nav_text, parse_public_csv,
