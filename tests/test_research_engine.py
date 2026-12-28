@@ -211,6 +211,15 @@ class ScoringTests(unittest.TestCase):
         self.assertAlmostEqual(values["roe"], 0.12)
         self.assertAlmostEqual(values["operating_cash_to_pat"], 0.75)
 
+    def test_growth_and_ratios_do_not_use_nonpositive_denominators(self):
+        values = calculate_financial_metrics(
+            {"revenue": 10, "pat": 2, "total_equity": -5},
+            {"revenue": -10, "pat": 0},
+        )
+        self.assertIsNone(values["revenue_growth"])
+        self.assertIsNone(values["pat_growth"])
+        self.assertIsNone(values["debt_to_equity"])
+
     def test_opportunity_score_reweights_only_when_coverage_valid(self):
         scores = {"business_quality": 80, "growth_reinvestment": 70,
                   "valuation": 60, "ownership_governance": 90,
@@ -238,6 +247,8 @@ class ScoringTests(unittest.TestCase):
     def test_rejects_out_of_range_score(self):
         with self.assertRaises(ValueError):
             score_opportunity({"business_quality": 101})
+        with self.assertRaises(ValueError):
+            score_opportunity({"business_quality": 80}, weights={"business_quality": 0})
 
     def test_company_type_metric_sets_are_distinct(self):
         bank = validate_peer_comparability("banks", ["ROA", "NIM"])
@@ -474,6 +485,25 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(len(result["rejected"]), 1)
         self.assertEqual(result["evaluated"], 1)
         self.assertTrue(result["outcomes"][0]["multibagger_2x"])
+
+    def test_backtest_rejects_missing_availability_timestamp_and_duplicate_sessions(self):
+        history = {"NSE:ABC": [
+            {"trade_date": "2026-01-01", "adjusted_close": 100},
+            {"trade_date": "2026-01-02", "adjusted_close": 110},
+            {"trade_date": "2026-01-02", "adjusted_close": 111},
+        ]}
+        signals = [
+            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01"},
+            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01",
+             "data_available_at": "2026-01-01"},
+        ]
+        result = evaluate_point_in_time_signals(
+            signals, history, holding_sessions=1,
+            historical_universe_includes_delisted=True
+        )
+        reasons = {item["reason"] for item in result["rejected"]}
+        self.assertIn("missing_data_availability_timestamp", reasons)
+        self.assertIn("duplicate_price_sessions", reasons)
 
 
 class NSEReportResolverTests(unittest.TestCase):
