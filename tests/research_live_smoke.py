@@ -496,6 +496,28 @@ def run(start: date, lookback: int) -> dict:
             key for key, value in required_cash_flow_values.items()
             if value not in combined_text
         ]
+        cash_flow_page_number = matches.get("consolidated_cash_flow", [None])[0]
+        cash_flow_page_text = extracted_text.get(cash_flow_page_number, "")
+        cash_flow_line_items = extract_statement_line_items(
+            cash_flow_page_text,
+            {
+                "operating_cash_flow": r"net cash flow from operating activities",
+                "investing_cash_flow": r"net cash used in investing activities",
+                "financing_cash_flow": r"net cash flow from.*financing activities",
+                "net_increase_cash": r"net increase in cash and cash equivalents",
+            },
+        )
+        expected_cash_flow_values = {
+            "operating_cash_flow": 192113.0,
+            "investing_cash_flow": -101089.0,
+            "financing_cash_flow": -51549.0,
+            "net_increase_cash": 39475.0,
+        }
+        mismatched_cash_flow_values = [
+            key for key, expected in expected_cash_flow_values.items()
+            if cash_flow_line_items["items"].get(key, {}).get("current_value") != expected
+        ]
+        cash_flow_unit_found = bool(re.search(r"\\bin crore\\b", cash_flow_page_text, re.I))
         report["results"]["pdf_financial_statement"] = {
             "source_url": downloaded["url"],
             "byte_count": downloaded["byte_count"],
@@ -512,16 +534,26 @@ def run(start: date, lookback: int) -> dict:
                 if value in combined_text
             ],
             "missing_cash_flow_numeric_markers": missing_cash_flow_values,
+            "cash_flow_line_items": cash_flow_line_items,
+            "cash_flow_value_mismatches": mismatched_cash_flow_values,
+            "cash_flow_unit_detected": cash_flow_unit_found,
             "cash_flow_extracted_rows": [
                 line.strip() for line in combined_text.splitlines()
                 if re.search(r"(operating activities|investing activities|financing activities|increase in cash and cash equivalents)", line, re.I)
             ],
         }
-        if missing_terms or missing_cash_flow_values or len(selected_numbers) < 3:
+        if (
+            missing_terms or missing_cash_flow_values or mismatched_cash_flow_values
+            or not cash_flow_unit_found or cash_flow_line_items["status"] != "complete"
+            or len(selected_numbers) < 3
+        ):
             raise RuntimeError(
                 "RIL annual-report PDF extraction incomplete: "
                 f"missing_terms={missing_terms}, "
-                f"missing_cash_flow_values={missing_cash_flow_values}"
+                f"missing_cash_flow_values={missing_cash_flow_values}, "
+                f"mismatched_cash_flow_values={mismatched_cash_flow_values}, "
+                f"cash_flow_unit_found={cash_flow_unit_found}, "
+                f"line_item_status={cash_flow_line_items['status']}"
             )
     except Exception as exc:
         report["errors"]["pdf_financial_statement"] = str(exc)[:1500]
