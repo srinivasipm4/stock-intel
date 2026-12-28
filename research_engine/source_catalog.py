@@ -215,6 +215,87 @@ def validate_nse_report_payload(dataset: str, payload: bytes) -> dict:
 
 
 
+
+def download_nse_daily_report(dataset: str, as_of_date: date,
+                              lookback_days: int = 10,
+                              timeout: int = 30) -> dict:
+    """Use NSE's daily-reports metadata API for SME and MII security files.
+
+    The API exposes CurrentDay and PreviousDay file metadata, including the
+    official file path/name and trading date. This is more reliable than
+    guessing archive paths or scraping client-rendered report-page HTML.
+    """
+    if dataset not in {"sme_eod", "security_master"}:
+        raise ValueError("Daily-reports API supports SME EOD and security master only")
+    if lookback_days < 0:
+        raise ValueError("lookback_days must not be negative")
+    segment = "sme" if dataset == "sme_eod" else "CM"
+    api_url = f"https://www.nseindia.com/api/daily-reports?key={segment}"
+    response = requests.get(
+        api_url, timeout=timeout,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-IN,en;q=0.9",
+            "Referer": "https://www.nseindia.com/all-reports",
+        },
+    )
+    response.raise_for_status()
+    metadata = response.json()
+    earliest = date.fromordinal(as_of_date.toordinal() - lookback_days)
+    candidates = []
+    for bucket in ("CurrentDay", "PreviousDay"):
+        for item in metadata.get(bucket, []) or []:
+            label = str(item.get("displayName") or item.get("fileKey") or "")
+            normalized = label.lower()
+            if dataset == "sme_eod":
+                matches_dataset = "sme" in normalized and "bhavcopy" in normalized
+            else:
+                matches_dataset = "mii" in normalized and "security" in normalized
+                if "bse exclusive" in normalized:
+                    matches_dataset = False
+                if "nse listed securities" not in normalized and matches_dataset:
+                    # Some API versions omit the qualifier; keep a candidate
+                    # only if no explicit BSE-exclusive label is present.
+                    matches_dataset = True
+            if not matches_dataset:
+                continue
+            raw_date = str(item.get("tradingDate") or "").strip()
+            parsed_date = None
+            for fmt in ("%d-%b-%Y", "%d-%B-%Y", "%Y-%m-%d"):
+                try:
+                    parsed_date = datetime.strptime(raw_date, fmt).date()
+                    break
+                except ValueError:
+                    continue
+            if not parsed_date or not earliest <= parsed_date <= as_of_date:
+                continue
+            file_path = str(item.get("filePath") or "").strip()
+            file_name = str(item.get("fileActlName") or "").strip()
+            if not file_path or not file_name:
+                continue
+            url = file_path.rstrip("/") + "/" + file_name
+            candidates.append((parsed_date, label, item, url))
+    if not candidates:
+        raise FileNotFoundError(
+            f"NSE daily-reports API returned no {dataset} file between "
+            f"{earliest.isoformat()} and {as_of_date.isoformat()}; "
+            f"available keys: {sorted(metadata.keys())}"
+        )
+    report_date, label, item, url = max(candidates, key=lambda value: value[0])
+    payload = download_official_file(url, timeout=timeout)
+    validation = validate_nse_report_payload(dataset, payload)
+    return {
+        "dataset": dataset, "trade_date": report_date.isoformat(),
+        "url": url, "label": label, "file_key": item.get("fileKey"),
+        "byte_count": len(payload), "validation": validation, "content": payload,
+    }
+
+
 def download_latest_nse_catalogue_report(dataset: str, as_of_date: date,
                                          lookback_days: int = 10,
                                          timeout: int = 30) -> dict:
