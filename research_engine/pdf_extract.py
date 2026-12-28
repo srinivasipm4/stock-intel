@@ -186,6 +186,63 @@ def extract_selected_pages(pdf_path: str, page_numbers: list[int]) -> dict:
     return {"pages": output, "count": len(output)}
 
 
+
+INDIAN_FINANCIAL_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:\\(\\s*-?\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*\\)|-?\\d[\\d,]*(?:\\.\\d+)?)"
+)
+
+
+def _parse_indian_financial_number(raw_value: str) -> float:
+    raw = str(raw_value or "").strip()
+    negative = raw.startswith("(") or raw.startswith("-")
+    numeric = re.sub(r"[(),\\s]", "", raw)
+    value = float(numeric)
+    return -abs(value) if negative else value
+
+
+def extract_statement_line_items(text: str, label_patterns: dict[str, str]) -> dict:
+    """Extract first/current and comparative numeric values from labelled PDF rows.
+
+    The caller supplies exact row-label regexes for a known statement. This
+    deliberately avoids guessing values from unrelated table cells or prose.
+    """
+    lines = [
+        re.sub(r"\\s+", " ", line).strip()
+        for line in str(text or "").splitlines() if line.strip()
+    ]
+    items = {}
+    for key, label_pattern in label_patterns.items():
+        pattern = re.compile(label_pattern, re.I)
+        matches = [line for line in lines if pattern.search(line)]
+        if not matches:
+            items[key] = {"status": "not_found", "raw_line": None, "values": []}
+            continue
+        if len(matches) != 1:
+            items[key] = {
+                "status": "ambiguous", "raw_line": None,
+                "candidate_lines": matches[:5], "values": [],
+            }
+            continue
+        raw_line = matches[0]
+        raw_values = [match.group(0) for match in INDIAN_FINANCIAL_NUMBER_RE.finditer(raw_line)]
+        if not raw_values:
+            items[key] = {"status": "no_numeric_values", "raw_line": raw_line, "values": []}
+            continue
+        try:
+            values = [_parse_indian_financial_number(value) for value in raw_values[:2]]
+        except (ValueError, OverflowError):
+            items[key] = {"status": "invalid_numeric_value", "raw_line": raw_line,
+                          "raw_values": raw_values[:2], "values": []}
+            continue
+        items[key] = {
+            "status": "ok", "raw_line": raw_line,
+            "raw_values": raw_values[:2], "values": values,
+            "current_value": values[0],
+            "comparative_value": values[1] if len(values) > 1 else None,
+        }
+    overall = "complete" if all(item["status"] == "ok" for item in items.values()) else "partial"
+    return {"status": overall, "items": items}
+
 def extract_scanned_page_ocr(image_path: str) -> str:
     """Optional OCR fallback; requires the pytesseract package and Tesseract binary."""
     import pytesseract
