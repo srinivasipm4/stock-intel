@@ -32,7 +32,7 @@ Official documentation:
 - HTTP status and JSON envelope.
 - Returned NSE symbol and served statement basis.
 - Presence and shape of financial sections.
-- Available quarterly periods and overlap between providers. Annual shareholding dates are reported separately and are excluded from quarterly financial-period overlap.
+- Available quarterly periods and overlap between providers. Only Fincrux quarterly_results and quarterly shareholding are used for quarterly alignment; P&L, balance-sheet, cash-flow and ratio periods are reported separately until their cadence is confirmed. Annual shareholding dates are also excluded from quarterly overlap.
 - Freshness fields where supplied.
 - Explicit rate-limit, authentication, plan-limit, no-data, and schema outcomes.
 
