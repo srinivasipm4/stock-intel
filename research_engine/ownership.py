@@ -22,6 +22,8 @@ def shareholder_group(concept: str, dimensions: list[dict]) -> str:
         return "foreign_institutional"
     if any(term in value for term in ("mutual fund", "uti")):
         return "mutual_funds"
+    if any(term in value for term in ("domestic institutional", "domestic institution", "dii")):
+        return "domestic_institutional"
     if any(term in value for term in ("insurance", "financial institution", "bank")):
         return "domestic_institutional_candidate"
     if any(term in value for term in ("public", "individual", "retail")):
