@@ -780,7 +780,8 @@ class MacroAndStorageTests(unittest.TestCase):
         old = {
             "exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
             "series": "SM", "isin": "INEOLD000001",
-            "observed_on": date(2026, 11, 4), "raw_fields": {"token": "1"},
+            "observed_on": date(2026, 11, 4), "effective_from": date(2024, 1, 1),
+            "date_basis": "official_exchange_effective_dates", "raw_fields": {"token": "1"},
         }
         new = {
             "exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
@@ -792,6 +793,8 @@ class MacroAndStorageTests(unittest.TestCase):
         loaded = load_security_master_snapshots(connection, "NSE", "ORIANA")
         self.assertEqual([row["isin"] for row in loaded], ["INEOLD000001", "INENEW000001"])
         self.assertEqual(loaded[0]["raw_fields"]["token"], "1")
+        self.assertEqual(loaded[0]["effective_from"], date(2024, 1, 1))
+        self.assertEqual(loaded[0]["date_basis"], "official_exchange_effective_dates")
 
 
 
