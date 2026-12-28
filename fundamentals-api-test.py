@@ -34,7 +34,7 @@ def _period_metadata(rows: Any) -> dict:
     date_keys = ("period_end", "period_end_date", "end_date", "as_of",
                  "report_date", "reporting_date", "date", "quarter_end",
                  "financial_year_end", "period", "quarter", "year")
-    date_pattern = re.compile(r"^(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[-/]\\d{4}|(?:Q[1-4]|FY)\\s*[- ]?\\d{2,4})$", re.I)
+    date_pattern = re.compile(r"^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{4}|(?:Q[1-4]|FY)\s*[- ]?\d{2,4})$", re.I)
     for row in rows:
         if not isinstance(row, dict):
             continue
