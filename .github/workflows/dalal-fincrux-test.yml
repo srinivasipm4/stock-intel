@@ -1,0 +1,61 @@
+name: Isolated DalalOS and Fincrux Fundamentals Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: NSE symbol for the one-company pilot
+        required: true
+        default: ADANIPORTS
+        type: string
+      statement_basis:
+        description: Financial statement basis
+        required: true
+        default: consolidated
+        type: choice
+        options:
+          - consolidated
+          - standalone
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fundamentals-api-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependency
+        run: python -m pip install --upgrade requests
+
+      - name: Run isolated mocked tests
+        run: python -m unittest discover -s tests -p "test_fundamentals_api.py" -v
+
+      - name: Run one-shot provider validation
+        env:
+          DALAL_API_KEY: ${{ secrets.DALAL_API_KEY }}
+          FINCRUX_API_KEY: ${{ secrets.FINCRUX_API_KEY }}
+          TEST_SYMBOL: ${{ inputs.symbol }}
+          TEST_STATEMENT_BASIS: ${{ inputs.statement_basis }}
+          REPORT_PATH: fundamentals-api-report.json
+        run: python fundamentals-api-test.py
+
+      - name: Upload sanitized validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fundamentals-api-validation-report
+          path: fundamentals-api-report.json
+          if-no-files-found: warn
