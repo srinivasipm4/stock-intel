@@ -21,16 +21,42 @@ def shareholder_group(concept: str, dimensions: list[dict]) -> str:
         return "promoter_promoter_group"
     if any(term in value for term in ("foreign portfolio", "fii", "fpi")):
         return "foreign_institutional"
+    if "foreign direct investment" in value:
+        return "foreign_direct_investment_candidate"
+    if "foreign national" in value:
+        return "foreign_nationals_candidate"
     if any(term in value for term in ("mutual fund", "uti")):
         return "mutual_funds"
     if any(term in value for term in ("domestic institutional", "domestic institution", "dii")):
         return "domestic_institutional"
     if any(term in value for term in ("alternative investment fund", "provident fund", "pension fund")):
         return "domestic_institutional_candidate"
-    if any(term in value for term in ("insurance", "financial institution", "bank")):
+    if any(term in value for term in ("insurance", "financial institution", "bank", "nbfc")):
         return "domestic_institutional_candidate"
-    if "other indian shareholders" in value:
+    if "sovereign wealth fund" in value:
+        return "sovereign_wealth_funds_candidate"
+    if any(term in value for term in ("non resident indian", "nonresident indian", "nri")):
+        return "non_resident_indian_candidate"
+    if "other indian shareholders" in value or "others indian shareholders" in value:
         return "other_indian_shareholders_candidate"
+    if "bodies corporate" in value:
+        return "bodies_corporate_candidate"
+    if "associate companies" in value or "subsidiaries" in value:
+        return "associate_and_subsidiary_companies_candidate"
+    if "director" in value and "relative" in value:
+        return "directors_and_relatives_candidate"
+    if "key managerial personnel" in value:
+        return "key_managerial_personnel_candidate"
+    if any(term in value for term in ("central government", "state government", "governments", "president of india", "governor")):
+        return "government_shareholding_candidate"
+    if "investor education" in value or "protection fund" in value:
+        return "investor_education_protection_fund_candidate"
+    if "custodian" in value or "dr holder" in value:
+        return "custodian_or_depository_receipt_holder_candidate"
+    if "shareholding pattern" in value:
+        return "shareholding_pattern_aggregate_candidate"
+    if value.strip() in {"indian", "indian member"}:
+        return "indian_shareholding_aggregate_candidate"
     if any(term in value for term in ("public", "individual", "retail")):
         return "public_candidate"
     return "unclassified"
