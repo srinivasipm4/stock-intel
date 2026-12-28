@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from statistics import median
 
 
 def _day(value):
@@ -30,13 +31,20 @@ def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str,
         code = str(signal.get("stock_code") or "")
         signal_day = _day(signal["signal_date"])
         available_at = signal.get("data_available_at")
-        if available_at and _day(available_at) > signal_day:
+        if not available_at:
+            rejected.append({"stock_code": code, "reason": "missing_data_availability_timestamp"})
+            continue
+        if _day(available_at) > signal_day:
             rejected.append({"stock_code": code, "reason": "lookahead_data"})
             continue
         history = sorted(
             [x for x in price_history.get(code, []) if x.get("adjusted_close") is not None],
             key=lambda x: _day(x["trade_date"]),
         )
+        history_days = [_day(x["trade_date"]) for x in history]
+        if len(history_days) != len(set(history_days)):
+            rejected.append({"stock_code": code, "reason": "duplicate_price_sessions"})
+            continue
         prior = [x for x in history if _day(x["trade_date"]) <= signal_day]
         if not prior:
             rejected.append({"stock_code": code, "reason": "no_entry_price_on_or_before_signal"})
@@ -65,7 +73,7 @@ def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str,
         "holding_sessions": holding_sessions, "signals_received": len(signals or []),
         "evaluated": len(results), "censored": censored, "rejected": rejected,
         "hit_rate_2x": sum(x["multibagger_2x"] for x in results) / len(results) if results else None,
-        "median_forward_return": sorted(returns)[len(returns) // 2] if returns else None,
+        "median_forward_return": median(returns) if returns else None,
         "outcomes": results, "transaction_costs_included": False,
         "benchmark_adjustment_included": False,
     }
