@@ -16,14 +16,14 @@ Neither provider is a price trigger source, a replacement for exchange filings, 
 ## Quota policy
 
 The current PR documentation records these published plan limits:
-- DalalOS Free: 50 REST credits/month; most routes are reported as one credit, but endpoint-specific costs must be checked.
+- DalalOS Free: 500 REST credits/month. REST and MCP credits are separate. Most REST routes cost one credit; financial trends cost four; bulk routes scale at roughly one credit per 25 requested rows (minimum two); changes/filings costs one credit per filing returned.
 - Fincrux Hobby: 5 API requests/day.
 
 Until endpoint-level costs and actual account quota headers are confirmed, apply conservative hard caps:
 
 | Provider | Routine ceiling | Reserve | Absolute ceiling |
 |---|---:|---:|---:|
-| DalalOS | 1 request per trading day; target no more than 30 credits/month | 20 credits/month | 50 credits/month |
+| DalalOS | Target 300 credits/month across broad screens and selective lookups | 200 credits/month | 500 credits/month |
 | Fincrux | 3 requests per day | 2 requests/day | 5 requests/day |
 
 These are application-side ceilings, not claims about provider-enforced limits. A quota response, plan-limit response, or HTTP 429 immediately opens a circuit breaker for that provider. No retries, backoff loops, forced refreshes, or same-day reruns. Resume only at the next known quota window or after a documented operator reset.
@@ -45,11 +45,14 @@ The existing project priority rule remains unchanged: newly eligible -20% weekly
 ## Suggested division of labour
 
 ### DalalOS
-Use its monthly budget for high-value context:
-- Peer-group or sector comparison, if the documented endpoint returns peer identity and comparable metric definitions.
-- Quarterly consolidated financial snapshot for a high-priority candidate.
-- A targeted re-check when an official filing materially changes the deterministic result.
-- Occasional cross-check of a Fincrux result where the same exact metric and period are available.
+Use DalalOS as the broad intelligence layer, not merely a one-stock lookup:
+- Run a broad screener query for useful metrics (quality, growth, leverage, valuation, delivery and ownership signals), then intersect the returned NSE symbols/ISINs with the local MainWatchlist. The screen endpoint supports up to 100 rows per page; cursor continuation of the same result does not cost another credit. Confirm the live credit charge from X-DalalOS-Credits-Charged and record snapshot/as_of/stale metadata.
+- A 190–250-row output may cost roughly 8–10 credits under the published bulk pricing rule, subject to the actual route's metering and returned/requested row count. Validate this in a single controlled live test before scheduling it.
+- Use screener condition counts and missing-data counts to identify coverage gaps without fetching every company individually.
+- Use peer comparison and sector/market context to enrich shortlisted candidates, not as official NSE/BSE classifications.
+- Use financials/shareholding/filing-change endpoints for priority stocks only. The changes/filings feed is charged per filing returned, so it must be tightly scoped to the user's issuer list and capped before use.
+- Use one-stock quarterly consolidated financial snapshots as a verification path where needed.
+- Keep a small monthly reserve for unexpected high-priority events and schema changes.
 
 Do not spend credits retrieving generic fundamentals already available in the local research database. Do not use DalalOS sector/industry labels as official NSE/BSE classifications without independent evidence.
 
@@ -123,7 +126,7 @@ Track monthly: calls/credits, useful additions, verified matches, disagreements,
 
 ## Explicit exclusions
 
-- No daily or fortnightly full-universe API polling.
+- No per-stock full-universe API polling. A bounded, credit-priced bulk screener may cover the local universe after the one-shot metering test; do not mistake this for full financial statement retrieval.
 - No provider calls from the 10-minute Watchlist monitor.
 - No automated retry after 429, 401/403, 402, timeout or schema failure.
 - No replacement of NSE/BSE filings, Google News/RSS, local EOD files, or deterministic calculations.
