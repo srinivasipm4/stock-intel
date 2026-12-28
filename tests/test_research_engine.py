@@ -525,6 +525,7 @@ class InstitutionalFlowTests(unittest.TestCase):
                 fetch_fii_dii_activity(session=session)
         session.get.assert_not_called()
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_fii_dii_fetch_uses_official_api_without_redirect_following(self):
         from unittest.mock import Mock
         response = Mock()
@@ -763,6 +764,7 @@ class OwnershipTests(unittest.TestCase):
                 fetch_shareholding_filing_index("ABC", session=session)
         session.get.assert_not_called()
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_nse_filing_index_requires_explicit_matching_symbol(self):
         from unittest.mock import Mock
         response = Mock()
