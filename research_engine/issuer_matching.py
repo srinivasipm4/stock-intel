@@ -61,7 +61,10 @@ def match_article_to_issuer(article: dict, issuers: list[dict],
                 continue
 
         if article_company and article_company in normalized_names:
-            verified.append((issuer, "exact_source_issuer_name"))
+            if source_type in {"nse", "bse", "exchange"}:
+                verified.append((issuer, "exact_source_issuer_name"))
+            else:
+                candidates.append((issuer, "source_company_field_review", 100))
             continue
 
         exact_names = [
