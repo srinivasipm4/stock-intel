@@ -95,7 +95,20 @@ def run(start: date, lookback: int) -> dict:
             if set(report.get("_udiff_sme_verified", [])) != target:
                 raise RuntimeError("SME report and UDiFF together did not verify all expected SME symbols")
     except Exception as exc:
-        report["errors"]["sme_eod"] = str(exc)[:1500]
+        # If a separate SME report is not published or discoverable, retain
+        # the source gap while using verified SME rows from the official
+        # UDiFF final. This is not reported as SME-file validation success.
+        if (set(report.get("_udiff_sme_verified", [])) == target
+                and isinstance(exc, FileNotFoundError)):
+            report["results"]["sme_eod"] = {
+                "status": "NOT_SEPARATELY_PUBLISHED_OR_LINK_NOT_DISCOVERED",
+                "fallback": "UDiFF Common Bhavcopy Final",
+                "trade_date": report["results"]["udiff_eod"]["trade_date"],
+                "symbols_verified": sorted(target),
+                "note": "Separate SME report not independently validated; UDiFF carries verified SME rows.",
+            }
+        else:
+            report["errors"]["sme_eod"] = str(exc)[:1500]
 
     try:
         master = _download_latest("security_master", start, lookback)
