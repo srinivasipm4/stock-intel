@@ -5,6 +5,7 @@ from datetime import timezone, date
 from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity, build_effective_security_history)
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
 from research_engine.ownership import extract_shareholding_xbrl
+from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
@@ -156,6 +157,54 @@ class OwnershipTests(unittest.TestCase):
     def test_rejects_mismatched_issuer(self):
         result = extract_shareholding_xbrl(self.SAMPLE, {"OTHER"})
         self.assertFalse(result["identity_valid"])
+
+    def test_nse_filing_index_requires_explicit_matching_symbol(self):
+        from unittest.mock import Mock
+        response = Mock()
+        response.url = "https://www.nseindia.com/api/corporate-share-holdings-master"
+        response.json.return_value = {"data": [
+            {"symbol": "ABC", "xbrl": "https://nsearchives.nseindia.com/content/xbrl/abc.xml",
+             "date": "28-Dec-2026"},
+            {"symbol": "OTHER", "xbrl": "https://nsearchives.nseindia.com/content/xbrl/other.xml",
+             "date": "28-Dec-2026"},
+            {"xbrl": "https://nsearchives.nseindia.com/content/xbrl/unknown.xml",
+             "date": "28-Dec-2026"},
+        ]}
+        session = Mock()
+        session.get.return_value = response
+        result = fetch_shareholding_filing_index("ABC", session=session)
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(len(result["filings"]), 1)
+        self.assertEqual(result["latest"]["symbol"], "ABC")
+
+    def test_xbrl_downloader_rejects_untrusted_redirect_before_request(self):
+        from unittest.mock import Mock
+        response = Mock()
+        response.status_code = 302
+        response.headers = {"Location": "https://evil.example/steal.xml"}
+        session = Mock()
+        session.get.return_value = response
+        with self.assertRaises(ValueError):
+            download_shareholding_xbrl(
+                {"xbrl_url": "https://nsearchives.nseindia.com/content/xbrl/abc.xml"},
+                session=session,
+            )
+        self.assertEqual(session.get.call_count, 1)
+
+    def test_xbrl_downloader_requires_xbrl_root_not_html(self):
+        from unittest.mock import Mock
+        response = Mock()
+        response.status_code = 200
+        response.url = "https://nsearchives.nseindia.com/content/xbrl/abc.xml"
+        response.headers = {}
+        response.iter_content.return_value = [b"<html><body>blocked</body></html>"]
+        session = Mock()
+        session.get.return_value = response
+        with self.assertRaises(ValueError):
+            download_shareholding_xbrl(
+                {"xbrl_url": "https://nsearchives.nseindia.com/content/xbrl/abc.xml"},
+                session=session,
+            )
 
 
 class NewsTests(unittest.TestCase):
