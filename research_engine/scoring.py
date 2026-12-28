@@ -109,6 +109,8 @@ def calculate_financial_metrics_from_facts(
         raise ValueError("financial facts must be normalized to INR_CRORE")
     if period_type not in {"ANNUAL", "QUARTERLY"}:
         raise ValueError("period_type must be ANNUAL or QUARTERLY")
+    if promoter_pledge_pct is not None:
+        promoter_pledge_pct = _percentage_ratio(promoter_pledge_pct, 100)
     roe_numerator = pat_attributable_to_owners if pat_attributable_to_owners is not None else pat
     revenue_growth = _growth(revenue, previous_revenue) if previous_revenue is not None else None
     pat_growth = _growth(pat, previous_pat) if previous_pat is not None else None
