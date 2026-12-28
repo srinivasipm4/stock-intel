@@ -422,6 +422,24 @@ class OwnershipTests(unittest.TestCase):
             )
         self.assertEqual(session.get.call_count, 1)
 
+    def test_xbrl_parser_accepts_verified_bse_scrip_code_entity_identifier(self):
+        sample = b"""<?xml version="1.0"?>
+        <xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+          xmlns:in-bse-shp="http://www.bseindia.com/xbrl/shp/2025-10-31/in-bse-shp">
+          <xbrli:context id="c1">
+            <xbrli:entity><xbrli:identifier scheme="http://www.bseindia.com">500325</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period>
+          </xbrli:context>
+          <in-bse-shp:PromoterShareholdingPercentage contextRef="c1" decimals="2">42.50</in-bse-shp:PromoterShareholdingPercentage>
+        </xbrli:xbrl>"""
+        result = extract_shareholding_xbrl(sample, {"500325"})
+        self.assertTrue(result["identity_valid"])
+        self.assertEqual(result["entity_ids"], ["500325"])
+        self.assertEqual(len(result["facts"]), 1)
+        self.assertTrue(result["facts"][0]["is_percentage_concept_candidate"])
+        wrong = extract_shareholding_xbrl(sample, {"INE002A01018"})
+        self.assertFalse(wrong["identity_valid"])
+
     def test_xbrl_downloader_requires_xbrl_root_not_html(self):
         from unittest.mock import Mock
         response = Mock()
