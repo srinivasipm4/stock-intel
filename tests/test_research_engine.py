@@ -420,6 +420,15 @@ class IssuerMatchingTests(unittest.TestCase):
         result = match_article_to_issuer({"title": "The ship may sail next week"}, self.ISSUERS)
         self.assertNotEqual(result["status"], "VERIFIED")
 
+    def test_company_name_mentioned_in_editorial_body_is_review_only(self):
+        result = match_article_to_issuer(
+            {"title": "A competitor announces a new plant",
+             "body": "The project may affect Alembic Pharmaceuticals Limited as a supplier."},
+            self.ISSUERS,
+        )
+        self.assertEqual(result["status"], "REVIEW")
+        self.assertEqual(result["alternatives"][0][1], "distinctive_name_text_review")
+
 
 class PriceMetricTests(unittest.TestCase):
     def test_session_based_returns_sma_volume_and_delivery(self):
