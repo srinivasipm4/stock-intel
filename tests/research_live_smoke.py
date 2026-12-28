@@ -7,6 +7,7 @@ import json
 import os
 from datetime import date, timedelta
 import sys
+import tempfile
 
 from research_engine.source_catalog import download_nse_report, download_nse_daily_report, download_official_file
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
@@ -447,6 +448,46 @@ def run(start: date, lookback: int) -> dict:
             flow_session.close()
 
     report.pop("_udiff_sme_verified", None)
+    try:
+        pdf_url = "https://www.ril.com/ar2025-26/RIL_IAR%202026.pdf"
+        downloaded = download_public_pdf(pdf_url, {"www.ril.com"}, timeout=60, max_bytes=30_000_000)
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as temp_pdf:
+            temp_pdf.write(downloaded["content"])
+            temp_pdf.flush()
+            located = locate_statement_pages(temp_pdf.name, pages_to_scan=200)
+            matches = located["matches"]
+            selected_numbers = []
+            for key in (
+                "consolidated_profit_and_loss",
+                "consolidated_balance_sheet",
+                "consolidated_cash_flow",
+            ):
+                if matches.get(key):
+                    selected_numbers.append(matches[key][0])
+            extracted = extract_selected_pages(temp_pdf.name, selected_numbers)
+            extracted_text = {page["page"]: page["text"] for page in extracted["pages"]}
+        required_terms = {
+            "profit_and_loss": "Revenue from operations",
+            "balance_sheet": "Total Assets",
+            "cash_flow": "Net cash from operating activities",
+        }
+        combined_text = "\\n".join(extracted_text.values())
+        missing_terms = [term for term in required_terms.values() if term.lower() not in combined_text.lower()]
+        report["results"]["pdf_financial_statement"] = {
+            "source_url": downloaded["url"],
+            "byte_count": downloaded["byte_count"],
+            "page_count_scanned": located["page_count_scanned"],
+            "statement_page_matches": matches,
+            "selected_pages": selected_numbers,
+            "required_terms_found": [term for term in required_terms.values()
+                                     if term.lower() in combined_text.lower()],
+            "missing_required_terms": missing_terms,
+        }
+        if missing_terms or len(selected_numbers) < 3:
+            raise RuntimeError(f"RIL annual-report PDF extraction incomplete: {missing_terms}")
+    except Exception as exc:
+        report["errors"]["pdf_financial_statement"] = str(exc)[:1500]
+
     report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
     return report
 
