@@ -147,6 +147,16 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(result["valid"][0]["close"], 135.0)
         self.assertEqual(result["valid"][0]["segment"], "SME")
 
+    def test_sme_st_series_is_normalized_and_matched(self):
+        csv_payload = (
+            "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,TtlTradgVol\\n"
+            "2026-12-24,STOCKX,ST,INE000A01001,10,12,9,11,5000"
+        )
+        rows = parse_bhavcopy_csv(csv_payload, "NSE", "fixture")
+        self.assertEqual(rows[0]["segment"], "SME")
+        result = select_security_records(rows, parse_watchlist_code("NSE:SME:STOCKX"))
+        self.assertEqual(len(result["valid"]), 1)
+
     def test_sme_does_not_match_regular_equity_series(self):
         rows = parse_bhavcopy_csv(self.NSE_CSV, "NSE", "fixture")
         result = select_security_records(rows, parse_watchlist_code("NSE:SME:ABC"))
