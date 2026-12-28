@@ -15,7 +15,7 @@ from research_engine.news import canonicalize_url, normalize_published, group_du
 from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, validate_balance_sheet_equation, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
 from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots, load_security_master_universe)
-from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
+from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master, is_valid_isin
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
@@ -1068,6 +1068,21 @@ class MacroAndStorageTests(unittest.TestCase):
 
 
 class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
+    def test_invalid_nse_dummy_isin_is_retained_raw_but_not_matched(self):
+        payload = (
+            "FinInstrmId|TckrSymb|SctySrs|FinInstrmNm|ISIN|ListgDt|RmvlDt|DelFlg\n"
+            "14747|011NSETEST|EQ|NSE Test Security|DUMMYSAN005|1364688000|0|N\n"
+        ).encode()
+        rows = parse_security_master_csv(payload, "NSE", date(2026, 12, 28))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["isin"], "")
+        self.assertEqual(rows[0]["isin_raw"], "DUMMYSAN005")
+        self.assertFalse(rows[0]["isin_valid"])
+        self.assertTrue(is_valid_isin("INE002A01018"))
+        self.assertFalse(is_valid_isin("DUMMYSAN005"))
+        result = reconcile_watchlist_security({"CODE": "NSE:011NSETEST"}, rows)
+        self.assertEqual(result["status"], "unverified")
+
     def test_security_master_csv_gzip_and_effective_date_parsing(self):
         import gzip
         csv_payload = b"TradgStartDt,TckrSymb,SctySrs,ISIN,FinInstrmId\n2026-01-01,GGBL,SM,INE0R8C01018,\n"
