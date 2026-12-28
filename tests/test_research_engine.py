@@ -19,7 +19,7 @@ from research_engine.security_master import parse_security_master_csv, reconcile
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
-from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
+from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages, download_public_pdf
 from research_engine.price_metrics import calculate_price_metrics
 from research_engine.backtest import evaluate_point_in_time_signals
 from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
@@ -1698,6 +1698,60 @@ class NSEReportResolverTests(unittest.TestCase):
         result = validate_nse_report_payload("udiff_eod", buf.getvalue())
         self.assertEqual(result["format"], "zip_csv")
 
+
+    def test_public_pdf_download_follows_only_allowlisted_redirects(self):
+        payload = b"%PDF-1.4\\nfixture"
+        class FakeResponse:
+            def __init__(self, status_code, url, headers=None, content=None):
+                self.status_code = status_code
+                self.url = url
+                self.headers = headers or {}
+                self.content = content or b""
+                self.closed = False
+            def raise_for_status(self):
+                return None
+            def iter_content(self, chunk_size=65536):
+                yield self.content
+            def close(self):
+                self.closed = True
+        redirect = FakeResponse(
+            302, "https://www.ril.com/report.pdf",
+            {"Location": "/download/report.pdf"},
+        )
+        final = FakeResponse(200, "https://www.ril.com/download/report.pdf", content=payload)
+        with patch("research_engine.pdf_extract.requests.get", side_effect=[redirect, final]) as get:
+            result = download_public_pdf("https://www.ril.com/report.pdf", {"www.ril.com"})
+        self.assertEqual(result["content"], payload)
+        self.assertEqual(result["byte_count"], len(payload))
+        self.assertTrue(redirect.closed)
+        self.assertTrue(final.closed)
+        self.assertEqual(get.call_count, 2)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
+    def test_public_pdf_download_rejects_off_host_redirect_and_non_pdf(self):
+        class FakeResponse:
+            def __init__(self, status_code, url, headers=None, content=b""):
+                self.status_code, self.url = status_code, url
+                self.headers, self.content, self.closed = headers or {}, content, False
+            def raise_for_status(self):
+                return None
+            def iter_content(self, chunk_size=65536):
+                yield self.content
+            def close(self):
+                self.closed = True
+        redirect = FakeResponse(
+            302, "https://www.ril.com/report.pdf",
+            {"Location": "https://evil.example/report.pdf"},
+        )
+        with patch("research_engine.pdf_extract.requests.get", return_value=redirect):
+            with self.assertRaises(ValueError):
+                download_public_pdf("https://www.ril.com/report.pdf", {"www.ril.com"})
+        self.assertTrue(redirect.closed)
+        html = FakeResponse(200, "https://www.ril.com/report.pdf", content=b"<html>not pdf</html>")
+        with patch("research_engine.pdf_extract.requests.get", return_value=html):
+            with self.assertRaises(ValueError):
+                download_public_pdf("https://www.ril.com/report.pdf", {"www.ril.com"})
+        self.assertTrue(html.closed)
 
 class PdfExtractionTests(unittest.TestCase):
     def test_two_stage_pdf_page_locator_and_table_extractor(self):
