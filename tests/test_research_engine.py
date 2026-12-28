@@ -7,7 +7,7 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, 
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
-from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource
+from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
 from research_engine.storage import connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
@@ -327,6 +327,22 @@ class MacroAndStorageTests(unittest.TestCase):
     def test_official_download_rejects_nonstandard_ports(self):
         with self.assertRaises(ValueError):
             validate_official_download_url("https://nsearchives.nseindia.com:8080/file.csv")
+
+    def test_public_data_redirect_is_validated_before_following(self):
+        from unittest.mock import patch
+        class Redirect:
+            status_code = 302
+            headers = {"Location": "https://evil.example/data.csv"}
+            def close(self):
+                return None
+        with patch("research_engine.macro_data.requests.get", return_value=Redirect()) as request:
+            with self.assertRaises(ValueError):
+                fetch_public_csv("https://api.data.gov.in/resource/example")
+        self.assertEqual(request.call_count, 1)
+
+    def test_public_data_url_rejects_nonstandard_port(self):
+        with self.assertRaises(ValueError):
+            validate_public_data_url("https://api.data.gov.in:8443/resource/example")
     def test_only_official_https_hosts_allowed(self):
         validate_public_data_url("https://api.data.gov.in/resource/example")
         with self.assertRaises(ValueError):
