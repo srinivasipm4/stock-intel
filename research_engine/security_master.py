@@ -31,7 +31,12 @@ def parse_security_master_csv(payload: bytes, exchange: str,
     """Parse CSV or .csv.gz security-master exports; retain original row."""
     raw = gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
     text = raw.decode("utf-8-sig", errors="replace")
-    reader = csv.DictReader(io.StringIO(text))
+    sample = text[:8192]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;|\\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
     output = []
     for row in reader:
         symbol = _first(row, ("TckrSymb", "SYMBOL", "Symbol", "SC_NAME", "SecurityName")).upper()
