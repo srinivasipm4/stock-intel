@@ -104,7 +104,14 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertNotIn("financial_year", result["section_period_fields"]["quarterly_results"])
         self.assertIn("total_revenue", result["section_row_fields"]["quarterly_results"])
 
-    def test_shape_metadata_reports_nested_structure_without_scalar_values(self):\n        shape = api_test._shape_metadata([{"period": "2026-09-30", "financials": {"revenue": 123}}])\n        self.assertEqual(shape["root_type"], "array")\n        self.assertIn("financials", shape["object_keys"])\n        self.assertIn("array[].financials.revenue", shape["paths_sampled"])\n        self.assertNotIn("123", str(shape))\n\n    def test_fincrux_rejects_empty_financial_sections(self):
+    def test_shape_metadata_reports_nested_structure_without_scalar_values(self):
+        shape = api_test._shape_metadata([{"period": "2026-09-30", "financials": {"revenue": 123}}])
+        self.assertEqual(shape["root_type"], "array")
+        self.assertIn("financials", shape["object_keys"])
+        self.assertIn("array[].financials.revenue", shape["paths_sampled"])
+        self.assertNotIn("123", str(shape))
+
+\n    def test_fincrux_rejects_empty_financial_sections(self):
         payload = fincrux_payload()
         for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
             payload["data"][key] = []
