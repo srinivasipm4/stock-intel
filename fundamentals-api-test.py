@@ -662,6 +662,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
     financial_data_ok = has_financial_rows and has_reporting_periods and has_quarterly_periods
     last_updated_at = data.get("last_updated_at") or payload.get("last_updated_at") or payload.get("last_updated")
     updated_age = _timestamp_age_metadata(last_updated_at)
+    unit_metadata = _fincrux_unit_metadata(data, payload)
     return {
         "provider": "Fincrux",
         "status": "PASS" if identity_ok and basis_ok and schema_ok and financial_data_ok else "VALIDATION_FAILED",
@@ -701,6 +702,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "data_currency": data.get("currency") or payload.get("currency"),
         "data_unit": data.get("unit") or data.get("units") or payload.get("unit") or payload.get("units"),
         "data_scale": data.get("scale") or data.get("unit_scale") or payload.get("scale"),
+        "unit_metadata": unit_metadata,
     }
 
 
@@ -1095,6 +1097,22 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
     }
 
     statuses = [item.get("status") for item in report["providers"].values()]
+    dalal_report = report["providers"].get("dalalos", {})
+    fincrux_report = report["providers"].get("fincrux", {})
+    if (
+        dalal_report.get("provider") == "DalalOS"
+        and fincrux_report.get("provider") == "Fincrux"
+        and dalal_report.get("status") == "PASS"
+        and fincrux_report.get("status") == "PASS"
+    ):
+        report["numeric_reconciliation"] = reconcile_financial_values(
+            dalal_report, fincrux_report
+        )
+    else:
+        report["numeric_reconciliation"] = {
+            "overall_status": "SKIPPED_PROVIDER_VALIDATION_NOT_PASSED",
+            "comparisons": [],
+        }
     report["status"] = "PASS" if statuses and all(value == "PASS" for value in statuses) else "PARTIAL_OR_FAILED"
     return report
 
