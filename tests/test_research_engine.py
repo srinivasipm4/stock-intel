@@ -8,7 +8,7 @@ from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
-from research_engine.storage import connect, insert_article
+from research_engine.storage import connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report)
 from research_engine.issuer_matching import match_article_to_issuer
@@ -339,6 +339,24 @@ class MacroAndStorageTests(unittest.TestCase):
         self.assertFalse(second[1])
         self.assertEqual(first[0], second[0])
         self.assertEqual(connection.execute("SELECT COUNT(*) FROM articles").fetchone()[0], 1)
+
+    def test_security_master_snapshots_are_immutable_and_reconstructable(self):
+        connection = connect(":memory:")
+        old = {
+            "exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+            "series": "SM", "isin": "INEOLD000001",
+            "observed_on": date(2026, 11, 4), "raw_fields": {"token": "1"},
+        }
+        new = {
+            "exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+            "series": "SM", "isin": "INENEW000001",
+            "observed_on": date(2026, 11, 7), "raw_fields": {"token": "2"},
+        }
+        result = insert_security_master_snapshots(connection, [old, old, new, {"symbol": "BAD"}])
+        self.assertEqual(result, {"inserted": 2, "skipped": 2})
+        loaded = load_security_master_snapshots(connection, "NSE", "ORIANA")
+        self.assertEqual([row["isin"] for row in loaded], ["INEOLD000001", "INENEW000001"])
+        self.assertEqual(loaded[0]["raw_fields"]["token"], "1")
 
 
 
