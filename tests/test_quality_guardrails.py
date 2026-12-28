@@ -128,11 +128,11 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
 
 class MainWatchlistPriorityRetryTests(unittest.TestCase):
     def test_ai_failure_retries_priority_event_within_seven_days(self):
-        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-24"}
+        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-24", "weeklyChange": "-22.5%"}
         self.assertTrue(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-25"))
 
     def test_analysis_saved_but_alert_not_sent_retries_priority_event(self):
-        prior = {"priority": "PRIORITY", "status": "ANALYSED", "runDate": "2026-12-24"}
+        prior = {"priority": "PRIORITY", "status": "ANALYSED", "runDate": "2026-12-24", "weeklyChange": "-22.5%"}
         self.assertTrue(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-26"))
 
     def test_confirmed_or_uncertain_delivery_is_not_retried(self):
