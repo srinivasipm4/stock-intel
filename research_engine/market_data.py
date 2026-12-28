@@ -20,13 +20,13 @@ ALIASES = {
     "scrip_code": ("SctySrs", "SC_CODE", "scrip_code", "SecurityCode"),
     "isin": ("ISIN", "ISIN_CODE", "ISINCode"),
     "trade_date": ("TradDt", "BizDt", "DATE1", "Date", "TRADDT"),
-    "open": ("OpnPric", "OPEN", "Open"),
-    "high": ("HghPric", "HIGH", "High"),
-    "low": ("LwPric", "LOW", "Low"),
-    "close": ("ClsPric", "CLOSE", "Close"),
-    "volume": ("TtlTradgVol", "TOTTRDQTY", "NO_OF_SHRS", "Volume"),
+    "open": ("OpnPric", "OPEN", "Open", "OPEN_PRICE", "OPENPRICE"),
+    "high": ("HghPric", "HIGH", "High", "HIGH_PRICE", "HIGHPRICE"),
+    "low": ("LwPric", "LOW", "Low", "LOW_PRICE", "LOWPRICE"),
+    "close": ("ClsPric", "CLOSE", "Close", "CLOSE_PRICE", "CLOSEPRICE"),
+    "volume": ("TtlTradgVol", "TOTTRDQTY", "NO_OF_SHRS", "Volume", "TTL_TRD_QNTY", "TOTAL_TRADED_QUANTITY"),
     "delivery_qty": ("DlvryQty", "DELIV_QTY", "DeliverableQty"),
-    "delivery_pct": ("DlvryToTradedQty", "DELIV_PER", "DeliveryPercent"),
+    "delivery_pct": ("DlvryToTradedQty", "DELIV_PER", "DeliveryPercent", "DELIVERY_PERCENT"),
 }
 
 
@@ -102,6 +102,11 @@ def validate_eod_row(record: dict) -> tuple[bool, list[str]]:
     low, high = record.get("low"), record.get("high")
     if low is not None and high is not None and low > high:
         errors.append("low_exceeds_high")
+    open_price, close_price = record.get("open"), record.get("close")
+    if high is not None and any(v is not None and v > high for v in (open_price, close_price)):
+        errors.append("high_below_open_or_close")
+    if low is not None and any(v is not None and v < low for v in (open_price, close_price)):
+        errors.append("low_above_open_or_close")
     if record.get("delivery_qty") is not None and record.get("volume") is not None:
         if record["delivery_qty"] > record["volume"]:
             errors.append("delivery_exceeds_traded_volume")
@@ -128,6 +133,8 @@ def parse_bhavcopy_zip(payload: bytes, exchange: str, source_name: str = "") -> 
         members = [n for n in archive.namelist() if n.lower().endswith(".csv")]
         if not members:
             raise ValueError("ZIP contains no CSV files")
+        if sum(archive.getinfo(name).file_size for name in members) > 250 * 1024 * 1024:
+            raise ValueError("ZIP CSV content exceeds 250 MiB safety limit")
         for member in members:
             output.extend(parse_bhavcopy_csv(archive.read(member), exchange, f"{source_name}:{member}"))
     return output
