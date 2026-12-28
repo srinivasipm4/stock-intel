@@ -199,19 +199,28 @@ def run(start: date, lookback: int) -> dict:
             raise RuntimeError("No RELIANCE ISIN found in filing metadata or dated MII security master")
         xbrl_payload = download_shareholding_xbrl(latest, session=session)
         parsed = extract_shareholding_xbrl(xbrl_payload, {expected_isin})
-        if not parsed["identity_valid"] or not parsed["facts"]:
-            raise RuntimeError("Downloaded RELIANCE XBRL failed issuer or fact validation")
         report["results"]["ownership_xbrl"] = {
             "symbol": "RELIANCE",
             "as_on_date": latest["as_on_date"],
             "submission_date": latest["submission_date"],
             "record_id": latest["record_id"],
+            "expected_isin": expected_isin,
+            "filing_metadata_fields": sorted(raw_metadata.keys()),
             "byte_count": len(xbrl_payload),
             "entity_ids": parsed["entity_ids"],
+            "identity_valid": parsed["identity_valid"],
             "fact_count": len(parsed["facts"]),
             "context_count": len(parsed["contexts"]),
             "eligible_for_ownership_scoring": parsed["eligible_for_ownership_scoring"],
+            "xml_preview": xbrl_payload[:500].decode("utf-8", errors="replace"),
         }
+        if not parsed["identity_valid"] or not parsed["facts"]:
+            raise RuntimeError(
+                "Downloaded RELIANCE XBRL failed issuer or fact validation: "
+                f"identity_valid={parsed['identity_valid']}, "
+                f"facts={len(parsed['facts'])}, contexts={len(parsed['contexts'])}, "
+                f"entity_ids={parsed['entity_ids']}, expected_isin={expected_isin}"
+            )
     except Exception as exc:
         report["errors"]["ownership_xbrl"] = str(exc)[:1500]
     finally:
