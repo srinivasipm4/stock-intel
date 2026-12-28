@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
+from math import isfinite
 from pathlib import Path
 
 
@@ -35,6 +37,25 @@ CREATE TABLE IF NOT EXISTS security_master_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_security_master_symbol_date
   ON security_master_snapshots(exchange, symbol, observed_on);
+CREATE TABLE IF NOT EXISTS institutional_flow_snapshots (
+  flow_id INTEGER PRIMARY KEY,
+  report_date TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('FII_FPI','DII')),
+  buy_value_inr_crore REAL NOT NULL,
+  sell_value_inr_crore REAL NOT NULL,
+  net_value_inr_crore REAL NOT NULL,
+  source TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  scope_verified INTEGER NOT NULL CHECK (scope_verified IN (0,1)),
+  finality TEXT NOT NULL,
+  value_unit TEXT NOT NULL,
+  fetched_at_utc TEXT NOT NULL,
+  raw_json TEXT NOT NULL,
+  UNIQUE(report_date, category, source, scope,
+         buy_value_inr_crore, sell_value_inr_crore, net_value_inr_crore)
+);
+CREATE INDEX IF NOT EXISTS idx_institutional_flow_date
+  ON institutional_flow_snapshots(report_date, category, fetched_at_utc);
 CREATE TABLE IF NOT EXISTS articles (
   article_id INTEGER PRIMARY KEY,
   canonical_url TEXT NOT NULL UNIQUE,
@@ -125,4 +146,75 @@ def load_security_master_snapshots(connection, exchange: str, symbol: str) -> li
         "exchange": row[0], "segment": row[1], "symbol": row[2],
         "series": row[3], "scrip_code": row[4], "isin": row[5],
         "observed_on": row[6], "raw_fields": json.loads(row[7]),
+    } for row in rows]
+
+
+def insert_institutional_flow_snapshots(connection, rows: list[dict]) -> dict:
+    """Persist provisional FII/DII snapshots, retaining changed revisions."""
+    inserted = skipped = 0
+    for row in rows or []:
+        category = str(row.get("category") or "").upper()
+        report_date = str(row.get("date") or "")[:10]
+        source = str(row.get("source") or "")
+        scope = str(row.get("scope") or "")
+        finality = str(row.get("finality") or "PROVISIONAL").upper()
+        unit = str(row.get("value_unit") or "INR_CRORE")
+        try:
+            buy = float(row["buy_value_inr_crore"])
+            sell = float(row["sell_value_inr_crore"])
+            net = float(row["net_value_inr_crore"])
+        except (KeyError, TypeError, ValueError):
+            skipped += 1
+            continue
+        if (category not in {"FII_FPI", "DII"} or len(report_date) != 10
+                or not source or not scope or finality != "PROVISIONAL"
+                or unit != "INR_CRORE"
+                or not all(isfinite(value) for value in (buy, sell, net))):
+            skipped += 1
+            continue
+        fetched = str(row.get("fetched_at_utc") or datetime.now(timezone.utc).isoformat())
+        cursor = connection.execute(
+            """INSERT OR IGNORE INTO institutional_flow_snapshots
+               (report_date,category,buy_value_inr_crore,sell_value_inr_crore,
+                net_value_inr_crore,source,scope,scope_verified,finality,
+                value_unit,fetched_at_utc,raw_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                report_date, category, buy, sell, net, source, scope,
+                int(bool(row.get("scope_verified"))), finality, unit, fetched,
+                json.dumps(row, sort_keys=True, default=str),
+            ),
+        )
+        inserted += max(cursor.rowcount, 0)
+        if cursor.rowcount == 0:
+            skipped += 1
+    connection.commit()
+    return {"inserted": inserted, "skipped": skipped}
+
+
+def load_institutional_flow_snapshots(connection, *, start_date=None, end_date=None) -> list[dict]:
+    """Load all immutable FII/DII revisions for audit and trend construction."""
+    clauses, params = [], []
+    if start_date:
+        clauses.append("report_date >= ?")
+        params.append(str(start_date)[:10])
+    if end_date:
+        clauses.append("report_date <= ?")
+        params.append(str(end_date)[:10])
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = connection.execute(
+        """SELECT report_date,category,buy_value_inr_crore,sell_value_inr_crore,
+                  net_value_inr_crore,source,scope,scope_verified,finality,
+                  value_unit,fetched_at_utc,raw_json
+           FROM institutional_flow_snapshots""" + where +
+        " ORDER BY report_date, category, fetched_at_utc",
+        params,
+    ).fetchall()
+    return [{
+        "date": row[0], "category": row[1],
+        "buy_value_inr_crore": row[2], "sell_value_inr_crore": row[3],
+        "net_value_inr_crore": row[4], "source": row[5], "scope": row[6],
+        "scope_verified": bool(row[7]), "finality": row[8],
+        "value_unit": row[9], "fetched_at_utc": row[10],
+        "raw": json.loads(row[11]),
     } for row in rows]
