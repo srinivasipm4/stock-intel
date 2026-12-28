@@ -8,6 +8,7 @@ from urllib.parse import urljoin, urlsplit
 import zipfile
 import gzip
 import re
+import os
 import requests
 
 
@@ -25,25 +26,25 @@ OFFICIAL_SOURCES = (
     SourceDescriptor(
         "NSE UDiFF Common Bhavcopy Final", "NSE", "regular_equity_eod",
         "https://www.nseindia.in/all-reports",
-        "dated_official_report_pattern",
+        "manual_local_import_until_automation_permission_confirmed",
         "Use the UDiFF final ZIP naming convention; validate the ZIP and CSV headers before use.",
     ),
     SourceDescriptor(
         "NSE SME Bhavcopy", "NSE", "sme_eod",
         "https://www.nseindia.in/all-reports",
-        "dated_official_report_pattern",
+        "manual_local_import_until_automation_permission_confirmed",
         "Use the SME report route; verify the file date and SME series in the returned CSV.",
     ),
     SourceDescriptor(
         "NSE MII Security Master", "NSE", "security_master",
         "https://www.nseindia.in/all-reports",
-        "dated_official_report_pattern",
+        "manual_local_import_until_automation_permission_confirmed",
         "Daily MII security master; preserve active dates, segment, symbol and ISIN.",
     ),
     SourceDescriptor(
         "NSE Security Deliverable Data", "NSE", "delivery",
         "https://www.nseindia.in/all-reports",
-        "dated_official_report_pattern",
+        "manual_local_import_until_automation_permission_confirmed",
         "Full Bhavcopy includes delivery quantity and delivery percentage; join by symbol, series, ISIN and trade date.",
     ),
     SourceDescriptor(
@@ -77,6 +78,13 @@ def validate_official_download_url(url: str) -> None:
         raise ValueError(
             "Automated file retrieval is enabled only for official NSE hosts. "
             "BSE files require manual import until automation terms or a data licence are confirmed."
+        )
+    permission_reference = os.getenv("NSE_AUTOMATION_PERMISSION_REFERENCE", "").strip()
+    if not permission_reference:
+        raise PermissionError(
+            "NSE direct automated collection is disabled by default. "
+            "Use a manually downloaded official file, or set "
+            "NSE_AUTOMATION_PERMISSION_REFERENCE only after obtaining express written permission."
         )
 
 
@@ -356,6 +364,7 @@ def download_latest_nse_catalogue_report(dataset: str, as_of_date: date,
     if lookback_days < 0:
         raise ValueError("lookback_days must not be negative")
     landing_url = "https://nseindia.in/all-reports?type=-"
+    validate_official_download_url(landing_url)
     response = requests.get(
         landing_url, timeout=timeout,
         headers={
