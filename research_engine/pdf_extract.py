@@ -70,10 +70,43 @@ def download_public_pdf(url: str, allowed_hosts: set[str], timeout: int = 45,
             response.close()
 
 
+STATEMENT_EVIDENCE = {
+    "consolidated_profit_and_loss": (
+        "revenue from operations", "profit before tax",
+        "profit for the year", "total income",
+    ),
+    "consolidated_balance_sheet": (
+        "total assets", "total equity", "total liabilities",
+        "total equity and liabilities",
+    ),
+    "consolidated_cash_flow": (
+        "net cash from operating activities",
+        "net cash generated from operating activities",
+        "net cash used in operating activities",
+        "cash flows from operating activities",
+    ),
+}
+STATEMENT_MIN_EVIDENCE = {
+    "consolidated_profit_and_loss": 2,
+    "consolidated_balance_sheet": 2,
+    "consolidated_cash_flow": 1,
+}
+
+
+def score_statement_page_text(statement_key: str, page_text: str) -> int:
+    """Count statement-specific line items; table-of-contents headings score zero."""
+    if statement_key not in STATEMENT_EVIDENCE:
+        raise ValueError(f"Unknown statement key: {statement_key}")
+    normalized = re.sub(r"\\s+", " ", str(page_text or "").lower())
+    return sum(term in normalized for term in STATEMENT_EVIDENCE[statement_key])
+
+
 def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
+    """Find statement pages using both a heading and statement line-item evidence."""
     import pypdfium2 as pdfium
     document = pdfium.PdfDocument(pdf_path)
     found = {key: [] for key in STATEMENT_PATTERNS}
+    evidence_scores = {key: {} for key in STATEMENT_PATTERNS}
     scanned = min(len(document), max(1, int(pages_to_scan)))
     try:
         for index in range(scanned):
@@ -82,14 +115,26 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
             try:
                 text = textpage.get_text_range()
                 for key, pattern in STATEMENT_PATTERNS.items():
-                    if pattern.search(text):
+                    if not pattern.search(text):
+                        continue
+                    score = score_statement_page_text(key, text)
+                    if score >= STATEMENT_MIN_EVIDENCE[key]:
                         found[key].append(index + 1)
+                        evidence_scores[key][index + 1] = score
             finally:
                 textpage.close()
                 page.close()
     finally:
         document.close()
-    return {"page_count_scanned": scanned, "matches": found}
+    for key in found:
+        found[key].sort(key=lambda page_number: (
+            -evidence_scores[key][page_number], page_number
+        ))
+    return {
+        "page_count_scanned": scanned,
+        "matches": found,
+        "evidence_scores": evidence_scores,
+    }
 
 
 def extract_selected_pages(pdf_path: str, page_numbers: list[int]) -> dict:
