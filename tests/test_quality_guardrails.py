@@ -141,8 +141,27 @@ class MainWatchlistPriorityRetryTests(unittest.TestCase):
             self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-25"))
 
     def test_priority_retry_expires_after_seven_days(self):
-        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-10"}
+        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-10", "weeklyChange": "-22.5%"}
         self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-18"))
+
+    def test_priority_retry_requires_original_threshold_evidence(self):
+        for value in ("-18.43%", "", "N/A"):
+            prior = {
+                "priority": "PRIORITY", "status": "ANALYSED",
+                "runDate": "2026-12-24", "weeklyChange": value
+            }
+            self.assertFalse(
+                NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-26")
+            )
+
+    def test_priority_retry_accepts_recovered_stock_if_original_breach_is_saved(self):
+        prior = {
+            "priority": "PRIORITY", "status": "ANALYSED",
+            "runDate": "2026-12-24", "weeklyChange": "-22.53%"
+        }
+        self.assertTrue(
+            NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-26")
+        )
 
 
 class MainWatchlistFortnightlyRotationTests(unittest.TestCase):
