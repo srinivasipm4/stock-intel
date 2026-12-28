@@ -258,14 +258,16 @@ def select_mainwatchlist_batch(stocks, run_date, progress_records,
                 "status": str(row.get("status", "")).strip().upper()
             }
 
+    # Only a fresh seven-day crossing receives priority. Stale breaches
+    # remain eligible for the ordinary fortnightly rotation.
     priority = [
         stock for stock in stocks
-        if stock.get("_weekly_change_parsed", 0.0) <= -20.0
+        if stock.get("_fresh_weekly_crossing", False)
     ]
 
     normal_due = []
     for original_index, stock in enumerate(stocks):
-        if stock.get("_weekly_change_parsed", 0.0) <= -20.0:
+        if stock.get("_fresh_weekly_crossing", False):
             continue
 
         code = str(stock.get("CODE", "")).strip()
@@ -3722,29 +3724,39 @@ def run_daily_mainwatchlist_batch():
         for row in get_daily_batch_progress(run_date, records=progress_records)
     }
 
+    # Check every stock for a fresh weekly -20% crossing before selecting
+    # AI work. Fresh crossings run first; all other stocks remain eligible
+    # for the ordinary 25-stock fortnightly rotation.
+    fresh_crossing_count = 0
+    for stock in stocks:
+        code = str(stock.get("CODE", "")).strip()
+        previous = previous_by_code.get(code, {})
+        stock["_fresh_weekly_crossing"] = has_new_weekly_decline_crossing(
+            stock.get("Weekly % Change"),
+            previous.get("weeklyChange"),
+            previous.get("runDate"),
+            run_date,
+            threshold=-20.0,
+            lookback_days=7
+        )
+        if stock["_fresh_weekly_crossing"]:
+            fresh_crossing_count += 1
+
     stocks = select_mainwatchlist_batch(
         stocks, run_date, progress_records,
         max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE
     )
     logging.info(
-        "MainWatchlist work selected for today: %s stocks "
-        "(all <=-20%% priority stocks plus up to %s normal stocks due for fortnightly re-analysis).",
-        len(stocks), MAINWATCHLIST_NORMAL_BATCH_SIZE
+        "MainWatchlist AI queue: fresh -20%% crossings=%s first; "
+        "normal fortnightly stocks=%s (maximum %s).",
+        fresh_crossing_count,
+        max(0, len(stocks) - fresh_crossing_count),
+        MAINWATCHLIST_NORMAL_BATCH_SIZE
     )
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
-    news_history_rows = spreadsheet.worksheet("News_History").get_all_values()
-    analysed_article_urls = {
-        str(row[4]).strip()
-        for row in news_history_rows[1:]
-        if (
-            len(row) >= 13
-            and str(row[4]).strip()
-            and str(row[10]).strip()
-            and str(row[11]).strip()
-            and str(row[12]).strip()
-        )
-    }
+    # News_History is an archive; sentiment inference is not run over the
+    # full MainWatchlist news universe in this batch.
 
     # Archive each selected article once, with all matched MainWatchlist stocks.
     articles_to_archive = {}
@@ -3759,32 +3771,33 @@ def run_daily_mainwatchlist_batch():
         company = str(stock.get("COMPANY", "")).strip()
         aliases = str(stock.get("ALIASES", "")).strip()
         weekly_change = stock["_weekly_change_parsed"]
-        priority = "PRIORITY" if weekly_change <= -20.0 else "NORMAL"
+        is_fresh_priority = bool(stock.get("_fresh_weekly_crossing", False))
+        priority = "PRIORITY" if is_fresh_priority else "NORMAL"
 
         if not code:
             continue
 
-        previous = previous_by_code.get(code, {})
-        previous_change = parse_percentage(previous.get("weeklyChange"))
-        previous_date = _normalise_daily_log_date(previous.get("runDate"))
-        crossed_weekly_threshold = has_new_weekly_decline_crossing(
-            weekly_change, previous_change, previous_date, run_date,
-            threshold=-20.0, lookback_days=7
-        )
+        crossed_weekly_threshold = is_fresh_priority
 
         today_record = today_by_code.get(code, {})
-        if today_record.get("status") == "TELEGRAM_SENT":
+        if today_record.get("status") in ("TELEGRAM_SENT", "ALERT_PENDING"):
             skipped += 1
+            logging.info(
+                "Skipping %s (%s): Telegram delivery is already confirmed "
+                "or pending reconciliation (%s).",
+                name, code, today_record.get("status")
+            )
             continue
 
         analysis_saved = False
         telegram_sent = False
+        alert_pending = False
         telegram_sent_at = None
         fingerprint = ""
         try:
             # If this day's analysis already exists, resume without re-running AI.
             if (
-                today_record.get("status") in ("ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS")
+                today_record.get("status") in ("ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "ALERT_PENDING")
                 and today_record.get("analysis")
             ):
                 analysis = today_record["analysis"]
@@ -3855,8 +3868,19 @@ def run_daily_mainwatchlist_batch():
                     "newsFingerprint": fingerprint
                 }
 
-            # Telegram is strictly a threshold-crossing notification, not a daily report.
+            # MainWatchlist alerts require successful AI analysis. Persist
+            # ALERT_PENDING before sending so a timeout cannot cause a blind
+            # duplicate on the next workflow run.
             if crossed_weekly_threshold:
+                save_daily_batch_progress(
+                    run_date, code, name, weekly_change,
+                    priority, "ALERT_PENDING",
+                    analysis=analysis,
+                    news_fingerprint=fingerprint,
+                    spreadsheet=spreadsheet
+                )
+                alert_pending = True
+
                 day_volume_change, average_multiple = calculate_volume_metrics(
                     volume_rows, code
                 )
@@ -3904,7 +3928,12 @@ def run_daily_mainwatchlist_batch():
         except Exception as error:
             failed += 1
             logging.exception("Daily MainWatchlist processing failed for %s (%s)", name, code)
-            failure_status = "TELEGRAM_SENT" if telegram_sent else "ANALYSED" if analysis_saved else "ERROR"
+            failure_status = (
+                "TELEGRAM_SENT" if telegram_sent
+                else "ALERT_PENDING" if alert_pending
+                else "ANALYSED" if analysis_saved
+                else "ERROR"
+            )
             try:
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
@@ -3930,16 +3959,9 @@ def run_daily_mainwatchlist_batch():
             )
             continue
 
-        if article_url and article_url not in analysed_article_urls:
-            try:
-                sentiment, sentiment_score = analyze_news_sentiment(article)
-                record_news_sentiment(article, sentiment, sentiment_score)
-                analysed_article_urls.add(article_url)
-            except Exception as error:
-                logging.warning(
-                    "Could not analyse MainWatchlist article '%s': %s",
-                    article.get("title", "Unknown"), error
-                )
+        # Preserve the article archive without running broad sentiment AI.
+        # Provider quota is reserved for fresh-crossing stock analysis first,
+        # followed by the selected fortnightly stock-analysis rotation.
 
     logging.info(
         "Daily MainWatchlist batch finished. Processed=%s Skipped=%s Telegram sent=%s Failed=%s",

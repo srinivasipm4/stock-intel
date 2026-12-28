@@ -44,8 +44,12 @@ select_batch = load_selector()
 
 
 class FortnightlyRotationTests(unittest.TestCase):
-    def make_stock(self, code, weekly=-1):
-        return {"CODE": code, "STOCK": code, "_weekly_change_parsed": weekly}
+    def make_stock(self, code, weekly=-1, fresh=False):
+        return {
+            "CODE": code, "STOCK": code,
+            "_weekly_change_parsed": weekly,
+            "_fresh_weekly_crossing": fresh
+        }
 
     def test_selects_25_normal_stocks_on_initial_run(self):
         stocks = [self.make_stock(f"S{i:03d}") for i in range(40)]
@@ -71,14 +75,30 @@ class FortnightlyRotationTests(unittest.TestCase):
         selected = select_batch(stocks, "2026-12-23", progress, 25)
         self.assertEqual([s["CODE"] for s in selected], ["A"])
 
-    def test_priority_stocks_are_selected_every_run(self):
-        stocks = [self.make_stock("PRIORITY", -22), self.make_stock("NORMAL", -3)]
+    def test_only_fresh_crossing_gets_priority_and_precedes_rotation(self):
+        stocks = [
+            self.make_stock("FRESH", -22, fresh=True),
+            self.make_stock("STALE", -24, fresh=False),
+            self.make_stock("NORMAL", -3, fresh=False),
+        ]
         progress = [
-            {"stockCode": "PRIORITY", "runDate": "2026-12-23", "status": "ANALYSED"},
-            {"stockCode": "NORMAL", "runDate": "2026-12-23", "status": "ANALYSED"},
+            {"stockCode": "FRESH", "runDate": "2026-12-22", "status": "ERROR"},
         ]
         selected = select_batch(stocks, "2026-12-23", progress, 25)
-        self.assertEqual([s["CODE"] for s in selected], ["PRIORITY"])
+        self.assertEqual([s["CODE"] for s in selected], ["FRESH", "STALE", "NORMAL"])
+
+    def test_stale_below_threshold_stock_remains_eligible_for_rotation(self):
+        stocks = [self.make_stock("STALE", -24, fresh=False)]
+        selected = select_batch(stocks, "2026-12-23", [], 25)
+        self.assertEqual([s["CODE"] for s in selected], ["STALE"])
+
+    def test_priority_does_not_consume_25_stock_normal_batch_limit(self):
+        stocks = [self.make_stock("FRESH", -22, fresh=True)] + [
+            self.make_stock(f"N{i:02d}", -2, fresh=False) for i in range(30)
+        ]
+        selected = select_batch(stocks, "2026-12-23", [], 25)
+        self.assertEqual(len(selected), 26)
+        self.assertEqual(selected[0]["CODE"], "FRESH")
 
     def test_same_day_error_is_not_selected_twice(self):
         stocks = [self.make_stock("A")]
