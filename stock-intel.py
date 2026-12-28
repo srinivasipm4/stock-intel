@@ -3983,8 +3983,11 @@ def run_daily_mainwatchlist_batch():
                 )
                 sent += 1
                 logging.info(
-                    "MainWatchlist -20%% weekly threshold crossed: Telegram sent for %s (%s), change=%.2f%%",
-                    name, code, weekly_change
+                    "MainWatchlist priority alert sent for %s (%s): original crossing=%s%% on %s; current weekly change=%.2f%%",
+                    name, code,
+                    stock.get("_priority_crossing_value"),
+                    stock.get("_priority_crossing_date"),
+                    weekly_change
                 )
             else:
                 logging.info(
