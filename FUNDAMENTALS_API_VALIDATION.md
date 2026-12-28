@@ -10,8 +10,8 @@ For an isolated live check before merge, check out `feature/fundamentals-api-val
 
 ```bash
 python -m pip install requests
-export DALAL_API_KEY="(set securely in your shell)"
-export FINCRUX_API_KEY="(set securely in your shell)"
+read -s -p "DalalOS API key: " DALAL_API_KEY; echo; export DALAL_API_KEY
+read -s -p "Fincrux API key: " FINCRUX_API_KEY; echo; export FINCRUX_API_KEY
 TEST_SYMBOL=ADANIPORTS TEST_STATEMENT_BASIS=consolidated REPORT_PATH=fundamentals-api-report.json python fundamentals-api-test.py
 ```
 
