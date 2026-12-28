@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from math import isfinite
 from pathlib import Path
 
@@ -117,6 +117,18 @@ def insert_security_master_snapshots(connection, rows: list[dict]) -> dict:
         if not all((exchange, segment, symbol, isin, observed)):
             skipped += 1
             continue
+        raw_fields = dict(row.get("raw_fields") or {})
+        effective_from = row.get("effective_from")
+        effective_to = row.get("effective_to")
+        if effective_from:
+            raw_fields["_normalized_effective_from"] = (
+                effective_from.isoformat() if hasattr(effective_from, "isoformat") else str(effective_from)[:10]
+            )
+        if effective_to:
+            raw_fields["_normalized_effective_to"] = (
+                effective_to.isoformat() if hasattr(effective_to, "isoformat") else str(effective_to)[:10]
+            )
+        raw_fields["_date_basis"] = str(row.get("date_basis") or "observed_daily_snapshot_inference")
         cursor = connection.execute(
             """INSERT OR IGNORE INTO security_master_snapshots
                (exchange,segment,symbol,series,scrip_code,isin,observed_on,raw_fields_json)
@@ -124,7 +136,7 @@ def insert_security_master_snapshots(connection, rows: list[dict]) -> dict:
             (
                 exchange, segment, symbol, str(row.get("series") or "").upper(),
                 str(row.get("scrip_code") or ""), isin, observed,
-                json.dumps(row.get("raw_fields") or {}, sort_keys=True, default=str),
+                json.dumps(raw_fields, sort_keys=True, default=str),
             ),
         )
         inserted += max(cursor.rowcount, 0)
@@ -142,11 +154,20 @@ def load_security_master_snapshots(connection, exchange: str, symbol: str) -> li
            WHERE exchange=? AND symbol=? ORDER BY observed_on, series, isin""",
         (str(exchange).upper(), str(symbol).upper()),
     ).fetchall()
-    return [{
-        "exchange": row[0], "segment": row[1], "symbol": row[2],
-        "series": row[3], "scrip_code": row[4], "isin": row[5],
-        "observed_on": row[6], "raw_fields": json.loads(row[7]),
-    } for row in rows]
+    result = []
+    for row in rows:
+        raw = json.loads(row[7])
+        result.append({
+            "exchange": row[0], "segment": row[1], "symbol": row[2],
+            "series": row[3], "scrip_code": row[4], "isin": row[5],
+            "observed_on": row[6], "raw_fields": raw,
+            "effective_from": date.fromisoformat(raw["_normalized_effective_from"])
+                if raw.get("_normalized_effective_from") else None,
+            "effective_to": date.fromisoformat(raw["_normalized_effective_to"])
+                if raw.get("_normalized_effective_to") else None,
+            "date_basis": raw.get("_date_basis", "observed_daily_snapshot_inference"),
+        })
+    return result
 
 
 def insert_institutional_flow_snapshots(connection, rows: list[dict]) -> dict:
@@ -240,6 +261,11 @@ def load_security_master_universe(connection, exchange: str, observed_on=None) -
             "exchange": row[0], "segment": row[1], "symbol": row[2],
             "series": row[3], "scrip_code": row[4], "isin": row[5],
             "observed_on": row[6],
+            "effective_from": date.fromisoformat(raw["_normalized_effective_from"])
+                if raw.get("_normalized_effective_from") else None,
+            "effective_to": date.fromisoformat(raw["_normalized_effective_to"])
+                if raw.get("_normalized_effective_to") else None,
+            "date_basis": raw.get("_date_basis", "observed_daily_snapshot_inference"),
             "company_name": (
                 raw.get("company_name") or raw.get("scrip_name")
                 or raw.get("FinInstrmNm") or raw.get("name") or ""
