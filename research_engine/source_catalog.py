@@ -183,7 +183,7 @@ def validate_nse_report_payload(dataset: str, payload: bytes) -> dict:
                 raise ValueError("UDiFF CSV does not contain the expected identity and price columns")
             return {"format": "zip_csv", "members": csv_members, "headers": sorted(headers)}
     if dataset == "security_master":
-        if payload[:2] != b"\\x1f\\x8b":
+        if payload[:2] != b"\x1f\x8b":
             raise ValueError("Security master response is not gzip")
         return {"format": "gzip_csv"}
     if dataset in {"sme_eod", "full_bhavcopy"}:
