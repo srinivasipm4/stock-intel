@@ -185,11 +185,29 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
                     "candidate_count": len(unverified_identities),
                     "first_unverified_observation": first_unverified_observation,
                 })
-            unique = {}
+            by_identity = {}
             for row in official:
-                key = (row["identity"], row["effective_from"], row["effective_to"])
-                unique[key] = row
-            ordered = sorted(unique.values(), key=lambda row: (row["effective_from"], row["identity"]))
+                by_identity.setdefault(row["identity"], []).append(row)
+            ordered = []
+            for identity, identity_rows in by_identity.items():
+                merged = []
+                for row in sorted(
+                    identity_rows,
+                    key=lambda item: (item["effective_from"], item["effective_to"] or date.max),
+                ):
+                    if merged:
+                        previous_row = merged[-1]
+                        previous_end = previous_row["effective_to"]
+                        row_start = row["effective_from"]
+                        if previous_end is None or row_start <= previous_end + timedelta(days=1):
+                            if previous_end is None or row["effective_to"] is None:
+                                previous_row["effective_to"] = None
+                            else:
+                                previous_row["effective_to"] = max(previous_end, row["effective_to"])
+                            continue
+                    merged.append(dict(row))
+                ordered.extend(merged)
+            ordered.sort(key=lambda row: (row["effective_from"], row["identity"]))
             conflict = False
             for index, row in enumerate(ordered):
                 end = row["effective_to"]
