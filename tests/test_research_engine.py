@@ -597,6 +597,7 @@ class WorkbookAuditTests(unittest.TestCase):
         self.assertEqual(result["counts"]["index_rows"], 1)
         self.assertEqual(result["counts"]["etf_rows"], 1)
         self.assertEqual(result["counts"]["company_rows"], 2)
+        self.assertEqual(result["status"], "INCOMPLETE")
         self.assertEqual(result["counts"]["blank_code"], 1)
         self.assertEqual(result["counts"]["unclassified_sector_or_industry"], 1)
         self.assertEqual(result["counts"]["missing_company"], 1)
