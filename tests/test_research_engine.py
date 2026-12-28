@@ -10,7 +10,7 @@ from research_engine.ownership_sources import fetch_shareholding_filing_index, d
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
 from research_engine.bse_security_master import parse_bse_security_master_csv, build_exchange_identifier_crosswalk
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
-from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, score_opportunity, validate_peer_comparability, peer_percentile_score
+from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, validate_balance_sheet_equation, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
 from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots, load_security_master_universe)
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
@@ -676,6 +676,10 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(metrics["free_cash_flow"], 69197)
         self.assertEqual(metrics["roe_basis"], "owners_pat_over_average_owner_equity")
         self.assertIsNone(metrics["promoter_pledge_pct"])
+        balance = validate_balance_sheet_equation(2178140, 1085866, 1092274)
+        self.assertTrue(balance["valid"])
+        self.assertEqual(balance["difference"], 0)
+        self.assertFalse(validate_balance_sheet_equation(2178140, 1085866, 1092273)["valid"])
 
     def test_fact_ratio_calculator_rejects_non_normalized_currency_or_basis(self):
         common = dict(
