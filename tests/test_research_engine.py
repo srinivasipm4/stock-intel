@@ -1,5 +1,7 @@
 import sqlite3
 import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit, parse_qs
 from datetime import timezone, date
 
 from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity, build_effective_security_history)
