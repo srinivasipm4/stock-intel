@@ -368,6 +368,8 @@ def run(start: date, lookback: int) -> dict:
             "stock_specific": flow["stock_specific"],
             "scope": flow["rows"][0]["scope"],
             "scope_verified": flow["rows"][0]["scope_verified"],
+            "scope_note": flow["scope_note"],
+            "source_note": flow["source_note"],
             "rows": flow["rows"],
         }
     except Exception as exc:
