@@ -218,3 +218,32 @@ def load_institutional_flow_snapshots(connection, *, start_date=None, end_date=N
         "value_unit": row[9], "fetched_at_utc": row[10],
         "raw": json.loads(row[11]),
     } for row in rows]
+
+
+def load_security_master_universe(connection, exchange: str, observed_on=None) -> list[dict]:
+    """Load a complete dated NSE or BSE security-master snapshot for exact crosswalks."""
+    clauses = ["exchange=?"]
+    params = [str(exchange).upper()]
+    if observed_on:
+        clauses.append("observed_on=?")
+        params.append(str(observed_on)[:10])
+    rows = connection.execute(
+        """SELECT exchange,segment,symbol,series,scrip_code,isin,observed_on,raw_fields_json
+           FROM security_master_snapshots WHERE """ + " AND ".join(clauses) +
+        " ORDER BY symbol, isin, series",
+        params,
+    ).fetchall()
+    result = []
+    for row in rows:
+        raw = json.loads(row[7])
+        result.append({
+            "exchange": row[0], "segment": row[1], "symbol": row[2],
+            "series": row[3], "scrip_code": row[4], "isin": row[5],
+            "observed_on": row[6],
+            "company_name": (
+                raw.get("company_name") or raw.get("scrip_name")
+                or raw.get("FinInstrmNm") or raw.get("name") or ""
+            ),
+            "raw_fields": raw,
+        })
+    return result
