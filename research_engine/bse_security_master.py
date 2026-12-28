@@ -148,9 +148,14 @@ def build_exchange_identifier_crosswalk(nse_rows: list[dict],
         else:
             nse = nse_by_isin[isin][0]
             bse = bse_by_isin[isin][0]
+            nse_dates = {str(row.get("observed_on") or "") for row in nse_by_isin[isin] if row.get("observed_on")}
+            bse_dates = {str(row.get("observed_on") or "") for row in bse_by_isin[isin] if row.get("observed_on")}
             nse_date = str(nse.get("observed_on") or "")
             bse_date = str(bse.get("observed_on") or "")
-            dates_aligned = not (nse_date and bse_date) or nse_date == bse_date
+            dates_aligned = (
+                len(nse_dates) <= 1 and len(bse_dates) <= 1
+                and (not nse_date or not bse_date or nse_date == bse_date)
+            )
             match = {
                 "isin": isin,
                 "nse_symbol": next(iter(nse_symbols)),
