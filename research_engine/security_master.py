@@ -24,7 +24,10 @@ def _parse_date(value):
     # NSE MII security-master date fields are often Unix epoch seconds.
     if raw.isdigit() and len(raw) >= 9:
         try:
-            return datetime.fromtimestamp(int(raw), tz=timezone.utc).date()
+            timestamp = int(raw)
+            if abs(timestamp) >= 100_000_000_000:
+                timestamp = timestamp / 1000
+            return datetime.fromtimestamp(timestamp, tz=timezone.utc).date()
         except (ValueError, OverflowError, OSError):
             return None
     try:
