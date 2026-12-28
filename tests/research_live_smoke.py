@@ -78,30 +78,27 @@ def run(start: date, lookback: int) -> dict:
         as_of = date.fromisoformat(master["trade_date"])
         by_symbol = {}
         for row in rows:
-            if row["symbol"] not in target or row.get("segment") != "SME":
-                continue
-            start_date, end_date = row.get("effective_from"), row.get("effective_to")
-            if start_date is None or start_date > as_of:
-                continue
-            if end_date is not None and end_date < as_of:
-                continue
-            if row.get("isin"):
+            if (row["symbol"] in target and row.get("segment") == "SME"
+                    and row.get("isin") and row.get("observed_on") == as_of):
                 by_symbol.setdefault(row["symbol"], []).append({
                     "symbol": row["symbol"], "series": row["series"],
                     "segment": row["segment"], "isin": row["isin"],
-                    "effective_from": start_date,
-                    "effective_to": end_date,
+                    "effective_from": row["effective_from"],
+                    "effective_to": row["effective_to"],
                     "observed_on": row["observed_on"],
                 })
         invalid = {symbol: len(by_symbol.get(symbol, []))
                    for symbol in sorted(target) if len(by_symbol.get(symbol, [])) != 1}
+        first_row = rows[0] if rows else {}
         report["results"]["security_master"] = {
             "trade_date": master["trade_date"], "rows": len(rows),
+            "header_fields": list(first_row.get("raw_fields", {}).keys()),
+            "sample_fields": first_row.get("raw_fields", {}),
             "active_target_security_records": by_symbol,
             "invalid_identity_counts": invalid,
         }
         if invalid:
-            raise RuntimeError("MII security master did not yield exactly one effective-dated SME ISIN per target: " + str(invalid))
+            raise RuntimeError("MII security master did not yield exactly one current SME ISIN per target: " + str(invalid))
     except Exception as exc:
         report["errors"]["security_master"] = str(exc)[:1500]
 
