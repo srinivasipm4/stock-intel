@@ -265,6 +265,7 @@ def run(start: date, lookback: int) -> dict:
                 for fact in parsed["facts"] if fact.get("is_percentage_concept_candidate")
             ][:5],
             "eligible_for_ownership_scoring": parsed["eligible_for_ownership_scoring"],
+            "scoring_blockers": parsed["scoring_blockers"],
             "xml_preview": xbrl_payload[:500].decode("utf-8", errors="replace"),
         }
         if not parsed["identity_valid"] or not parsed["facts"]:
