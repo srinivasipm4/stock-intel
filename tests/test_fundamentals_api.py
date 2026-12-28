@@ -147,7 +147,15 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         ]
         result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
         self.assertEqual(result["status"], "PASS")
-        self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-Q2"])
+        self.assertEqual(result["section_periods"]["quarterly_results"], ["2025-09-30"])
+
+    def test_fincrux_maps_indian_fiscal_quarter_to_calendar_period_end(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            {"period": "Q2 FY27", "financials": {"revenue": 1234}}
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
 
     def test_fincrux_fails_nonempty_arrays_with_zero_reporting_periods(self):
         payload = fincrux_payload()
