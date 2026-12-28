@@ -96,20 +96,18 @@ def reconcile_watchlist_security(row: dict, master_rows: list[dict]) -> dict:
         return {"status": "not_found", "watchlist_code": row.get("CODE"),
                 "security": None, "candidate_count": 0}
 
-    # NSE may publish SM and ST rows for the same SME symbol/ISIN. These are
-    # trading-series variants of one security, not competing issuer identities.
-    # Collapse only when a non-empty ISIN and exchange code identify the same
-    # instrument; rows without an ISIN remain distinct and fail closed.
+    # NSE may publish SM and ST rows with separate instrument IDs for one
+    # ISIN. Treat the ISIN as the NSE security identity and retain series/IDs
+    # as metadata. BSE identities remain tied to their numeric scrip code.
+    # Rows without an ISIN remain distinct and fail closed.
     identities = {}
     for item in matches:
         isin = str(item.get("isin") or "").strip().upper()
         code = str(item.get("scrip_code") or "").strip().lstrip("0")
         if not isin:
-            key = ("unverified", len(identities), str(item.get("series") or ""))
+            identity_key = ("unverified", len(identities), str(item.get("series") or ""))
         else:
             identity_key = (isin, "" if key.exchange == "NSE" else code)
-        if not isin:
-            identity_key = ("unverified", len(identities), str(item.get("series") or ""))
         if identity_key not in identities:
             identities[identity_key] = dict(item)
             identities[identity_key]["series_variants"] = []
