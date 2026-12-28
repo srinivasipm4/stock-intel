@@ -130,6 +130,16 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertIn("financials", result["section_row_fields"]["quarterly_results"])
         self.assertIn("period", result["section_period_fields"]["quarterly_results"])
 
+    def test_fincrux_normalises_timestamp_and_written_date_periods(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            {"period_end": "2026-09-30T00:00:00Z", "financials": {"revenue": 1234}},
+            {"period_end": "30 Sep 2026", "financials": {"revenue": 1234}},
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
+
     def test_fincrux_normalises_quarter_labels_in_nested_financial_records(self):
         payload = fincrux_payload()
         payload["data"]["quarterly_results"] = [
