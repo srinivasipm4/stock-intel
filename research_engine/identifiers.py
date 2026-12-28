@@ -147,8 +147,10 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
     records, ambiguous = [], []
     for (exchange, segment, symbol), daily in sorted(grouped.items()):
         valid_observations = []
+        has_ambiguous_day = False
         for observed, identities in sorted(daily.items()):
             if len(identities) != 1:
+                has_ambiguous_day = True
                 ambiguous.append({
                     "exchange": exchange, "segment": segment,
                     "symbol_or_code": symbol, "observed_on": observed,
@@ -156,6 +158,8 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
                 })
                 continue
             valid_observations.append((observed, next(iter(identities))))
+        if has_ambiguous_day:
+            continue
         current = None
         for observed, identity in valid_observations:
             isin, series, code = identity
