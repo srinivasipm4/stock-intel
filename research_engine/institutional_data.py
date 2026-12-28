@@ -67,7 +67,10 @@ def parse_fii_dii_activity(payload) -> dict:
         seen.add(key)
         buy = _decimal(item.get("buyValue"), "buyValue")
         sell = _decimal(item.get("sellValue"), "sellValue")
-        net = Decimal(str(item.get("netValue", "")).replace(",", "").strip())
+        try:
+            net = Decimal(str(item.get("netValue", "")).replace(",", "").strip())
+        except (InvalidOperation, AttributeError):
+            raise ValueError(f"Invalid NSE FII/DII netValue: {item.get('netValue')!r}")
         if not net.is_finite():
             raise ValueError("NSE FII/DII netValue must be finite")
         consistent = abs((buy - sell) - net) <= Decimal("0.02")
