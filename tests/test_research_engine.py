@@ -690,47 +690,87 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
 
     def test_daily_reports_api_selects_sme_file_and_validates_payload(self):
         from unittest.mock import patch
+        import json
+
         class Response:
+            status_code = 200
+            url = "https://www.nseindia.com/api/daily-reports?key=sme"
+            headers = {"Content-Length": "250"}
+            def __init__(self, payload):
+                self.payload = json.dumps(payload).encode()
             def raise_for_status(self):
                 return None
-            def json(self):
-                return {"CurrentDay": [{
-                    "displayName": "SME - Bhavcopy file (csv)",
-                    "fileKey": "SME-BHAVCOPY-CSV",
-                    "tradingDate": "24-Dec-2026",
-                    "filePath": "https://nsearchives.nseindia.com//content/sme/",
-                    "fileActlName": "sme24122026.csv",
-                }], "PreviousDay": []}
+            def iter_content(self, chunk_size):
+                return iter([self.payload])
+            def close(self):
+                return None
+
+        metadata = {"CurrentDay": [{
+            "displayName": "SME - Bhavcopy file (csv)",
+            "fileKey": "SME-BHAVCOPY-CSV",
+            "tradingDate": "24-Dec-2026",
+            "filePath": "https://nsearchives.nseindia.com//content/sme/",
+            "fileActlName": "sme24122026.csv",
+        }], "PreviousDay": []}
         payload = b"SYMBOL,SERIES,DATE1\\nGGBL,SM,24-Dec-2026"
-        with patch("research_engine.source_catalog.requests.get", return_value=Response()) as request:
+        with patch("research_engine.source_catalog.requests.get", return_value=Response(metadata)) as request:
             with patch("research_engine.source_catalog.download_official_file", return_value=payload):
                 result = download_nse_daily_report("sme_eod", date(2026, 12, 28), 10)
         self.assertEqual(result["trade_date"], "2026-12-24")
         self.assertEqual(result["file_key"], "SME-BHAVCOPY-CSV")
         self.assertIn("sme24122026.csv", result["url"])
         self.assertIn("key=sme", request.call_args.args[0])
+        self.assertFalse(request.call_args.kwargs["allow_redirects"])
+
+    def test_daily_reports_api_rejects_untrusted_redirect(self):
+        from unittest.mock import patch
+
+        class Response:
+            status_code = 302
+            url = "https://www.nseindia.com/api/daily-reports?key=sme"
+            headers = {"Location": "https://evil.example/redirect"}
+            def raise_for_status(self):
+                return None
+            def close(self):
+                return None
+
+        with patch("research_engine.source_catalog.requests.get", return_value=Response()) as request:
+            with self.assertRaises(ValueError):
+                download_nse_daily_report("sme_eod", date(2026, 12, 28), 10)
+        self.assertEqual(request.call_count, 1)
 
     def test_daily_reports_api_selects_nse_security_master_not_bse_exclusive(self):
         from unittest.mock import patch
         import gzip
+        import json
+
         class Response:
+            status_code = 200
+            url = "https://www.nseindia.com/api/daily-reports?key=CM"
+            headers = {}
+            def __init__(self, payload):
+                self.payload = json.dumps(payload).encode()
             def raise_for_status(self):
                 return None
-            def json(self):
-                return {"CurrentDay": [
-                    {"displayName": "CM - MII - Security File (.gz) (NSE Listed securities)",
-                     "fileKey": "CM-MII-SECURITY-FILE",
-                     "tradingDate": "28-Dec-2026",
-                     "filePath": "https://nsearchives.nseindia.com//content/cm/",
-                     "fileActlName": "NSE_CM_security_28122026.csv.gz"},
-                    {"displayName": "CM - MII - Security File (.gz) (NSE Listed and BSE Exclusive securities)",
-                     "fileKey": "CM-MII-SECURITY-FILE-INTEROP",
-                     "tradingDate": "28-Dec-2026",
-                     "filePath": "https://nsearchives.nseindia.com//content/cm/",
-                     "fileActlName": "NSE_CM_security_interop_28122026.csv.gz"},
-                ], "PreviousDay": []}
-        payload = gzip.compress(b"FinInstrmId,TckrSymb,SctySrs,ISIN\\n1,GGBL,SM,INE0R8C01018")
-        with patch("research_engine.source_catalog.requests.get", return_value=Response()):
+            def iter_content(self, chunk_size):
+                return iter([self.payload])
+            def close(self):
+                return None
+
+        metadata = {"CurrentDay": [
+            {"displayName": "CM - MII - Security File (.gz) (NSE Listed securities)",
+             "fileKey": "CM-MII-SECURITY-FILE",
+             "tradingDate": "28-Dec-2026",
+             "filePath": "https://nsearchives.nseindia.com//content/cm/",
+             "fileActlName": "NSE_CM_security_28122026.csv.gz"},
+            {"displayName": "CM - MII - Security File (.gz) (NSE Listed and BSE Exclusive securities)",
+             "fileKey": "CM-MII-SECURITY-FILE-INTEROP",
+             "tradingDate": "28-Dec-2026",
+             "filePath": "https://nsearchives.nseindia.com//content/cm/",
+             "fileActlName": "NSE_CM_security_interop_28122026.csv.gz"},
+        ], "PreviousDay": []}
+        payload = gzip.compress(b"FinInstrmId|TckrSymb|SctySrs|ISIN\\n1|GGBL|SM|INE0R8C01018")
+        with patch("research_engine.source_catalog.requests.get", return_value=Response(metadata)):
             with patch("research_engine.source_catalog.download_official_file", return_value=payload) as download:
                 result = download_nse_daily_report("security_master", date(2026, 12, 28), 10)
         self.assertEqual(result["file_key"], "CM-MII-SECURITY-FILE")
