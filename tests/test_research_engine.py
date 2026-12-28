@@ -517,6 +517,14 @@ class InstitutionalFlowTests(unittest.TestCase):
         self.assertFalse(result["rows"][0]["net_reconciles"])
 
     @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
+    def test_fii_dii_fetch_is_blocked_without_permission_reference(self):
+        from unittest.mock import Mock
+        session = Mock()
+        with patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": ""}):
+            with self.assertRaises(PermissionError):
+                fetch_fii_dii_activity(session=session)
+        session.get.assert_not_called()
+
     def test_fii_dii_fetch_uses_official_api_without_redirect_following(self):
         from unittest.mock import Mock
         response = Mock()
@@ -747,6 +755,14 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(session.headers["Referer"], "https://www.nseindia.in/companies-listing/corporate-filings-shareholding-pattern")
 
     @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
+    def test_nse_shareholding_index_is_blocked_without_permission_reference(self):
+        from unittest.mock import Mock
+        session = Mock()
+        with patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": ""}):
+            with self.assertRaises(PermissionError):
+                fetch_shareholding_filing_index("ABC", session=session)
+        session.get.assert_not_called()
+
     def test_nse_filing_index_requires_explicit_matching_symbol(self):
         from unittest.mock import Mock
         response = Mock()
@@ -1126,6 +1142,13 @@ class MacroAndStorageTests(unittest.TestCase):
             with patch("research_engine.source_catalog.requests.get") as request:
                 with self.assertRaises(PermissionError):
                     download_official_file("https://nsearchives.nseindia.com/content/cm/file.csv")
+        request.assert_not_called()
+
+    def test_nse_catalogue_download_is_blocked_without_permission_reference(self):
+        with patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": ""}):
+            with patch("research_engine.source_catalog.requests.get") as request:
+                with self.assertRaises(PermissionError):
+                    download_latest_nse_catalogue_report("sme_eod", date(2026, 12, 28), 10)
         request.assert_not_called()
 
     def test_official_download_rejects_nonstandard_ports(self):
