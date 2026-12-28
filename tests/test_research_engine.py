@@ -182,11 +182,13 @@ class WorkbookAuditTests(unittest.TestCase):
         rows = [
             {"_row_number": 2, "CODE": "NSE:ABC"},
             {"_row_number": 3, "CODE": "NSE:XYZ"},
+            {"_row_number": 4, "CODE": "NSE:QRS"},
         ]
         records = [
             {"exchange": "NSE", "symbol": "ABC", "series": "EQ", "trade_date": date(2026, 12, 24)},
             {"exchange": "NSE", "symbol": "XYZ", "series": "EQ", "trade_date": date(2026, 12, 28)},
             {"exchange": "NSE", "symbol": "XYZ", "series": "BE", "trade_date": date(2026, 12, 28)},
+            {"exchange": "NSE", "symbol": "QRS", "series": "EQ", "trade_date": date(2026, 12, 28)},
         ]
         result = audit_watchlist_eod(rows, records)
         self.assertTrue(result["mixed_trade_dates"])
