@@ -223,11 +223,20 @@ def prioritise_main_watchlist_stocks(stocks):
     return priority_stocks + remaining_stocks
 
 
-MAINWATCHLIST_NORMAL_BATCH_SIZE = 25
-# Fourteen calendar days approximates ten trading sessions. Using the
-# last completed date (rather than a month key) makes the rotation continuous
-# across month boundaries and resilient to holidays/missed workflow runs.
+# The normal rotation is sized dynamically so the full MainWatchlist
+# universe is covered in one fourteen-calendar-day cycle.
 MAINWATCHLIST_ROTATION_DAYS = 14
+MAINWATCHLIST_NORMAL_BATCH_SIZE = 25  # Legacy default; daily run uses dynamic sizing.
+
+
+def calculate_mainwatchlist_daily_batch_size(stock_count,
+                                             rotation_days=MAINWATCHLIST_ROTATION_DAYS):
+    """Return the normal daily quota needed to cover the universe in one rotation."""
+    count = max(0, int(stock_count or 0))
+    days = max(1, int(rotation_days or 1))
+    if count == 0:
+        return 0
+    return max(1, (count + days - 1) // days)
 MAINWATCHLIST_COMPLETED_STATUSES = {
     "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "TELEGRAM_SENT"
 }
@@ -3750,8 +3759,9 @@ def run_daily_mainwatchlist_batch():
     }
 
     # Check the weekly threshold across the full universe before any AI call.
-    # Only a fresh crossing (or an unfinished retry of that same event) enters
-    # the AI queue. There is no routine AI rotation for non-crossing stocks.
+    # Fresh crossings and eligible retries are selected first. The normal
+    # rotation follows, with a dynamic quota that covers the whole universe
+    # within fourteen calendar days.
     fresh_crossing_count = 0
     for stock in all_stocks:
         code = str(stock.get("CODE", "")).strip()
@@ -3773,14 +3783,24 @@ def run_daily_mainwatchlist_batch():
         if stock["_fresh_weekly_crossing"]:
             fresh_crossing_count += 1
 
-    stocks = [
-        stock for stock in all_stocks
-        if stock.get("_fresh_weekly_crossing", False)
-    ]
+    normal_batch_size = calculate_mainwatchlist_daily_batch_size(
+        len(all_stocks), MAINWATCHLIST_ROTATION_DAYS
+    )
+    stocks = select_mainwatchlist_batch(
+        all_stocks,
+        run_date,
+        progress_records,
+        max_normal_stocks=normal_batch_size
+    )
+    normal_selected_count = max(0, len(stocks) - fresh_crossing_count)
     logging.info(
-        "MainWatchlist AI queue: %s fresh -20%% crossing/retry stocks; "
-        "non-crossing stocks will not receive AI analysis.",
-        fresh_crossing_count
+        "MainWatchlist AI queue: priority fresh -20%% crossings/retries=%s first; "
+        "normal daily rotation=%s (dynamic quota=%s; universe=%s; target cycle=%s days).",
+        fresh_crossing_count,
+        normal_selected_count,
+        normal_batch_size,
+        len(all_stocks),
+        MAINWATCHLIST_ROTATION_DAYS
     )
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
