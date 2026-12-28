@@ -97,7 +97,7 @@ def score_statement_page_text(statement_key: str, page_text: str) -> int:
     """Count statement-specific line items; table-of-contents headings score zero."""
     if statement_key not in STATEMENT_EVIDENCE:
         raise ValueError(f"Unknown statement key: {statement_key}")
-    normalized = re.sub(r"\\s+", " ", str(page_text or "").lower())
+    normalized = re.sub(r"\s+", " ", str(page_text or "").lower())
     return sum(term in normalized for term in STATEMENT_EVIDENCE[statement_key])
 
 
