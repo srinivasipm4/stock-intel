@@ -25,7 +25,7 @@ Published free-tier limits:
 - DalalOS Free: 50 REST credits per month; most routes cost one credit per call.
 - Fincrux Hobby: five API requests per day.
 
-These limits are not sufficient for a daily 190–250-stock fundamentals sweep. Keep both providers as isolated spot-check/fallback sources only; do not add per-stock calls to the MainWatchlist rotation. The current workflow validates one symbol and must not be looped over the universe. Avoid rerunning after a quota response.
+Fincrux's limit is not sufficient for a daily 190–250-stock fundamentals sweep. DalalOS has materially more free capacity and publishes bulk-screen pricing; a 190–250-row screen may cost roughly 8–10 credits if the documented bulk pricing applies. This must be confirmed from the actual X-DalalOS-Credits-Charged response before any schedule is designed. Keep Fincrux for selective deep checks and both providers outside the 10-minute market monitor. The current workflow validates one symbol and must not be looped over the universe. Avoid rerunning after a quota response.
 
 ## Endpoints used
 
