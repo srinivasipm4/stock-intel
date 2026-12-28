@@ -19,7 +19,7 @@ class SourceDescriptor:
 OFFICIAL_SOURCES = (
     SourceDescriptor(
         "NSE UDiFF Common Bhavcopy Final", "NSE", "regular_equity_eod",
-        "https://www.nseindia.com/all-reports-equity-market",
+        "https://www.nseindia.in/all-reports",
         "dynamic_exchange_download",
         "Resolve the dated download link from the official reports catalogue; do not hard-code legacy CSV URLs.",
     ),
@@ -38,7 +38,7 @@ OFFICIAL_SOURCES = (
     SourceDescriptor(
         "BSE Equity EOD", "BSE", "regular_and_sme_eod",
         "https://www.bseindia.com/markets/MarketInfo/BhavCopy.aspx",
-        "manual_terms_and_download_verification",
+        "manual_import_until_automated_terms_or_licence_confirmed",
         "Use only an officially permitted download route; do not assume automated free access.",
     ),
     SourceDescriptor(
@@ -52,13 +52,52 @@ OFFICIAL_SOURCES = (
 
 def _allowed_host(host: str) -> bool:
     value = (host or "").lower().rstrip(".")
-    return value == "nseindia.com" or value.endswith(".nseindia.com") or value == "bseindia.com" or value.endswith(".bseindia.com")
+    return (
+        value == "nseindia.in" or value.endswith(".nseindia.in")
+        or value == "nseindia.com" or value.endswith(".nseindia.com")
+    )
 
 
 def validate_official_download_url(url: str) -> None:
     parts = urlsplit(str(url or ""))
     if parts.scheme != "https" or not _allowed_host(parts.hostname or ""):
-        raise ValueError("Only HTTPS NSE/BSE official download URLs are allowed")
+        raise ValueError(
+            "Automated file retrieval is enabled only for official NSE hosts. "
+            "BSE files require manual import until automation terms or a data licence are confirmed."
+        )
+
+
+def discover_nse_report_links(html_payload: bytes) -> list[dict]:
+    """Discover current report links from NSE's public reports page.
+
+    This does not manufacture date-based file paths or assume an obsolete
+    filename template. Only explicit HTTPS NSE download links are returned.
+    """
+    from lxml import html as lxml_html
+    document = lxml_html.fromstring(html_payload)
+    targets = {
+        "regular_eod": ("udiff common bhavcopy final",),
+        "sme_eod": ("sme - bhavcopy file", "sme bhavcopy file"),
+        "delivery": ("security-wise delivery", "security deliverable"),
+    }
+    found = []
+    for anchor in document.xpath("//a[@href]"):
+        label = " ".join(anchor.itertext()).strip()
+        href = anchor.get("href", "").strip()
+        lower = label.lower()
+        for dataset, labels in targets.items():
+            if any(term in lower for term in labels):
+                if href.startswith("//"):
+                    href = "https:" + href
+                elif href.startswith("/"):
+                    href = "https://www.nseindia.in" + href
+                try:
+                    validate_official_download_url(href)
+                except ValueError:
+                    continue
+                found.append({"dataset": dataset, "label": label, "url": href})
+    unique = {(item["dataset"], item["url"]): item for item in found}
+    return list(unique.values())
 
 
 def download_official_file(url: str, *, timeout: int = 30,
