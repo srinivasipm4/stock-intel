@@ -116,6 +116,28 @@ automation remains disabled; the RELIANCE live-smoke fixture is separately
 cross-checked against an official NSE archive filing.
 
 
+## Sector and industry classification
+
+The public NSE Indices structure is four-tiered: macro-economic sector,
+sector, industry and basic industry. Its July 2023 guide describes 12 macro
+sectors, 22 sectors, 59 industries and 197 basic industries. Company assignment
+is based primarily on audited consolidated annual-report revenue; multi-line
+businesses are classified by segment-revenue contribution. The public guide is
+a taxonomy, not a complete free company-wise mapping file.
+
+Do not label the workbook's existing custom Sector/Industry values as official
+NSE/BSE classifications without issuer-level evidence. For any manually
+researched mapping, retain the issuer, reporting period, source URL, source
+date, revenue basis and all four taxonomy levels. Mark missing evidence as
+UNVERIFIED; never infer an official classification from a ticker or company
+name alone.
+
+The BSE domestic tariff sheet lists INR 150,000 for a one-time sectoral
+classification request and INR 250,000 for monthly/daily updates. Those paid
+services are excluded under the project's no-paid-data requirement. BSE EOD
+Bhavcopy and master-file products are also listed as paid products; automated
+BSE EOD ingestion remains disabled.
+
 ## Financial ratio basis
 
 The fact-based ratio helper requires explicit statement basis
