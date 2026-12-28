@@ -1102,6 +1102,7 @@ class ScoringTests(unittest.TestCase):
 
 class MacroAndStorageTests(unittest.TestCase):
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_official_download_validates_redirect_before_following(self):
         from unittest.mock import patch
         class Redirect:
@@ -1114,6 +1115,13 @@ class MacroAndStorageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 download_official_file("https://nsearchives.nseindia.com/content/cm/file.csv")
         self.assertEqual(request.call_count, 1)
+
+    def test_nse_automated_download_is_blocked_without_permission_reference(self):
+        with patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": ""}):
+            with patch("research_engine.source_catalog.requests.get") as request:
+                with self.assertRaises(PermissionError):
+                    download_official_file("https://nsearchives.nseindia.com/content/cm/file.csv")
+        request.assert_not_called()
 
     def test_official_download_rejects_nonstandard_ports(self):
         with self.assertRaises(ValueError):
@@ -1335,6 +1343,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
 
 
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_daily_reports_api_selects_sme_file_and_validates_payload(self):
         from unittest.mock import patch
         import json
@@ -1369,6 +1378,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertIn("key=sme", request.call_args.args[0])
         self.assertFalse(request.call_args.kwargs["allow_redirects"])
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_daily_reports_api_rejects_untrusted_redirect(self):
         from unittest.mock import patch
 
@@ -1386,6 +1396,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
                 download_nse_daily_report("sme_eod", date(2026, 12, 28), 10)
         self.assertEqual(request.call_count, 1)
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_daily_reports_api_selects_nse_security_master_not_bse_exclusive(self):
         from unittest.mock import patch
         import gzip
@@ -1425,6 +1436,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(result["validation"]["format"], "gzip_csv")
         download.assert_called_once()
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_latest_catalogue_download_selects_dated_sme_report(self):
         from unittest.mock import patch
         class Response:
@@ -1438,6 +1450,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(result["trade_date"], "2026-12-24")
         self.assertIn("sme24122026.csv", result["url"])
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_latest_catalogue_download_prefers_nse_listed_security_master(self):
         from unittest.mock import patch
         import gzip
@@ -1470,6 +1483,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         datasets = {item["dataset"] for item in links}
         self.assertEqual(datasets, {"regular_eod", "sme_eod", "security_master"})
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_bse_automation_is_disabled_pending_terms_or_licence(self):
         with self.assertRaises(ValueError):
             validate_official_download_url("https://www.bseindia.com/download/BhavCopy/file.zip")
