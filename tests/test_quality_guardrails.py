@@ -99,12 +99,12 @@ if __name__ == "__main__":
 
 
 class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
-    def test_fresh_crossing_selection_precedes_rotation_and_ai(self):
+    def test_fresh_crossing_check_precedes_priority_queue_and_ai(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
-        self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("select_mainwatchlist_batch("))
-        self.assertLess(body.index('if stock.get("_fresh_weekly_crossing", False)'), body.index("analyze_weekly_stock_change("))
+        self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index('stocks = [\\n        stock for stock in all_stocks'))
+        self.assertLess(body.index('stocks = [\\n        stock for stock in all_stocks'), body.index("analyze_weekly_stock_change("))
         self.assertNotIn("select_mainwatchlist_batch(", body)
         self.assertIn("non-crossing stocks will not receive AI analysis", body)
         self.assertIn("for archive_stock in all_stocks:", body)
