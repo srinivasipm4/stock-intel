@@ -80,17 +80,33 @@ STATEMENT_EVIDENCE = {
         "total equity and liabilities",
     ),
     "consolidated_cash_flow": (
+        # Operating, investing and financing sections use different labels
+        # across Indian annual reports. Keep the phrases specific enough to
+        # avoid treating a contents-page heading as financial-statement proof.
         "net cash from operating activities",
         "net cash flow from operating activities",
         "net cash generated from operating activities",
         "net cash used in operating activities",
         "cash flows from operating activities",
+        "net cash from investing activities",
+        "net cash used in investing activities",
+        "cash flows from investing activities",
+        "net cash from financing activities",
+        "net cash used in financing activities",
+        "cash flows from financing activities",
+        "cash and cash equivalents at the beginning of the year",
+        "cash and cash equivalents at the end of the year",
+        "net increase in cash and cash equivalents",
+        "net decrease in cash and cash equivalents",
     ),
 }
 STATEMENT_MIN_EVIDENCE = {
     "consolidated_profit_and_loss": 2,
     "consolidated_balance_sheet": 2,
-    "consolidated_cash_flow": 1,
+    # Require evidence from at least two distinct cash-flow line items.
+    # A heading plus one generic operating-cash phrase is not enough to
+    # distinguish a statement page from a contents page or narrative note.
+    "consolidated_cash_flow": 2,
 }
 
 
@@ -129,7 +145,10 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
                     else:
                         relevant_lines = [
                             line.strip() for line in str(text).splitlines()
-                            if re.search(r"(cash|operat|flow|net)", line, re.I)
+                            if (
+                                re.search(r"(cash|operat|flow|net)", line, re.I)
+                                and not pattern.search(line)
+                            )
                         ]
                         if relevant_lines:
                             evidence_candidates[key].append({
