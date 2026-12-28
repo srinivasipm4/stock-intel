@@ -1177,6 +1177,12 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[0]["effective_from"], date(2026, 1, 1))
         self.assertIsNone(parsed[0]["effective_to"])
 
+    def test_isin_validation_checks_iso_6166_check_digit(self):
+        self.assertTrue(is_valid_isin("INE0R8C01018"))
+        self.assertTrue(is_valid_isin("INE002A01018"))
+        self.assertFalse(is_valid_isin("INE0R8C01019"))
+        self.assertFalse(is_valid_isin("INE0R8C0101X"))
+
     def test_watchlist_security_master_match_is_exact(self):
         master = [
             {"exchange": "NSE", "symbol": "GGBL", "segment": "SME", "scrip_code": "", "isin": "INE0R8C01018"}
