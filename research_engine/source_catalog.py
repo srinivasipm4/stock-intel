@@ -116,7 +116,7 @@ def discover_nse_report_links(html_payload: bytes) -> list[dict]:
 
 def download_official_file(url: str, *, timeout: int = 30,
                            max_bytes: int = 100 * 1024 * 1024) -> bytes:
-    """Download an official URL while validating every redirect before following it."""
+    """Download official NSE files with redirect validation and streaming limits."""
     current_url = url
     headers = {
         "User-Agent": (
@@ -131,23 +131,37 @@ def download_official_file(url: str, *, timeout: int = 30,
     for _ in range(6):
         validate_official_download_url(current_url)
         response = requests.get(
-            current_url, timeout=timeout, headers=headers, allow_redirects=False
+            current_url, timeout=timeout, headers=headers,
+            allow_redirects=False, stream=True,
         )
-        if response.status_code in {301, 302, 303, 307, 308}:
-            location = response.headers.get("Location")
+        try:
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                if not location:
+                    raise ValueError("Official download redirect omitted its Location header")
+                current_url = urljoin(current_url, location)
+                # Validate the target before the next request.
+                validate_official_download_url(current_url)
+                continue
+            response.raise_for_status()
+            validate_official_download_url(response.url or current_url)
+            length = response.headers.get("Content-Length")
+            if length and int(length) > max_bytes:
+                raise ValueError("Official download exceeds configured maximum size")
+            chunks, total = [], 0
+            for chunk in response.iter_content(chunk_size=256 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("Official download exceeds configured maximum size")
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+            if not payload:
+                raise ValueError("Official download returned an empty response")
+            return payload
+        finally:
             response.close()
-            if not location:
-                raise ValueError("Official download redirect omitted its Location header")
-            current_url = urljoin(current_url, location)
-            continue
-        response.raise_for_status()
-        content = response.content
-        response.close()
-        if len(content) > max_bytes:
-            raise ValueError("Official download exceeds configured maximum size")
-        if not content:
-            raise ValueError("Official download returned an empty response")
-        return content
     raise ValueError("Official download exceeded the maximum redirect count")
 
 
