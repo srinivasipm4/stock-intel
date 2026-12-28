@@ -10,7 +10,11 @@ from research_engine.scoring import calculate_financial_metrics, score_opportuni
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
 from research_engine.storage import connect, insert_article
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
-from research_engine.source_catalog import discover_nse_report_links, validate_official_download_url
+from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload)
+from research_engine.issuer_matching import match_article_to_issuer
+from research_engine.article_extract import extract_article_html, validate_public_article_url
+from research_engine.price_metrics import calculate_price_metrics
+from research_engine.backtest import evaluate_point_in_time_signals
 
 
 class SecurityIdentityTests(unittest.TestCase):
@@ -352,6 +356,148 @@ class MacroApiTests(unittest.TestCase):
             )
         self.assertEqual(result["count"], 1)
         self.assertEqual(get.call_args.kwargs["params"]["api-key"], "test-api-key-1234")
+
+
+class IssuerMatchingTests(unittest.TestCase):
+    ISSUERS = [
+        {"CODE": "NSE:APLLTD", "COMPANY": "Alembic Pharmaceuticals Limited", "ALIASES": ["Alembic Pharma", "Alembic"]},
+        {"CODE": "NSE:AGI", "COMPANY": "AGI Greenpac Limited", "ALIASES": ["AGI", "AGI Greenpac", "HSIL"]},
+        {"CODE": "NSE:IGL", "COMPANY": "Indraprastha Gas Limited", "ALIASES": ["IGL"]},
+        {"CODE": "NSE:SAIL", "COMPANY": "Steel Authority of India Limited", "ALIASES": ["SAIL"]},
+    ]
+
+    def test_apl_apollo_does_not_match_alembic_pharma(self):
+        result = match_article_to_issuer(
+            {"title": "Tata Steel-APL Apollo deal: how the transaction is structured"},
+            self.ISSUERS,
+        )
+        self.assertNotEqual(result["status"], "VERIFIED")
+
+    def test_agi_infra_and_igl_spirits_do_not_match_short_aliases(self):
+        a = match_article_to_issuer({"title": "Listing of AGI Infra securities"}, self.ISSUERS)
+        i = match_article_to_issuer({"title": "IGL Spirits lists on exchanges"}, self.ISSUERS)
+        self.assertNotEqual(a["status"], "VERIFIED")
+        self.assertNotEqual(i["status"], "VERIFIED")
+
+    def test_exchange_symbol_and_company_metadata_can_verify(self):
+        result = match_article_to_issuer(
+            {"title": "Quarterly filing", "symbol": "APLLTD",
+             "exchange": "NSE", "company": "Alembic Pharmaceuticals Limited",
+             "source_type": "NSE"},
+            self.ISSUERS,
+        )
+        self.assertEqual(result["status"], "VERIFIED")
+        self.assertEqual(result["method"], "exchange_symbol")
+
+    def test_short_common_ticker_in_general_text_is_not_verified(self):
+        result = match_article_to_issuer({"title": "The ship may sail next week"}, self.ISSUERS)
+        self.assertNotEqual(result["status"], "VERIFIED")
+
+
+class PriceMetricTests(unittest.TestCase):
+    def test_session_based_returns_sma_volume_and_delivery(self):
+        from datetime import date, timedelta
+        rows = []
+        day = date(2026, 1, 1)
+        while len(rows) < 60:
+            if day.weekday() < 5:
+                rows.append({
+                    "trade_date": day, "close": 100 + len(rows),
+                    "adjusted_close": 100 + len(rows), "volume": 1000,
+                    "delivery_pct": 35,
+                })
+            day += timedelta(days=1)
+        result = calculate_price_metrics(rows)
+        self.assertEqual(result["sessions"], 60)
+        self.assertAlmostEqual(result["daily_return"], 1 / 159)
+        self.assertIsNotNone(result["sma20"])
+        self.assertIsNotNone(result["sma50"])
+        self.assertEqual(result["delivery_pct_latest"], 35)
+        self.assertEqual(result["52w_status"], "REQUIRES_200_PLUS_SPLIT_ADJUSTED_SESSIONS")
+
+    def test_raw_prices_are_flagged_for_corporate_action_adjustment(self):
+        rows = [{"trade_date": "2026-12-24", "close": 100, "volume": 10}]
+        result = calculate_price_metrics(rows)
+        self.assertIn("not adjusted", result["adjustment_warning"])
+
+    def test_duplicate_trade_date_is_not_silently_deduplicated(self):
+        rows = [
+            {"trade_date": "2026-12-24", "close": 100},
+            {"trade_date": "2026-12-24", "close": 101},
+        ]
+        result = calculate_price_metrics(rows)
+        self.assertEqual(result["status"], "AMBIGUOUS_DUPLICATE_SESSIONS")
+
+
+class ArticleExtractionTests(unittest.TestCase):
+    def test_trafilatura_extracts_article_body_and_metadata(self):
+        html = """<html><head><title>ABC wins a major contract</title>
+        <meta name="author" content="Market Desk"></head><body>
+        <nav>Home News Markets Login Subscribe</nav><article><h1>ABC wins a major contract</h1>
+        <p>The company announced a multi-year contract to expand its manufacturing capacity.</p>
+        <p>The project will be implemented in phases and includes supply, installation and maintenance.
+        The company stated that execution will begin after the customer completes its site readiness review.
+        Management expects the contract to contribute to revenue over the next several financial periods.</p>
+        </article><footer>Copyright navigation privacy terms</footer></body></html>"""
+        result = extract_article_html(html, "https://example.com/article")
+        self.assertGreater(result["word_count"], 40)
+        self.assertEqual(result["status"], "extracted")
+
+    def test_article_url_rejects_http_and_private_ip(self):
+        with self.assertRaises(ValueError):
+            validate_public_article_url("http://example.com/article")
+        with self.assertRaises(ValueError):
+            validate_public_article_url("https://127.0.0.1/article")
+
+
+class BacktestTests(unittest.TestCase):
+    def test_blocks_survivorship_biased_universe(self):
+        result = evaluate_point_in_time_signals([], {})
+        self.assertEqual(result["status"], "BLOCKED_SURVIVORSHIP_BIAS")
+
+    def test_rejects_lookahead_and_evaluates_adjusted_forward_return(self):
+        history = {"NSE:ABC": [
+            {"trade_date": "2026-01-01", "adjusted_close": 100},
+            {"trade_date": "2026-01-02", "adjusted_close": 120},
+            {"trade_date": "2026-01-03", "adjusted_close": 200},
+        ]}
+        signals = [
+            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01",
+             "data_available_at": "2026-01-02", "score": 90},
+            {"stock_code": "NSE:ABC", "signal_date": "2026-01-01",
+             "data_available_at": "2026-01-01", "score": 90},
+        ]
+        result = evaluate_point_in_time_signals(
+            signals, history, holding_sessions=2,
+            historical_universe_includes_delisted=True
+        )
+        self.assertEqual(len(result["rejected"]), 1)
+        self.assertEqual(result["evaluated"], 1)
+        self.assertTrue(result["outcomes"][0]["multibagger_2x"])
+
+
+class NSEReportResolverTests(unittest.TestCase):
+    def test_documented_dated_nse_report_patterns(self):
+        day = date(2026, 12, 24)
+        self.assertEqual(
+            build_nse_report_url("udiff_eod", day),
+            "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20261224_F_0000.csv.zip"
+        )
+        self.assertEqual(
+            build_nse_report_url("security_master", day),
+            "https://nsearchives.nseindia.com/content/cm/NSE_CM_security_24122026.csv.gz"
+        )
+        self.assertTrue(build_nse_report_url("sme_eod", day).endswith("/sme24122026.csv"))
+
+    def test_report_payload_validator_rejects_html_and_checks_archive_content(self):
+        with self.assertRaises(ValueError):
+            validate_nse_report_payload("security_master", b"<html>denied</html>")
+        import io, zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("data.csv", "TradDt,TckrSymb,SctySrs,ISIN,ClsPric\\n2026-12-24,GGBL,SM,INE000A01000,10")
+        result = validate_nse_report_payload("udiff_eod", buf.getvalue())
+        self.assertEqual(result["format"], "zip_csv")
 
 
 if __name__ == "__main__":
