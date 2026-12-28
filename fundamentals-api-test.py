@@ -486,6 +486,22 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         if period_end and re.fullmatch(r"\d{4}-\d{2}-\d{2}", period_end):
             period_ends.append(period_end)
     latest = period_rows[0] if period_rows else {}
+    period_values = []
+    for row in period_rows:
+        normalized_end = _normalise_period(row.get("period_end"))
+        if not normalized_end:
+            continue
+        period_values.append({
+            "period_end": normalized_end,
+            "period_start": row.get("period_start"),
+            "months": row.get("months"),
+            "flow_basis": row.get("flow_basis"),
+            "balance_sheet_as_of": _normalise_period(row.get("balance_sheet_as_of")),
+            "income": row.get("income") if isinstance(row.get("income"), dict) else {},
+            "balance_sheet": row.get("balance_sheet") if isinstance(row.get("balance_sheet"), dict) else {},
+            "cash_flow": row.get("cash_flow") if isinstance(row.get("cash_flow"), dict) else {},
+            "cash_flow_available": row.get("cash_flow_available"),
+        })
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
     periods_ok = bool(period_ends)
@@ -523,6 +539,7 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         "currency": data.get("currency") or payload.get("currency"),
         "period_count": len(period_rows),
         "period_ends": sorted(set(period_ends), reverse=True),
+        "period_values": period_values,
         "latest_period": latest.get("period_end"),
         "latest_source": latest.get("source"),
         "latest_data_basis": latest.get("data_basis"),
