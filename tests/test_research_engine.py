@@ -1366,6 +1366,14 @@ class IssuerMatchingTests(unittest.TestCase):
         result = match_article_to_issuer({"title": "The ship may sail next week"}, self.ISSUERS)
         self.assertNotEqual(result["status"], "VERIFIED")
 
+    def test_rss_summary_company_name_is_review_only_not_verified(self):
+        result = match_article_to_issuer(
+            {"title": "Market update", "summary": "Reliance Industries Limited announced a new project."},
+            [{"CODE": "NSE:RELIANCE", "COMPANY": "Reliance Industries Limited"}],
+        )
+        self.assertEqual(result["status"], "REVIEW")
+        self.assertEqual(result["alternatives"][0][1], "distinctive_name_text_review")
+
     def test_company_name_mentioned_in_editorial_body_is_review_only(self):
         result = match_article_to_issuer(
             {"title": "A competitor announces a new plant",
