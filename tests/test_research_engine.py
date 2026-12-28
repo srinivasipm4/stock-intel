@@ -227,8 +227,21 @@ class PDFExtractionTests(unittest.TestCase):
         statement = "Consolidated Statement of Profit and Loss Revenue from operations 1000 Profit before tax 100"
         self.assertEqual(score_statement_page_text("consolidated_profit_and_loss", contents), 0)
         self.assertEqual(score_statement_page_text("consolidated_profit_and_loss", statement), 2)
-        cash_flow = "Consolidated Cash Flow Statement Net Cash Flow from Operating Activities 192113"
-        self.assertEqual(score_statement_page_text("consolidated_cash_flow", cash_flow), 1)
+        cash_flow_contents = "Contents: Consolidated Cash Flow Statement 147"
+        cash_flow_single_line = (
+            "Consolidated Cash Flow Statement "
+            "Net Cash Flow from Operating Activities 192113"
+        )
+        cash_flow_full = (
+            "Consolidated Cash Flow Statement "
+            "Net Cash Flow from Operating Activities 192113 "
+            "Net Cash Used in Investing Activities (12000) "
+            "Net Cash from Financing Activities 5000 "
+            "Cash and Cash Equivalents at the End of the Year 45000"
+        )
+        self.assertEqual(score_statement_page_text("consolidated_cash_flow", cash_flow_contents), 0)
+        self.assertEqual(score_statement_page_text("consolidated_cash_flow", cash_flow_single_line), 1)
+        self.assertGreaterEqual(score_statement_page_text("consolidated_cash_flow", cash_flow_full), 2)
 
     def test_locates_and_extracts_only_requested_statement_pages(self):
         import tempfile
@@ -250,6 +263,31 @@ class PDFExtractionTests(unittest.TestCase):
             self.assertIn(2, located["matches"]["consolidated_profit_and_loss"])
             self.assertEqual(extracted["count"], 1)
             self.assertIn("Revenue from operations 1000", extracted["pages"][0]["text"])
+
+    def test_cash_flow_locator_rejects_heading_and_single_line_but_accepts_statement_page(self):
+        import tempfile
+        from pathlib import Path
+        from reportlab.pdfgen import canvas
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cash_flow_report.pdf"
+            pdf = canvas.Canvas(str(path))
+            pdf.drawString(72, 750, "Contents: Consolidated Cash Flow Statement 147")
+            pdf.showPage()
+            pdf.drawString(72, 750, "Consolidated Cash Flow Statement")
+            pdf.drawString(72, 720, "Net Cash from Operating Activities 192113")
+            pdf.showPage()
+            pdf.drawString(72, 750, "Consolidated Cash Flow Statement")
+            pdf.drawString(72, 720, "Net Cash from Operating Activities 192113")
+            pdf.drawString(72, 700, "Net Cash Used in Investing Activities (12000)")
+            pdf.drawString(72, 680, "Net Cash from Financing Activities 5000")
+            pdf.save()
+            located = locate_statement_pages(str(path), pages_to_scan=10)
+            self.assertEqual(located["heading_matches"]["consolidated_cash_flow"], [1, 2, 3])
+            self.assertEqual(located["matches"]["consolidated_cash_flow"], [3])
+            self.assertEqual(
+                [candidate["page"] for candidate in located["evidence_candidates"]["consolidated_cash_flow"]],
+                [2],
+            )
 
     def test_selected_pdf_pages_reject_out_of_bounds(self):
         import tempfile
@@ -1848,6 +1886,7 @@ class PdfExtractionTests(unittest.TestCase):
                 elif index == 5:
                     c.drawString(60, 760, "CONSOLIDATED CASH FLOW STATEMENT")
                     c.drawString(60, 720, "Net cash from operating activities         250.00")
+                    c.drawString(60, 700, "Net cash used in investing activities      (75.00)")
                 else:
                     c.drawString(60, 760, f"Annual report narrative page {index}")
                 c.showPage()
