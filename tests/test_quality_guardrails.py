@@ -16,7 +16,7 @@ FUNCTION_NAMES = {
     "_news_usage_entry", "_news_provider_is_disabled",
     "_record_news_provider_failure", "_get_ai_error_status_code",
 }
-ASSIGN_NAMES = {"NEWS_PROVIDER_USAGE", "NEWS_PROVIDER_DISABLED"}
+ASSIGN_NAMES = {"NEWS_PROVIDER_USAGE", "NEWS_PROVIDER_DISABLED", "MAINWATCHLIST_ROTATION_DAYS"}
 nodes = []
 for node in TREE.body:
     if isinstance(node, ast.FunctionDef) and node.name in FUNCTION_NAMES:
