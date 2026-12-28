@@ -311,7 +311,7 @@ class PDFExtractionTests(unittest.TestCase):
 
     def test_extract_statement_line_items_fails_closed_on_ambiguous_rows(self):
         result = extract_statement_line_items(
-            "Net Cash Used in Investing Activities (100)\\nNet Cash Used in Investing Activities (200)",
+            "Net Cash Used in Investing Activities (100)\nNet Cash Used in Investing Activities (200)",
             {"investing": r"net cash used in investing activities"},
         )
         self.assertEqual(result["status"], "partial")
