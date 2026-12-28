@@ -26,7 +26,7 @@ Official documentation:
 - HTTP status and JSON envelope.
 - Returned NSE symbol and served statement basis.
 - Presence and shape of financial sections.
-- Available quarterly periods and overlap between providers.
+- Available quarterly periods and overlap between providers. Annual shareholding dates are reported separately and are excluded from quarterly financial-period overlap.
 - Freshness fields where supplied.
 - Explicit rate-limit, authentication, plan-limit, no-data, and schema outcomes.
 
