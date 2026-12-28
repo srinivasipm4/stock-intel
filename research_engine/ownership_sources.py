@@ -81,6 +81,7 @@ def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
         raise ValueError("segment must be equities or sme")
     own_session = session is None
     client = session or make_nse_session(timeout)
+    response = None
     try:
         response = client.get(
             NSE_SHAREHOLDING_API,
@@ -148,6 +149,8 @@ def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
             "status": "found" if filings else "no_xbrl_filings",
         }
     finally:
+        if response is not None:
+            response.close()
         if own_session:
             client.close()
 
