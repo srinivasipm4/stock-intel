@@ -198,13 +198,22 @@ def run(start: date, lookback: int) -> dict:
         if not expected_isin:
             raise RuntimeError("No RELIANCE ISIN found in filing metadata or dated MII security master")
         xbrl_payload = download_shareholding_xbrl(latest, session=session)
-        parsed = extract_shareholding_xbrl(xbrl_payload, {expected_isin})
+        # The NSE-linked SHP XBRL uses the BSE scrip code as its entity ID.
+        # This fixture is cross-checked against an official NSE integrated filing.
+        expected_entity_id = str(raw_metadata.get("scripCode") or raw_metadata.get("bseScripCode") or "500325")
+        entity_id_source_url = (
+            "https://nsearchives.nseindia.com/corporate/ixbrl/"
+            "INTEGRATED_FILING_GOVERNANCE_207621_30102026195907_iXBRL_WEB.html"
+        )
+        parsed = extract_shareholding_xbrl(xbrl_payload, {expected_entity_id})
         report["results"]["ownership_xbrl"] = {
             "symbol": "RELIANCE",
             "as_on_date": latest["as_on_date"],
             "submission_date": latest["submission_date"],
             "record_id": latest["record_id"],
             "expected_isin": expected_isin,
+            "expected_entity_id": expected_entity_id,
+            "entity_id_source_url": entity_id_source_url,
             "filing_metadata_fields": sorted(raw_metadata.keys()),
             "byte_count": len(xbrl_payload),
             "entity_ids": parsed["entity_ids"],
@@ -219,7 +228,8 @@ def run(start: date, lookback: int) -> dict:
                 "Downloaded RELIANCE XBRL failed issuer or fact validation: "
                 f"identity_valid={parsed['identity_valid']}, "
                 f"facts={len(parsed['facts'])}, contexts={len(parsed['contexts'])}, "
-                f"entity_ids={parsed['entity_ids']}, expected_isin={expected_isin}"
+                f"entity_ids={parsed['entity_ids']}, expected_entity_id={expected_entity_id}, "
+                f"expected_isin={expected_isin}"
             )
     except Exception as exc:
         report["errors"]["ownership_xbrl"] = str(exc)[:1500]
