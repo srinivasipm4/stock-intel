@@ -6,6 +6,7 @@ explicit numeric terms. Unsupported actions are reported and never guessed.
 from __future__ import annotations
 
 from datetime import date, datetime
+import math
 from math import isfinite
 from urllib.parse import urlsplit
 
