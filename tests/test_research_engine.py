@@ -10,7 +10,7 @@ from research_engine.ownership_sources import fetch_shareholding_filing_index, d
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
 from research_engine.bse_security_master import parse_bse_security_master_csv, build_exchange_identifier_crosswalk
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
-from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
+from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
 from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots, load_security_master_universe)
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
@@ -630,6 +630,45 @@ class ScoringTests(unittest.TestCase):
         self.assertAlmostEqual(values["pat_growth"], 0.2)
         self.assertAlmostEqual(values["roe"], 0.12)
         self.assertAlmostEqual(values["operating_cash_to_pat"], 0.75)
+
+    def test_financial_metrics_reconcile_with_ril_fy2025_26_consolidated_report(self):
+        # Source: RIL Integrated Annual Report 2025-26, Consolidated Financial
+        # Statements, printed pages 196-201. All monetary values are INR crore.
+        # ROE uses owners' PAT / average owners' equity; ROCE uses EBIT /
+        # average capital employed (total assets less current liabilities).
+        metrics = calculate_financial_metrics_from_facts(
+            revenue=1075675,
+            pat=95754,
+            average_equity=873615,
+            ebit=150223,
+            capital_employed=1566635,
+            operating_cash_flow=192113,
+            total_debt=374421,
+            total_equity=1085866,
+            promoter_pledge_pct=None,
+            pat_attributable_to_owners=80775,
+            previous_revenue=980136,
+            previous_pat=81309,
+            ebitda=207911,
+            average_total_assets=2064130.5,
+            current_assets=594249,
+            current_liabilities=541254,
+            finance_costs=27061,
+            capital_expenditure=122916,
+        )
+        self.assertAlmostEqual(metrics["revenue_growth"], 0.0974752483, places=7)
+        self.assertAlmostEqual(metrics["pat_growth"], 0.1776556101, places=7)
+        self.assertAlmostEqual(metrics["roe"], 0.0924606377, places=7)
+        self.assertAlmostEqual(metrics["roce"], 0.0958889595, places=7)
+        self.assertAlmostEqual(metrics["operating_cash_to_pat"], 2.0063182739, places=7)
+        self.assertAlmostEqual(metrics["debt_to_equity"], 0.3448132643, places=7)
+        self.assertAlmostEqual(metrics["ebitda_margin"], 0.1932842169, places=7)
+        self.assertAlmostEqual(metrics["roa"], 0.0463895088, places=7)
+        self.assertAlmostEqual(metrics["current_ratio"], 1.0979115166, places=7)
+        self.assertAlmostEqual(metrics["interest_coverage"], 5.5512730498, places=7)
+        self.assertEqual(metrics["free_cash_flow"], 69197)
+        self.assertEqual(metrics["roe_basis"], "owners_pat_over_average_owner_equity")
+        self.assertIsNone(metrics["promoter_pledge_pct"])
 
     def test_growth_and_ratios_do_not_use_nonpositive_denominators(self):
         values = calculate_financial_metrics(
