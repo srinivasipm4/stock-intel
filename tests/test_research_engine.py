@@ -500,10 +500,18 @@ class MacroAndStorageTests(unittest.TestCase):
         validate_public_data_url("https://portal.amfiindia.com/spages/NAVAll.txt")
     def test_only_official_https_hosts_allowed(self):
         validate_public_data_url("https://api.data.gov.in/resource/example")
+        validate_public_data_url("https://portal.amfiindia.com/spages/NAVAll.txt")
+        validate_public_data_url("https://data.rbi.org.in/data.csv")
         with self.assertRaises(ValueError):
             validate_public_data_url("http://api.data.gov.in/resource/example")
         with self.assertRaises(ValueError):
             validate_public_data_url("https://example.org/data.csv")
+        with self.assertRaises(ValueError):
+            validate_public_data_url("https://amfiindia.com.evil.example/data.csv")
+        with self.assertRaises(ValueError):
+            validate_public_data_url("https://api.data.gov.in:8443/resource/example")
+        with self.assertRaises(ValueError):
+            validate_public_data_url("https://user:password@api.data.gov.in/resource/example")
 
     def test_amfi_nav_parser_does_not_label_nav_as_ownership_or_flows(self):
         result = parse_amfi_nav_text(
