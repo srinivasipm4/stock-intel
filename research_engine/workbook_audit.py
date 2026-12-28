@@ -126,17 +126,21 @@ def audit_watchlist_eod(watchlist_rows: list[dict], eod_records: list[dict]) -> 
             })
     unique_count = sum(len(statuses[k]) for k in ("matched", "missing", "ambiguous", "invalid"))
     matched = len(statuses["matched"])
+    trade_dates = sorted({
+        item["trade_date"] for item in statuses["matched"] if item.get("trade_date")
+    })
+    mixed_trade_dates = len(trade_dates) > 1
+    incomplete = any(statuses[k] for k in ("missing", "ambiguous", "invalid", "duplicate")) or mixed_trade_dates
     return {
         "unique_security_count": len(seen),
         "rows_seen": len(watchlist_rows or []),
         "counts": {key: len(value) for key, value in statuses.items()},
         "coverage_pct": round(100 * matched / unique_count, 2) if unique_count else 0.0,
-        "trade_dates": sorted({
-            item["trade_date"] for item in statuses["matched"] if item.get("trade_date")
-        }),
+        "trade_dates": trade_dates,
+        "mixed_trade_dates": mixed_trade_dates,
         "results": statuses,
-        "status": "COMPLETE" if not any(statuses[k] for k in ("missing", "ambiguous", "invalid")) else "INCOMPLETE",
-        "note": "BSE and NSE files must be combined for a mixed-exchange watchlist. No unmatched or ambiguous code is silently dropped.",
+        "status": "INCOMPLETE" if incomplete else "COMPLETE",
+        "note": "BSE and NSE files must be combined for a mixed-exchange watchlist. Duplicate, unmatched, mixed-date or ambiguous records are never silently accepted.",
     }
 
 
