@@ -72,7 +72,9 @@ def match_article_to_issuer(article: dict, issuers: list[dict],
             if _safe_alias(original) and f" {norm} " in f" {searchable} "
         ]
         if exact_names:
-            verified.append((issuer, "exact_distinctive_name"))
+            # A name appearing in editorial text is not exchange-verified issuer metadata.
+            # Keep it as a review candidate to avoid assigning competitor/customer mentions.
+            candidates.append((issuer, "distinctive_name_text_review", 100))
             continue
 
         if ticker and len(ticker) >= 4 and ticker.lower() not in COMMON_OR_AMBIGUOUS_ALIASES:
