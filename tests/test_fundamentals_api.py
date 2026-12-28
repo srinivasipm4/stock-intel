@@ -99,7 +99,9 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         ]
         result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
         self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
+        self.assertNotIn("FY2026", result["section_periods"]["quarterly_results"])
         self.assertIn("quarter_end_date", result["section_period_fields"]["quarterly_results"])
+        self.assertNotIn("financial_year", result["section_period_fields"]["quarterly_results"])
         self.assertIn("total_revenue", result["section_row_fields"]["quarterly_results"])
 
     def test_fincrux_rejects_empty_financial_sections(self):
