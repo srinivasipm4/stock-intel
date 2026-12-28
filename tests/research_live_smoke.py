@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from datetime import date, timedelta
 import sys
 
@@ -11,7 +12,7 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
-from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text
+from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
@@ -41,7 +42,7 @@ def _download_latest(dataset: str, start: date, lookback: int) -> dict:
 
 
 def run(start: date, lookback: int) -> dict:
-    report = {"as_of_search": start.isoformat(), "results": {}, "errors": {}}
+    report = {"as_of_search": start.isoformat(), "results": {}, "errors": {}, "skipped": {}}
 
     try:
         udiff = _download_latest("udiff_eod", start, lookback)
@@ -223,6 +224,21 @@ def run(start: date, lookback: int) -> dict:
         }
     except Exception as exc:
         report["errors"]["amfi_nav"] = str(exc)[:1500]
+
+    data_gov_url = os.getenv("DATA_GOV_IN_RESOURCE_URL", "").strip()
+    data_gov_key = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
+    if data_gov_url and data_gov_key:
+        try:
+            data_gov = fetch_data_gov_in_resource(data_gov_url, data_gov_key, limit=100)
+            report["results"]["data_gov_in"] = {
+                "count": data_gov.get("count"),
+                "total": data_gov.get("total"),
+                "sample_fields": sorted(data_gov["records"][0].keys()) if data_gov.get("records") else [],
+            }
+        except Exception as exc:
+            report["errors"]["data_gov_in"] = str(exc)[:1500]
+    else:
+        report["skipped"]["data_gov_in"] = "DATA_GOV_IN_RESOURCE_URL and DATA_GOV_IN_API_KEY are not configured"
 
     report.pop("_udiff_sme_verified", None)
     report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
