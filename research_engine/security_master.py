@@ -107,17 +107,23 @@ def reconcile_watchlist_security(row: dict, master_rows: list[dict]) -> dict:
         if not isin:
             key = ("unverified", len(identities), str(item.get("series") or ""))
         else:
-            key = (isin, code)
-        if key not in identities:
-            identities[key] = dict(item)
-            identities[key]["series_variants"] = []
+            identity_key = (isin, "" if key.exchange == "NSE" else code)
+        if not isin:
+            identity_key = ("unverified", len(identities), str(item.get("series") or ""))
+        if identity_key not in identities:
+            identities[identity_key] = dict(item)
+            identities[identity_key]["series_variants"] = []
+            identities[identity_key]["instrument_id_variants"] = []
         series = str(item.get("series") or "").strip().upper()
-        if series and series not in identities[key]["series_variants"]:
-            identities[key]["series_variants"].append(series)
+        if series and series not in identities[identity_key]["series_variants"]:
+            identities[identity_key]["series_variants"].append(series)
+        if code and code not in identities[identity_key]["instrument_id_variants"]:
+            identities[identity_key]["instrument_id_variants"].append(code)
 
     if len(identities) == 1:
         security = next(iter(identities.values()))
         security["series_variants"].sort()
+        security["instrument_id_variants"].sort()
         return {"status": "matched", "watchlist_code": row.get("CODE"),
                 "security": security, "candidate_count": 1}
     return {"status": "ambiguous", "watchlist_code": row.get("CODE"),
