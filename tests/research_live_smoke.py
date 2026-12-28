@@ -244,7 +244,10 @@ def run(start: date, lookback: int) -> dict:
             "percentage_fact_count": sum(bool(fact.get("is_percentage_concept_candidate")) for fact in parsed["facts"]),
             "grouped_shareholder_fact_count": sum(bool(fact.get("shareholder_group_candidate")) for fact in parsed["facts"]),
             "sample_percentage_facts": [
-                {key: fact.get(key) for key in ("concept", "value", "context_ref", "unit_ref", "shareholder_group_candidate")}
+                {key: fact.get(key) for key in (
+                    "concept", "raw_value", "context_ref", "period", "unit_ref",
+                    "unit", "dimensions", "shareholder_group_candidate",
+                )}
                 for fact in parsed["facts"] if fact.get("is_percentage_concept_candidate")
             ][:5],
             "eligible_for_ownership_scoring": parsed["eligible_for_ownership_scoring"],
