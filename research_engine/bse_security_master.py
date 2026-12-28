@@ -128,7 +128,7 @@ def build_exchange_identifier_crosswalk(nse_rows: list[dict],
         if isin and ISIN_RE.fullmatch(isin) and code.isdigit():
             bse_by_isin[isin].append(row)
 
-    matches, ambiguous, nse_unmatched, bse_unmatched = [], [], [], []
+    matches, ambiguous, nse_unmatched, bse_unmatched, date_mismatches = [], [], [], [], []
     all_isins = set(nse_by_isin) | set(bse_by_isin)
     for isin in sorted(all_isins):
         nse_symbols = {
@@ -148,23 +148,35 @@ def build_exchange_identifier_crosswalk(nse_rows: list[dict],
         else:
             nse = nse_by_isin[isin][0]
             bse = bse_by_isin[isin][0]
-            matches.append({
+            nse_date = str(nse.get("observed_on") or "")
+            bse_date = str(bse.get("observed_on") or "")
+            dates_aligned = not (nse_date and bse_date) or nse_date == bse_date
+            match = {
                 "isin": isin,
                 "nse_symbol": next(iter(nse_symbols)),
                 "bse_scrip_code": next(iter(bse_codes)),
                 "bse_symbol": str(bse.get("symbol") or "").upper(),
                 "company_name": str(nse.get("company_name") or bse.get("company_name") or ""),
-                "nse_observed_on": str(nse.get("observed_on") or ""),
-                "bse_observed_on": str(bse.get("observed_on") or ""),
+                "nse_observed_on": nse_date,
+                "bse_observed_on": bse_date,
+                "observation_dates_aligned": dates_aligned,
                 "identity_basis": "exact_isin_cross_exchange",
                 "bse_entity_id_for_xbrl": next(iter(bse_codes)),
-            })
+            }
+            matches.append(match)
+            if not dates_aligned:
+                date_mismatches.append({
+                    "isin": isin, "nse_observed_on": nse_date,
+                    "bse_observed_on": bse_date,
+                })
+    complete = not ambiguous and not nse_unmatched and not bse_unmatched and not date_mismatches
     return {
         "matches": matches,
         "ambiguous": ambiguous,
         "nse_unmatched": nse_unmatched,
         "bse_unmatched": bse_unmatched,
-        "status": "COMPLETE" if not ambiguous and not nse_unmatched and not bse_unmatched else "INCOMPLETE",
+        "date_mismatches": date_mismatches,
+        "status": "COMPLETE" if complete else "INCOMPLETE",
         "match_count": len(matches),
-        "note": "Exact ISIN joins only. Company names are descriptive and are never used as a fuzzy join key.",
+        "note": "Exact ISIN joins only. Company names are descriptive and are never used as a fuzzy join key. Observation dates must align for COMPLETE status.",
     }
