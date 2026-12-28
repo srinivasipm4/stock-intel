@@ -306,8 +306,11 @@ class PDFExtractionTests(unittest.TestCase):
         self.assertEqual(result["items"]["operating"]["current_value"], 192113)
         self.assertEqual(result["items"]["operating"]["comparative_value"], 178703)
         self.assertEqual(result["items"]["investing"]["current_value"], -101089)
+        self.assertEqual(result["items"]["investing"]["comparative_value"], -137535)
         self.assertEqual(result["items"]["financing"]["current_value"], -51549)
+        self.assertEqual(result["items"]["financing"]["comparative_value"], -31891)
         self.assertEqual(result["items"]["net_increase"]["current_value"], 39475)
+        self.assertEqual(result["items"]["net_increase"]["comparative_value"], 9277)
 
     def test_extract_statement_line_items_fails_closed_on_ambiguous_rows(self):
         result = extract_statement_line_items(
