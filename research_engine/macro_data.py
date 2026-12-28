@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from urllib.parse import urlsplit
 import requests
 
@@ -54,3 +55,36 @@ def parse_amfi_nav_text(payload: bytes) -> dict:
         })
     return {"source": "AMFI NAV text", "row_count": len(rows), "rows": rows,
             "data_type": "scheme_nav_not_fii_dii_or_stock_ownership"}
+
+
+
+def parse_public_excel(payload: bytes, source: str, sheet_name=0) -> dict:
+    """Import an official RBI/data.gov export without changing cell values."""
+    import pandas as pd
+    frame = pd.read_excel(io.BytesIO(payload), sheet_name=sheet_name)
+    frame = frame.where(frame.notna(), None)
+    return {"source": source, "headers": [str(x) for x in frame.columns],
+            "row_count": int(len(frame)), "rows": frame.to_dict(orient="records"),
+            "status": "parsed"}
+
+
+def fetch_data_gov_in_resource(resource_url: str, api_key: str, *,
+                               limit: int = 1000, timeout: int = 30) -> dict:
+    """Fetch a user-selected data.gov.in resource; never discover datasets by guess."""
+    validate_public_data_url(resource_url)
+    if urlsplit(resource_url).hostname != "api.data.gov.in":
+        raise ValueError("A data.gov.in API resource URL is required")
+    if not api_key or len(api_key.strip()) < 8:
+        raise ValueError("A data.gov.in API key must be supplied by the operator")
+    if not 1 <= int(limit) <= 10000:
+        raise ValueError("limit must be between 1 and 10000")
+    response = requests.get(
+        resource_url, params={"api-key": api_key, "format": "json", "limit": int(limit)},
+        timeout=timeout, headers={"User-Agent": "StockIntelResearch/0.1"}
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or not isinstance(payload.get("records", []), list):
+        raise ValueError("Unexpected data.gov.in response schema")
+    return {"source": "data.gov.in", "total": payload.get("total"),
+            "count": payload.get("count"), "records": payload.get("records", [])}
