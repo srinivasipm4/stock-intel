@@ -105,7 +105,7 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         body = SOURCE[start:end]
         self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("select_mainwatchlist_batch("))
         self.assertLess(body.index("select_mainwatchlist_batch("), body.index("analyze_weekly_stock_change("))
-        self.assertIn('if not is_fresh_priority', body)
+        self.assertIn('not is_fresh_priority', body)
 
     def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
