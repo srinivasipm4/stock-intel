@@ -240,6 +240,12 @@ def run(start: date, lookback: int) -> dict:
             "entity_id_source_url": entity_id_source_url,
             "crosswalk_status": crosswalk["status"],
             "filing_metadata_fields": sorted(raw_metadata.keys()),
+            "filing_summary_fields": {
+                key: raw_metadata.get(key) for key in (
+                    "pr_and_prgrp", "public_val", "promoterDematNotes",
+                    "publicShareholdingNotes", "shareholdingPatternNotes",
+                )
+            },
             "byte_count": len(xbrl_payload),
             "entity_ids": parsed["entity_ids"],
             "identity_valid": parsed["identity_valid"],
