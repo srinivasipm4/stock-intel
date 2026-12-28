@@ -1478,6 +1478,50 @@ class PdfExtractionTests(unittest.TestCase):
             self.assertEqual(result["matches"]["consolidated_cash_flow"], [])
 
 
+class LiveSecurityMasterRegressionTests(unittest.TestCase):
+    def test_sm_and_st_rows_for_same_isin_form_one_effective_identity(self):
+        snapshots = [
+            {"exchange": "NSE", "segment": "SME", "symbol": "GGBL",
+             "series": "SM", "isin": "INE0R8C01018", "scrip_code": "14747",
+             "observed_on": date(2026, 12, 28),
+             "effective_from": date(2014, 7, 13),
+             "date_basis": "official_exchange_effective_dates"},
+            {"exchange": "NSE", "segment": "SME", "symbol": "GGBL",
+             "series": "ST", "isin": "INE0R8C01018", "scrip_code": "14747",
+             "observed_on": date(2026, 12, 28),
+             "effective_from": date(2014, 7, 13),
+             "date_basis": "official_exchange_effective_dates"},
+        ]
+        history = build_effective_security_history(snapshots)
+        self.assertEqual(history["date_basis"], "official_exchange_effective_dates")
+        self.assertEqual(len(history["records"]), 1)
+        self.assertEqual(history["records"][0].isin, "INE0R8C01018")
+        self.assertEqual(history["ambiguous_observations"], [])
+
+    def test_watchlist_match_collapses_same_isin_sm_st_variants(self):
+        master = [
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
+             "series": "SM", "scrip_code": "14747", "isin": "INE0R8C01018"},
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
+             "series": "ST", "scrip_code": "14747", "isin": "INE0R8C01018"},
+        ]
+        result = reconcile_watchlist_security({"CODE": "NSE:SME:GGBL"}, master)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["candidate_count"], 1)
+        self.assertEqual(result["security"]["series_variants"], ["SM", "ST"])
+
+    def test_watchlist_match_keeps_different_isins_ambiguous(self):
+        master = [
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
+             "series": "SM", "scrip_code": "14747", "isin": "INE0R8C01018"},
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
+             "series": "ST", "scrip_code": "14747", "isin": "INE0R8C01019"},
+        ]
+        result = reconcile_watchlist_security({"CODE": "NSE:SME:GGBL"}, master)
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual(result["candidate_count"], 2)
+
+
 
 
 if __name__ == "__main__":
