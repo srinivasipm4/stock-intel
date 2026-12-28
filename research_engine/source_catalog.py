@@ -114,48 +114,39 @@ def discover_nse_report_links(html_payload: bytes) -> list[dict]:
 
 def download_official_file(url: str, *, timeout: int = 30,
                            max_bytes: int = 100 * 1024 * 1024) -> bytes:
-    """Download an official NSE file with redirect and response-size checks."""
-    validate_official_download_url(url)
-    response = requests.get(
-        url, timeout=timeout,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "text/csv, application/zip, application/gzip, */*",
-            "Accept-Language": "en-IN,en;q=0.9",
-            "Referer": "https://www.nseindia.in/all-reports",
-        },
-        allow_redirects=True,
-        stream=True,
-    )
-    try:
+    """Download an official URL while validating every redirect before following it."""
+    current_url = url
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/csv, application/zip, application/gzip, */*",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "Referer": "https://www.nseindia.in/all-reports",
+    }
+    for _ in range(6):
+        validate_official_download_url(current_url)
+        response = requests.get(
+            current_url, timeout=timeout, headers=headers, allow_redirects=False
+        )
+        if response.status_code in {301, 302, 303, 307, 308}:
+            location = response.headers.get("Location")
+            response.close()
+            if not location:
+                raise ValueError("Official download redirect omitted its Location header")
+            current_url = urljoin(current_url, location)
+            continue
         response.raise_for_status()
-        validate_official_download_url(response.url)
-        length = response.headers.get("Content-Length")
-        if length:
-            try:
-                if int(length) > max_bytes:
-                    raise ValueError("Official download exceeds configured maximum size")
-            except ValueError as exc:
-                if "exceeds" in str(exc):
-                    raise
-        chunks, total = [], 0
-        for chunk in response.iter_content(chunk_size=1024 * 256):
-            if not chunk:
-                continue
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError("Official download exceeds configured maximum size")
-            chunks.append(chunk)
-        content = b"".join(chunks)
+        content = response.content
+        response.close()
+        if len(content) > max_bytes:
+            raise ValueError("Official download exceeds configured maximum size")
         if not content:
             raise ValueError("Official download returned an empty response")
         return content
-    finally:
-        response.close()
+    raise ValueError("Official download exceeded the maximum redirect count")
 
 
 NSE_REPORT_PATTERNS = {
