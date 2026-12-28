@@ -156,7 +156,10 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
         # for one ISIN. The ISIN is the security identity; the instrument ID
         # and series remain source metadata. BSE watchlist identity is its
         # numeric scrip code, so retain that code within the identity tuple.
-        identity = (isin, code if exchange == "BSE" else "")
+        # The history bucket already includes BSE scrip code in
+        # symbol_or_code, so ISIN alone is the security identity for both
+        # exchanges. NSE series/instrument-token variants share that ISIN.
+        identity = (isin,)
         grouped.setdefault(key, []).append({
             "observed_on": observed, "identity": identity,
             "effective_from": effective_from, "effective_to": effective_to,
@@ -228,7 +231,7 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
                     conflict = True
                     break
                 records.append(EffectiveSecurityIdentity(
-                    exchange, segment, symbol, row["identity"],
+                    exchange, segment, symbol, row["identity"][0],
                     row["effective_from"], end, basis,
                 ))
             if conflict:
@@ -275,7 +278,7 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
             current = {
                 "identity": identity,
                 "record": EffectiveSecurityIdentity(
-                    exchange, segment, symbol, identity, observed, None,
+                    exchange, segment, symbol, identity[0], observed, None,
                     "observed_daily_snapshot_inference",
                 ),
             }
