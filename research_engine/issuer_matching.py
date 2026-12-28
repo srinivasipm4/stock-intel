@@ -24,7 +24,7 @@ def match_article_to_issuer(article: dict, issuers: list[dict],
                              fuzzy_review_threshold: int = 92) -> dict:
     """Exact issuer metadata can verify; fuzzy matching and short tickers only review."""
     title = str(article.get("title") or "")
-    body = str(article.get("body") or "")
+    body = str(article.get("body") or article.get("summary") or article.get("description") or "")
     searchable = normalize_name(f"{title} {body}")
     article_isin = str(article.get("isin") or "").strip().upper()
     article_symbol = str(article.get("symbol") or "").strip().upper()
