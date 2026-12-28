@@ -513,6 +513,22 @@ class OwnershipTests(unittest.TestCase):
 <ShareholdingPercentage contextRef="q" unitRef="pure" decimals="2">55.25</ShareholdingPercentage>
 </xbrl>"""
 
+    def test_ownership_percentage_filter_excludes_unrelated_financial_percentages(self):
+        result = extract_shareholding_xbrl(
+            b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
+            <context id="c"><entity><identifier scheme="test">INE12345</identifier></entity>
+            <period><instant>2026-09-30</instant></period></context>
+            <unit id="pure"><measure>pure</measure></unit>
+            <PercentageOfBoardApprovedLimits contextRef="c" unitRef="pure">1</PercentageOfBoardApprovedLimits>
+            <PercentageOfTotalVotingRights contextRef="c" unitRef="pure">42.5</PercentageOfTotalVotingRights>
+            </xbrl>""",
+            {"INE12345"},
+        )
+        candidates = {fact["concept"]: fact["is_percentage_concept_candidate"]
+                      for fact in result["facts"]}
+        self.assertFalse(candidates["percentageofboardapprovedlimits"])
+        self.assertTrue(candidates["percentageoftotalvotingrights"])
+
     def test_extracts_but_does_not_auto_enable_ownership_scoring(self):
         result = extract_shareholding_xbrl(self.SAMPLE, {"INE12345"})
         self.assertTrue(result["identity_valid"])
