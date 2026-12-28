@@ -14,7 +14,8 @@ from research_engine.ownership_sources import make_nse_session, fetch_shareholdi
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.institutional_data import fetch_fii_dii_activity
 from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text
-from research_engine.news import parse_rss_atom, parse_public_csv, parse_public_excel, fetch_data_gov_in_resource
+from research_engine.news import parse_rss_atom
+from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text, parse_public_csv, parse_public_excel, fetch_data_gov_in_resource
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
