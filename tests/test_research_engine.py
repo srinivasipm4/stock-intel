@@ -249,20 +249,17 @@ class OwnershipTests(unittest.TestCase):
         result = extract_shareholding_xbrl(self.SAMPLE, {"OTHER"})
         self.assertFalse(result["identity_valid"])
 
-    def test_nse_session_retries_page_warmup_after_root_403(self):
+    def test_nse_session_does_not_warm_up_forbidden_homepage(self):
         from unittest.mock import Mock, patch
         from research_engine.ownership_sources import make_nse_session
-        first = Mock(status_code=403, url="https://www.nseindia.in/companies-listing/corporate-filings-shareholding-pattern")
-        second = Mock(status_code=200, url="https://www.nseindia.com/market-data/live-equity-market")
         session = Mock()
         session.headers = {}
-        session.get.side_effect = [first, second]
         with patch("research_engine.ownership_sources.requests.Session", return_value=session):
             result = make_nse_session()
         self.assertIs(result, session)
-        self.assertEqual(session.get.call_count, 2)
-        first.close.assert_called_once()
-        second.close.assert_called_once()
+        session.get.assert_not_called()
+        self.assertIn("User-Agent", session.headers)
+        self.assertEqual(session.headers["Referer"], "https://www.nseindia.in/companies-listing/corporate-filings-shareholding-pattern")
 
     def test_nse_filing_index_requires_explicit_matching_symbol(self):
         from unittest.mock import Mock
