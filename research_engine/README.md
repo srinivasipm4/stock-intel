@@ -117,3 +117,13 @@ conversion, leverage, EBITDA margin, ROA, current ratio, interest coverage,
 free cash flow and the balance-sheet equation. This validates ratio math
 against published figures; it does not claim that the PDF extraction pipeline
 has yet been validated on the original report bytes.
+
+
+## Free RSS news sources
+
+The news adapters support the NSE Financial Results RSS feed, BSE
+announcements RSS, and Google News RSS search URLs. Google News RSS is built
+per company/ticker query (no paid API key); exchange feeds are fetched once
+and then matched against the issuer universe. RSS fetching is HTTPS-only,
+host-allowlisted, redirect-bounded and response-size-limited. BSE RSS support
+does not enable automated BSE EOD or security-master downloads.
