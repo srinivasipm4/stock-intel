@@ -516,6 +516,7 @@ class InstitutionalFlowTests(unittest.TestCase):
         self.assertFalse(result["all_net_values_reconcile"])
         self.assertFalse(result["rows"][0]["net_reconciles"])
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_fii_dii_fetch_uses_official_api_without_redirect_following(self):
         from unittest.mock import Mock
         response = Mock()
@@ -529,6 +530,7 @@ class InstitutionalFlowTests(unittest.TestCase):
         self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
         response.close.assert_called_once()
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_fii_dii_fetch_rejects_untrusted_redirect(self):
         from unittest.mock import Mock
         response = Mock()
@@ -744,6 +746,7 @@ class OwnershipTests(unittest.TestCase):
         self.assertIn("User-Agent", session.headers)
         self.assertEqual(session.headers["Referer"], "https://www.nseindia.in/companies-listing/corporate-filings-shareholding-pattern")
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_nse_filing_index_requires_explicit_matching_symbol(self):
         from unittest.mock import Mock
         response = Mock()
@@ -763,6 +766,7 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(len(result["filings"]), 1)
         self.assertEqual(result["latest"]["symbol"], "ABC")
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_xbrl_downloader_rejects_untrusted_redirect_before_request(self):
         from unittest.mock import Mock
         response = Mock()
@@ -799,6 +803,7 @@ class OwnershipTests(unittest.TestCase):
         wrong = extract_shareholding_xbrl(sample, {"INE002A01018"})
         self.assertFalse(wrong["identity_valid"])
 
+    @patch.dict("os.environ", {"NSE_AUTOMATION_PERMISSION_REFERENCE": "unit-test-only"})
     def test_xbrl_downloader_requires_xbrl_root_not_html(self):
         from unittest.mock import Mock
         response = Mock()
