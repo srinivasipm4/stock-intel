@@ -188,14 +188,14 @@ def extract_selected_pages(pdf_path: str, page_numbers: list[int]) -> dict:
 
 
 INDIAN_FINANCIAL_NUMBER_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:\\(\\s*-?\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*\\)|-?\\d[\\d,]*(?:\\.\\d+)?)"
+    r"(?<![A-Za-z0-9])(?:\(\s*-?\s*\d[\d,]*(?:\.\d+)?\s*\)|-?\d[\d,]*(?:\.\d+)?)"
 )
 
 
 def _parse_indian_financial_number(raw_value: str) -> float:
     raw = str(raw_value or "").strip()
     negative = raw.startswith("(") or raw.startswith("-")
-    numeric = re.sub(r"[(),\\s]", "", raw)
+    numeric = re.sub(r"[(),\s]", "", raw)
     value = float(numeric)
     return -abs(value) if negative else value
 
@@ -207,7 +207,7 @@ def extract_statement_line_items(text: str, label_patterns: dict[str, str]) -> d
     deliberately avoids guessing values from unrelated table cells or prose.
     """
     lines = [
-        re.sub(r"\\s+", " ", line).strip()
+        re.sub(r"\s+", " ", line).strip()
         for line in str(text or "").splitlines() if line.strip()
     ]
     items = {}
