@@ -531,6 +531,8 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         "cached_at": payload.get("cached_at"),
         "data_age_seconds": cache_age,
         "cache_freshness_status": cache_freshness_status,
+        # Backward-compatible alias retained for existing report consumers.
+        "freshness_status": cache_freshness_status,
         "stale": stale_value,
         "reason_code": payload.get("reason_code"),
         "freshness_reason": freshness.get("reason_text") or freshness.get("reason"),
