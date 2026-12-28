@@ -118,6 +118,33 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(report["period_alignment"]["overlap"], ["2026-09-30"])
         self.assertTrue(all(response.closed for response in responses))
 
+    def test_period_alignment_excludes_annual_shareholding_dates(self):
+        dalal = dalalos_payload()
+        dalal["data"]["periods"] = [{"period_end": "2026-03-31"}]
+        fincrux = fincrux_payload()
+        fincrux["data"]["quarterly_results"] = [{"period_end": "2026-09-30"}]
+        fincrux["data"]["profit_and_loss"] = [{"period_end": "2026-09-30"}]
+        fincrux["data"]["balance_sheet"] = [{"period_end": "2026-09-30"}]
+        fincrux["data"]["cash_flows"] = [{"period_end": "2026-09-30"}]
+        fincrux["data"]["ratios"] = [{"period_end": "2026-09-30"}]
+        fincrux["data"]["shareholding_quarterly"] = [{"period_end": "2026-09-30"}]
+        fincrux["data"]["shareholding_yearly"] = [{"period_end": "2026-03-31"}]
+        responses = [
+            FakeResponse(payload=dalal),
+            FakeResponse(payload=fincrux),
+        ]
+        with patch.dict(os.environ, {
+            "DALAL_API_KEY": "test-dalal-key",
+            "FINCRUX_API_KEY": "test-fincrux-key",
+        }, clear=False), patch.object(api_test.requests, "get", side_effect=responses):
+            report = api_test.run("ADANIPORTS", "consolidated")
+        alignment = report["period_alignment"]
+        self.assertEqual(alignment["period_basis"], "quarterly_financial_and_quarterly_shareholding_only")
+        self.assertEqual(alignment["overlap"], [])
+        self.assertEqual(alignment["dalalos_only"], ["2026-03-31"])
+        self.assertEqual(alignment["fincrux_only"], ["2026-09-30"])
+        self.assertEqual(alignment["fincrux_annual_shareholding_periods"], ["2026-03-31"])
+
     def test_http_429_is_recorded_without_retry(self):
         response = FakeResponse(status_code=429)
         with patch.object(api_test.requests, "get", return_value=response) as get:
