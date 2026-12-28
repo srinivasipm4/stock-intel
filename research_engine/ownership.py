@@ -1,6 +1,7 @@
 """Conservative extraction of shareholding XBRL facts without guessing units."""
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from lxml import etree
 import re
 
@@ -60,6 +61,85 @@ def shareholder_group(concept: str, dimensions: list[dict]) -> str:
     if any(term in value for term in ("public", "individual", "retail")):
         return "public_candidate"
     return "unclassified"
+
+
+
+def reconcile_shareholding_summary(facts: list[dict], summary_fields: dict,
+                                    as_on_date: str, tolerance: str = "0.01") -> dict:
+    """Reconcile one filing's promoter/public summary to target-period XBRL facts.
+
+    The scale is inferred only for this filing by matching both reported summary
+    percentages and the total fact. It is never applied globally to other issuers.
+    """
+    try:
+        tol = Decimal(str(tolerance))
+    except InvalidOperation:
+        raise ValueError("tolerance must be a decimal number")
+
+    target = str(as_on_date)
+    concept = "shareholdingasapercentageoftotalnumberofshares"
+    target_facts = [
+        fact for fact in facts
+        if fact.get("concept") == concept
+        and str(fact.get("period", {}).get("instant") or "") == target
+    ]
+
+    def select(member_phrase: str) -> dict | None:
+        matches = [
+            fact for fact in target_facts
+            if any(member_phrase in _normal(dimension.get("member", ""))
+                   for dimension in fact.get("dimensions", []))
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    promoter = select("shareholding of promoter and promoter group")
+    public = select("public shareholding")
+    total = select("shareholding pattern")
+    reported_promoter = summary_fields.get("pr_and_prgrp")
+    reported_public = summary_fields.get("public_val")
+    if not all((promoter, public, total, reported_promoter, reported_public)):
+        return {"status": "INCOMPLETE", "as_on_date": target,
+                "reason": "required target-period facts or filing summary fields are missing"}
+
+    facts_to_check = (promoter, public, total)
+    unit_refs = {str(fact.get("unit_ref") or "").lower() for fact in facts_to_check}
+    if len(unit_refs) != 1 or next(iter(unit_refs)) not in {"pure", "percent"}:
+        return {"status": "UNVERIFIED", "as_on_date": target,
+                "reason": "XBRL percentage unit is missing or inconsistent"}
+
+    try:
+        raw_promoter = Decimal(str(promoter.get("raw_value")))
+        raw_public = Decimal(str(public.get("raw_value")))
+        raw_total = Decimal(str(total.get("raw_value")))
+        summary_promoter = Decimal(str(reported_promoter))
+        summary_public = Decimal(str(reported_public))
+    except (InvalidOperation, TypeError):
+        return {"status": "UNVERIFIED", "as_on_date": target,
+                "reason": "one or more percentage values are not numeric"}
+
+    unit_ref = next(iter(unit_refs))
+    scale_factor = Decimal("100") if unit_ref == "pure" else Decimal("1")
+    promoter_pct = raw_promoter * scale_factor
+    public_pct = raw_public * scale_factor
+    total_pct = raw_total * scale_factor
+    promoter_matches = abs(promoter_pct - summary_promoter) <= tol
+    public_matches = abs(public_pct - summary_public) <= tol
+    total_matches = abs(total_pct - Decimal("100")) <= tol
+    status = "RECONCILED" if promoter_matches and public_matches and total_matches else "MISMATCH"
+    return {
+        "status": status,
+        "as_on_date": target,
+        "unit_ref": unit_ref,
+        "scale_factor": str(scale_factor),
+        "promoter_xbrl_pct": str(promoter_pct),
+        "promoter_summary_pct": str(summary_promoter),
+        "promoter_matches": promoter_matches,
+        "public_xbrl_pct": str(public_pct),
+        "public_summary_pct": str(summary_public),
+        "public_matches": public_matches,
+        "total_xbrl_pct": str(total_pct),
+        "total_matches_100": total_matches,
+    }
 
 
 def extract_shareholding_xbrl(payload: bytes, expected_entity_ids: set[str]) -> dict:
