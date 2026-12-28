@@ -116,8 +116,12 @@ def audit_watchlist_metadata(watchlist_rows: list[dict]) -> dict:
                 "row": row.get("_row_number"), "code": code,
                 "company": company or stock, "issues": row_issues,
             })
-    return {"counts": counts, "issues": issues,
-            "note": "This is a completeness audit only; it does not certify sector/industry values against an exchange taxonomy."}
+    return {
+        "status": "INCOMPLETE" if issues else "COMPLETE",
+        "counts": counts,
+        "issues": issues,
+        "note": "This is a completeness audit only; it does not certify sector/industry values against an exchange taxonomy.",
+    }
 
 
 def _records_for_security(records: list[dict], key) -> list[dict]:
@@ -262,6 +266,7 @@ def main():
     if args.metadata_only:
         result = audit_workbook_metadata_file(args.workbook, args.sheet)
         summary = {
+            "watchlist_metadata_status": result["watchlist_metadata"]["status"],
             "watchlist_metadata_counts": result["watchlist_metadata"]["counts"],
             "issue_rows": len(result["watchlist_metadata"]["issues"]),
         }
@@ -270,6 +275,7 @@ def main():
         summary = {
             "status": result["status"], "counts": result["counts"],
             "coverage_pct": result["coverage_pct"], "trade_dates": result["trade_dates"],
+            "watchlist_metadata_status": result["watchlist_metadata"]["status"],
             "watchlist_metadata_counts": result["watchlist_metadata"]["counts"],
         }
     Path(args.output).write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
