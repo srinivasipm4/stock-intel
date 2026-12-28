@@ -88,9 +88,9 @@ def discover_nse_report_links(html_payload: bytes) -> list[dict]:
     document = lxml_html.fromstring(html_payload)
     targets = {
         "regular_eod": ("udiff common bhavcopy final",),
-        "sme_eod": ("sme - bhavcopy file", "sme bhavcopy file"),
+        "sme_eod": ("sme - bhavcopy", "sme bhavcopy", "sme - bhavcopy file", "sme bhavcopy file"),
         "delivery": ("security-wise delivery", "security deliverable"),
-        "security_master": ("mii - security file", "security file"),
+        "security_master": ("cm - mii - security file", "mii - security file", "security file"),
     }
     found = []
     for anchor in document.xpath("//a[@href]"):
