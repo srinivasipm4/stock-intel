@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 import re
 from typing import Iterable
 
@@ -104,11 +104,81 @@ class EffectiveSecurityIdentity:
     isin: str | None
     effective_from: date
     effective_to: date | None = None
+    date_basis: str = "official"
 
     def active_on(self, on_date: date) -> bool:
         return self.effective_from <= on_date and (
             self.effective_to is None or on_date <= self.effective_to
         )
+
+
+
+def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
+    """Infer identity intervals from dated daily snapshots without calling them official dates.
+
+    A transition is dated to the first snapshot where the new identity appears.
+    The previous interval closes the day before that observation. The returned
+    date_basis explicitly marks these boundaries as snapshot-inferred.
+    Conflicting identities observed for the same symbol/date are quarantined.
+    """
+    grouped = {}
+    for row in snapshot_rows or []:
+        observed = row.get("observed_on")
+        if isinstance(observed, datetime):
+            observed = observed.date()
+        elif isinstance(observed, str):
+            try:
+                observed = date.fromisoformat(observed[:10])
+            except ValueError:
+                continue
+        if not isinstance(observed, date):
+            continue
+        exchange = str(row.get("exchange") or "").upper()
+        segment = str(row.get("segment") or "").upper()
+        symbol = str(row.get("symbol_or_code") or row.get("symbol") or row.get("scrip_code") or "").upper()
+        isin = str(row.get("isin") or "").upper() or None
+        series = str(row.get("series") or "").upper()
+        code = str(row.get("scrip_code") or "")
+        if not exchange or not segment or not symbol or not isin:
+            continue
+        key = (exchange, segment, symbol)
+        grouped.setdefault(key, {}).setdefault(observed, set()).add((isin, series, code))
+
+    records, ambiguous = [], []
+    for (exchange, segment, symbol), daily in sorted(grouped.items()):
+        valid_observations = []
+        for observed, identities in sorted(daily.items()):
+            if len(identities) != 1:
+                ambiguous.append({
+                    "exchange": exchange, "segment": segment,
+                    "symbol_or_code": symbol, "observed_on": observed,
+                    "candidate_count": len(identities),
+                })
+                continue
+            valid_observations.append((observed, next(iter(identities))))
+        current = None
+        for observed, identity in valid_observations:
+            isin, series, code = identity
+            if current and current["identity"] == identity:
+                continue
+            if current:
+                previous = current["record"]
+                records.append(EffectiveSecurityIdentity(
+                    exchange, segment, symbol, previous.isin,
+                    previous.effective_from, observed - timedelta(days=1),
+                    "observed_daily_snapshot_inference",
+                ))
+            current = {
+                "identity": identity,
+                "record": EffectiveSecurityIdentity(
+                    exchange, segment, symbol, isin, observed, None,
+                    "observed_daily_snapshot_inference",
+                ),
+            }
+        if current:
+            records.append(current["record"])
+    return {"records": records, "ambiguous_observations": ambiguous,
+            "date_basis": "observed_daily_snapshot_inference"}
 
 
 def resolve_effective_identity(records: Iterable[EffectiveSecurityIdentity],
