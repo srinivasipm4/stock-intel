@@ -63,7 +63,7 @@ def parse_rss_atom(payload: bytes, source: str, source_timezone=None) -> dict:
             "published": normalize_published(raw_date, source_timezone),
             "source": source,
         })
-    return {"entries": entries, "bozo": bool(parsed.bozo),
+    return {"source": source, "entries": entries, "bozo": bool(parsed.bozo),
             "bozo_exception": str(parsed.bozo_exception)[:300] if parsed.bozo else ""}
 
 
