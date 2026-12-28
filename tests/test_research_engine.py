@@ -21,7 +21,7 @@ from research_engine.security_master import parse_security_master_csv, reconcile
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
-from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages, download_public_pdf, score_statement_page_text
+from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages, download_public_pdf, score_statement_page_text, extract_statement_line_items
 from research_engine.price_metrics import calculate_price_metrics
 from research_engine.backtest import evaluate_point_in_time_signals
 from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
@@ -288,6 +288,34 @@ class PDFExtractionTests(unittest.TestCase):
                 [candidate["page"] for candidate in located["evidence_candidates"]["consolidated_cash_flow"]],
                 [2],
             )
+
+    def test_extracts_indian_cash_flow_values_and_parenthesized_negatives(self):
+        text = """
+        Net Cash Flow from Operating Activities * 1,92,113 1,78,703
+        Net Cash Used in Investing Activities (1,01,089) (1,37,535)
+        Net Cash Flow from / (used in) Financing Activities (51,549) (31,891)
+        Net Increase in Cash and Cash Equivalents 39,475 9,277
+        """
+        result = extract_statement_line_items(text, {
+            "operating": r"net cash flow from operating activities",
+            "investing": r"net cash used in investing activities",
+            "financing": r"net cash flow from.*financing activities",
+            "net_increase": r"net increase in cash and cash equivalents",
+        })
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["items"]["operating"]["current_value"], 192113)
+        self.assertEqual(result["items"]["operating"]["comparative_value"], 178703)
+        self.assertEqual(result["items"]["investing"]["current_value"], -101089)
+        self.assertEqual(result["items"]["financing"]["current_value"], -51549)
+        self.assertEqual(result["items"]["net_increase"]["current_value"], 39475)
+
+    def test_extract_statement_line_items_fails_closed_on_ambiguous_rows(self):
+        result = extract_statement_line_items(
+            "Net Cash Used in Investing Activities (100)\\nNet Cash Used in Investing Activities (200)",
+            {"investing": r"net cash used in investing activities"},
+        )
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["items"]["investing"]["status"], "ambiguous")
 
     def test_selected_pdf_pages_reject_out_of_bounds(self):
         import tempfile
