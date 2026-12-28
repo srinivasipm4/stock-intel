@@ -1886,6 +1886,7 @@ class PdfExtractionTests(unittest.TestCase):
                 elif index == 5:
                     c.drawString(60, 760, "CONSOLIDATED CASH FLOW STATEMENT")
                     c.drawString(60, 720, "Net cash from operating activities         250.00")
+                    c.drawString(60, 700, "Net cash used in investing activities      (75.00)")
                 else:
                     c.drawString(60, 760, f"Annual report narrative page {index}")
                 c.showPage()
