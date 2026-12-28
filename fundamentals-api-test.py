@@ -16,6 +16,8 @@ from typing import Any
 
 import requests
 
+from provider_quota import CircuitOpen, ProviderQuotaLedger, QuotaExceeded
+
 DALALOS_BASE = "https://mcp.dalalos.in/v1"
 FINCRUX_BASE = "https://api.fincrux.org"
 TIMEOUT_SECONDS = 25
@@ -188,7 +190,8 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
 
 
 def _request_json(provider: str, url: str, *, headers: dict | None = None,
-                  params: dict | None = None) -> tuple[int | None, dict | None, dict | None]:
+                  params: dict | None = None,
+                  response_meta: dict | None = None) -> tuple[int | None, dict | None, dict | None]:
     """Perform exactly one request; never retry or print request URLs/credentials."""
     try:
         response = requests.get(
@@ -202,6 +205,14 @@ def _request_json(provider: str, url: str, *, headers: dict | None = None,
         }
     try:
         status_code = int(response.status_code)
+        if response_meta is not None:
+            response_headers = getattr(response, "headers", {}) or {}
+            charged = response_headers.get("X-DalalOS-Credits-Charged")
+            if charged is not None and str(charged).strip().isdigit():
+                response_meta["dalalos_credits_charged"] = int(str(charged).strip())
+            remaining = response_headers.get("X-DalalOS-Credits-Remaining")
+            if remaining is not None and str(remaining).strip().isdigit():
+                response_meta["dalalos_credits_remaining"] = int(str(remaining).strip())
         if status_code != 200:
             return status_code, None, _http_failure(provider, status_code)
         try:
@@ -221,6 +232,54 @@ def _request_json(provider: str, url: str, *, headers: dict | None = None,
         response.close()
 
 
+def _governed_request(
+    ledger: ProviderQuotaLedger,
+    provider: str,
+    url: str,
+    *,
+    endpoint: str,
+    cache_params: dict,
+    headers: dict | None = None,
+    params: dict | None = None,
+    ttl_seconds: int = 6 * 60 * 60,
+) -> tuple[int | None, dict | None, dict | None, dict]:
+    """Use a fresh cache entry when available; otherwise reserve quota and call once."""
+    cache_key = ledger.cache_key(provider, endpoint, cache_params)
+    cached = ledger.cache_get(cache_key)
+    if cached is not None:
+        return 200, cached, None, {"cache_hit": True, "quota_reserved": 0}
+    try:
+        window = ledger.reserve(provider, 1)
+    except QuotaExceeded:
+        return None, None, {
+            "provider": provider, "status": "SKIPPED_QUOTA_EXHAUSTED",
+            "retry_performed": False,
+        }, {"cache_hit": False, "quota_reserved": 0}
+    except CircuitOpen:
+        return None, None, {
+            "provider": provider, "status": "SKIPPED_CIRCUIT_OPEN",
+            "retry_performed": False,
+        }, {"cache_hit": False, "quota_reserved": 0}
+
+    meta: dict = {"cache_hit": False, "quota_reserved": 1}
+    status, payload, error = _request_json(
+        provider, url, headers=headers, params=params, response_meta=meta
+    )
+    if status is not None:
+        ledger.record_http_outcome(provider, status)
+    actual_charge = meta.get("dalalos_credits_charged") if provider == "dalalos" else None
+    if actual_charge is not None:
+        ledger.reconcile_charge(provider, window, 1, actual_charge)
+    api_success = bool(
+        isinstance(payload, dict)
+        and (payload.get("status") == "success"
+             or str(payload.get("success", "")).lower() in {"true", "1"})
+    )
+    if status == 200 and api_success:
+        ledger.cache_set(cache_key, provider, payload, ttl_seconds)
+    return status, payload, error, meta
+
+
 def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dict:
     symbol = re.sub(r"[^A-Z0-9&._-]", "", str(symbol or "").upper())
     if not symbol:
@@ -237,13 +296,19 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
         "providers": {},
     }
 
+    ledger_path = os.getenv("PROVIDER_LEDGER_PATH", ".stock_intel_provider_quota.sqlite3")
+    ledger = ProviderQuotaLedger(ledger_path)
+
     dalal_key = os.getenv("DALAL_API_KEY", "").strip()
     if not dalal_key:
         report["providers"]["dalalos"] = {"provider": "DalalOS", "status": "SKIPPED_MISSING_SECRET"}
     else:
-        status, payload, error = _request_json(
-            "DalalOS",
+        status, payload, error, meta = _governed_request(
+            ledger, "dalalos",
             f"{DALALOS_BASE}/stocks/{symbol}/financials",
+            endpoint=f"/stocks/{symbol}/financials",
+            cache_params={"period_type": "quarterly", "limit": 4,
+                          "statement_type": expected_basis.lower()},
             headers={"Authorization": f"Bearer {dalal_key}", "Accept": "application/json",
                      "User-Agent": USER_AGENT},
             params={"period_type": "quarterly", "limit": 4,
@@ -251,51 +316,28 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
         )
         report["providers"]["dalalos"] = error or validate_dalalos_payload(payload or {}, symbol, expected_basis)
         report["providers"]["dalalos"]["http_status"] = status
+        report["providers"]["dalalos"]["cache_hit"] = meta.get("cache_hit", False)
+        report["providers"]["dalalos"]["quota_reserved"] = meta.get("quota_reserved", 0)
+        for field in ("dalalos_credits_charged", "dalalos_credits_remaining"):
+            if field in meta:
+                report["providers"]["dalalos"][field] = meta[field]
 
     fincrux_key = os.getenv("FINCRUX_API_KEY", "").strip()
     if not fincrux_key:
         report["providers"]["fincrux"] = {"provider": "Fincrux", "status": "SKIPPED_MISSING_SECRET"}
     else:
-        status, payload, error = _request_json(
-            "Fincrux",
+        status, payload, error, meta = _governed_request(
+            ledger, "fincrux",
             f"{FINCRUX_BASE}/api/financials/{symbol}",
+            endpoint=f"/api/financials/{symbol}",
+            cache_params={"statement_type": expected_basis.lower()},
             headers={"Accept": "application/json", "User-Agent": USER_AGENT},
             params={"api_key": fincrux_key, "statement_type": expected_basis.lower()},
         )
         report["providers"]["fincrux"] = error or validate_fincrux_payload(payload or {}, symbol, expected_basis)
         report["providers"]["fincrux"]["http_status"] = status
-
-    dalal_periods = set(report["providers"]["dalalos"].get("period_ends", []))
-    fincrux_period_sections = report["providers"]["fincrux"].get("section_periods", {})
-    # Fincrux documents quarterly_results and quarterly shareholding as
-    # quarterly sections. Its P&L, balance-sheet, cash-flow and ratio arrays
-    # can carry annual periods, so do not silently merge them into a quarterly
-    # comparison until their cadence is confirmed from provider data.
-    quarterly_section_names = ("quarterly_results", "shareholding_quarterly")
-    other_financial_section_names = ("profit_and_loss", "balance_sheet", "cash_flows", "ratios")
-    fincrux_quarterly_periods: set[str] = set()
-    for section_name in quarterly_section_names:
-        fincrux_quarterly_periods.update(
-            fincrux_period_sections.get(section_name, [])
-        )
-    fincrux_other_section_periods = {
-        name: sorted(set(fincrux_period_sections.get(name, [])))
-        for name in other_financial_section_names
-    }
-    fincrux_annual_shareholding_periods = set(
-        fincrux_period_sections.get("shareholding_yearly", [])
-    )
-    report["period_alignment"] = {
-        "period_basis": "quarterly_results_and_quarterly_shareholding_only",
-        "dalalos_periods": sorted(dalal_periods),
-        "fincrux_quarterly_periods": sorted(fincrux_quarterly_periods),
-        "fincrux_other_section_periods": fincrux_other_section_periods,
-        "fincrux_annual_shareholding_periods": sorted(fincrux_annual_shareholding_periods),
-        "overlap": sorted(dalal_periods & fincrux_quarterly_periods),
-        "dalalos_only": sorted(dalal_periods - fincrux_quarterly_periods),
-        "fincrux_only": sorted(fincrux_quarterly_periods - dalal_periods),
-        "note": "Quarterly alignment uses only quarterly_results and quarterly shareholding. P&L, balance sheet, cash flows and ratios are reported separately until their cadence is confirmed; annual shareholding is separate. Numeric values are not compared until exact line items, units, currency, and reporting bases are independently mapped.",
-    }
+        report["providers"]["fincrux"]["cache_hit"] = meta.get("cache_hit", False)
+        report["providers"]["fincrux"]["quota_reserved"] = meta.get("quota_reserved", 0)
 
     statuses = [item.get("status") for item in report["providers"].values()]
     report["status"] = "PASS" if statuses and all(value == "PASS" for value in statuses) else "PARTIAL_OR_FAILED"
