@@ -145,7 +145,10 @@ def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
                     else:
                         relevant_lines = [
                             line.strip() for line in str(text).splitlines()
-                            if re.search(r"(cash|operat|flow|net)", line, re.I)
+                            if (
+                                re.search(r"(cash|operat|flow|net)", line, re.I)
+                                and not pattern.search(line)
+                            )
                         ]
                         if relevant_lines:
                             evidence_candidates[key].append({
