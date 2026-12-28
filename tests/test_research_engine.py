@@ -532,11 +532,40 @@ class DeliveryDataTests(unittest.TestCase):
 
 
 class MacroApiTests(unittest.TestCase):
+    def test_macro_csv_redirects_are_revalidated_and_streamed(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        good = SimpleNamespace(
+            raise_for_status=lambda: None,
+            url="https://data.rbi.org.in/file.csv",
+            headers={"Content-Length": "7"},
+            iter_content=lambda chunk_size: iter([b"Date,1", b"\n"]),
+            close=lambda: None,
+        )
+        with patch("research_engine.macro_data.requests.get", return_value=good) as get:
+            payload = fetch_public_csv("https://dbie.rbi.org.in/file.csv")
+        self.assertEqual(payload, b"Date,1\n")
+        self.assertTrue(get.call_args.kwargs["stream"])
+
+    def test_macro_csv_rejects_unapproved_redirect_host(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        bad = SimpleNamespace(
+            raise_for_status=lambda: None,
+            url="https://example.org/steal.csv",
+            headers={}, iter_content=lambda chunk_size: iter([b"x"]),
+            close=lambda: None,
+        )
+        with patch("research_engine.macro_data.requests.get", return_value=bad):
+            with self.assertRaises(ValueError):
+                fetch_public_csv("https://dbie.rbi.org.in/file.csv")
+
     def test_data_gov_in_resource_uses_operator_supplied_key_and_validates_schema(self):
         from unittest.mock import patch
         from types import SimpleNamespace
         response = SimpleNamespace(
             raise_for_status=lambda: None,
+            url="https://api.data.gov.in/resource/test-resource",
             json=lambda: {"total": 1, "count": 1, "records": [{"Date": "2026-12-28"}]}
         )
         with patch("research_engine.macro_data.requests.get", return_value=response) as get:
