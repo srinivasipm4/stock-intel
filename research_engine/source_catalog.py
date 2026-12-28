@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from io import BytesIO
 from urllib.parse import urlsplit
 import zipfile
@@ -232,11 +232,11 @@ def download_latest_nse_catalogue_report(dataset: str, as_of_date: date,
             continue
         if dataset == "security_master" and "nse listed securities" not in item.get("label", "").lower():
             continue
-        for token in re.findall(r"(?<!\\d)(?:19|20)\\d{6}(?!\\d)", item.get("url", "")):
+        for token in re.findall(r"(?<!\d)(?:19|20)\d{6}(?!\d)", item.get("url", "")):
             parsed = None
             for fmt in ("%d%m%Y", "%Y%m%d"):
                 try:
-                    parsed = date.strptime(token, fmt)
+                    parsed = datetime.strptime(token, fmt).date()
                     break
                 except ValueError:
                     continue
