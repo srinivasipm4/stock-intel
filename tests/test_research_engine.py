@@ -515,7 +515,7 @@ class MacroAndStorageTests(unittest.TestCase):
 
     def test_amfi_nav_parser_does_not_label_nav_as_ownership_or_flows(self):
         result = parse_amfi_nav_text(
-            b"12345;INF000000001;INF000000002;INF000000003;Example Equity Fund;123.456;28-Dec-2026\n"
+            b"12345;INF000000001;INF000000002;Example Equity Fund;Direct Plan;Growth Option;123.456;28-Dec-2026\n"
         )
         self.assertEqual(result["row_count"], 1)
         self.assertEqual(result["data_type"], "scheme_nav_not_fii_dii_or_stock_ownership")
