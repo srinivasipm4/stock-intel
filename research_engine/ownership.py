@@ -10,7 +10,8 @@ def local_name(tag: str) -> str:
 
 
 def _normal(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\\1 \\2", str(value or ""))
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
 def shareholder_group(concept: str, dimensions: list[dict]) -> str:
