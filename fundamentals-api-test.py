@@ -318,6 +318,31 @@ def _matrix_metric_records(value: Any, *, exclude_fiscal_year_labels: bool = Fal
                 for header_index, header in enumerate(node[:4]):
                     if isinstance(header, list):
                         consume(header, node[header_index + 1:], f"{path}[{header_index}]")
+                # Date-first/transposed matrix: first row names metrics and
+                # subsequent rows begin with a reporting period.
+                header = node[0]
+                for row in node[1:]:
+                    if not isinstance(row, list) or len(row) < 2:
+                        continue
+                    period = _normalise_period(
+                        row[0], exclude_fiscal_year_labels=exclude_fiscal_year_labels
+                    )
+                    if not period:
+                        continue
+                    for column_index, metric_name in enumerate(header[1:], start=1):
+                        if column_index >= len(row) or not isinstance(metric_name, str):
+                            continue
+                        amount = number(row[column_index])
+                        metric = metric_name.strip()
+                        if not metric or amount is None:
+                            continue
+                        key = (metric.casefold(), period, amount)
+                        if key not in seen:
+                            seen.add(key)
+                            records.append({
+                                "metric": metric, "period": period, "value": amount,
+                                "source_path": path + "[0]",
+                            })
             for index, child in enumerate(node):
                 walk(child, f"{path}[{index}]", depth + 1)
         elif isinstance(node, dict):
