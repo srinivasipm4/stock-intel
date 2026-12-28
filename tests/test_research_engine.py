@@ -1546,7 +1546,7 @@ class LiveSecurityMasterRegressionTests(unittest.TestCase):
              "effective_from": date(2014, 7, 13),
              "date_basis": "official_exchange_effective_dates"},
             {"exchange": "NSE", "segment": "SME", "symbol": "GGBL",
-             "series": "ST", "isin": "INE0R8C01018", "scrip_code": "14747",
+             "series": "ST", "isin": "INE0R8C01018", "scrip_code": "14748",
              "observed_on": date(2026, 12, 28),
              "effective_from": date(2014, 7, 13),
              "date_basis": "official_exchange_effective_dates"},
@@ -1562,12 +1562,13 @@ class LiveSecurityMasterRegressionTests(unittest.TestCase):
             {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
              "series": "SM", "scrip_code": "14747", "isin": "INE0R8C01018"},
             {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
-             "series": "ST", "scrip_code": "14747", "isin": "INE0R8C01018"},
+             "series": "ST", "scrip_code": "14748", "isin": "INE0R8C01018"},
         ]
         result = reconcile_watchlist_security({"CODE": "NSE:SME:GGBL"}, master)
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["candidate_count"], 1)
         self.assertEqual(result["security"]["series_variants"], ["SM", "ST"])
+        self.assertEqual(result["security"]["instrument_id_variants"], ["14747", "14748"])
 
     def test_watchlist_match_keeps_different_isins_ambiguous(self):
         master = [
