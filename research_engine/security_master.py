@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 import gzip
 import io
-from datetime import date
+from datetime import date, datetime, timezone
 from dateutil import parser as date_parser
 
 
