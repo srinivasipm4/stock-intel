@@ -11,7 +11,7 @@ from research_engine.ownership import (
 )
 from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii_dii_activity
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
-from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod, audit_watchlist_metadata
+from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod, audit_watchlist_metadata, audit_workbook_metadata_file
 from research_engine.bse_security_master import parse_bse_security_master_csv, build_exchange_identifier_crosswalk
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary, build_google_news_rss_url, fetch_rss_feed
 from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, validate_balance_sheet_equation, score_opportunity, validate_peer_comparability, peer_percentile_score
@@ -570,7 +570,11 @@ class WorkbookAuditTests(unittest.TestCase):
             sheet.append(["BOM:500001", "BSE Limited"])
             workbook.save(path)
             rows = load_watchlist_xlsx(path)
+            metadata = audit_workbook_metadata_file(path)
         self.assertEqual([row["CODE"] for row in rows], ["NSE:ABC", "BOM:500001"])
+        self.assertEqual(metadata["watchlist_metadata"]["counts"]["company_rows"], 2)
+        self.assertEqual(metadata["watchlist_metadata"]["counts"]["missing_sector"], 2)
+        self.assertEqual(metadata["watchlist_metadata"]["counts"]["missing_industry"], 2)
 
     def test_watchlist_metadata_audit_flags_missing_identity_and_unclassified_industry(self):
         rows = [
