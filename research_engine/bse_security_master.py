@@ -150,11 +150,11 @@ def build_exchange_identifier_crosswalk(nse_rows: list[dict],
             bse = bse_by_isin[isin][0]
             nse_dates = {str(row.get("observed_on") or "") for row in nse_by_isin[isin] if row.get("observed_on")}
             bse_dates = {str(row.get("observed_on") or "") for row in bse_by_isin[isin] if row.get("observed_on")}
-            nse_date = str(nse.get("observed_on") or "")
-            bse_date = str(bse.get("observed_on") or "")
+            nse_date = sorted(nse_dates)[0] if nse_dates else ""
+            bse_date = sorted(bse_dates)[0] if bse_dates else ""
             dates_aligned = (
                 len(nse_dates) <= 1 and len(bse_dates) <= 1
-                and (not nse_date or not bse_date or nse_date == bse_date)
+                and (not nse_dates or not bse_dates or nse_dates == bse_dates)
             )
             match = {
                 "isin": isin,
@@ -164,6 +164,8 @@ def build_exchange_identifier_crosswalk(nse_rows: list[dict],
                 "company_name": str(nse.get("company_name") or bse.get("company_name") or ""),
                 "nse_observed_on": nse_date,
                 "bse_observed_on": bse_date,
+                "nse_observed_dates": sorted(nse_dates),
+                "bse_observed_dates": sorted(bse_dates),
                 "observation_dates_aligned": dates_aligned,
                 "identity_basis": "exact_isin_cross_exchange",
                 "bse_entity_id_for_xbrl": next(iter(bse_codes)),
