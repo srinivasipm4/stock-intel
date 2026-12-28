@@ -1190,13 +1190,25 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
     def test_master_audit_reports_coverage_and_ambiguity(self):
         rows = [{"CODE": "NSE:SME:GGBL"}, {"CODE": "NSE:TAC"}]
         master = [
-            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME", "scrip_code": ""},
-            {"exchange": "NSE", "symbol": "TAC", "segment": "SME", "scrip_code": ""},
-            {"exchange": "NSE", "symbol": "TAC", "segment": "SME", "scrip_code": ""},
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
+             "scrip_code": "24439", "isin": "INE0R8C01018"},
+            {"exchange": "NSE", "symbol": "TAC", "segment": "SME",
+             "scrip_code": "10001", "isin": "INE002A01018"},
+            {"exchange": "NSE", "symbol": "TAC", "segment": "SME",
+             "scrip_code": "10002", "isin": "INE040A01034"},
         ]
         audit = audit_watchlist_against_master(rows, master)
         self.assertEqual(audit["counts"]["matched"], 1)
         self.assertEqual(audit["counts"]["ambiguous"], 1)
+
+    def test_watchlist_master_row_without_valid_isin_is_unverified(self):
+        result = reconcile_watchlist_security(
+            {"CODE": "NSE:SME:GGBL"},
+            [{"exchange": "NSE", "symbol": "GGBL", "segment": "SME",
+              "scrip_code": "24439", "isin": ""}],
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["candidate_count"], 1)
 
 
 
