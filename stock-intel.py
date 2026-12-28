@@ -237,10 +237,9 @@ MAINWATCHLIST_ERROR_RETRY_DAYS = 3
 def select_mainwatchlist_batch(stocks, run_date, progress_records,
                                max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE):
     """
-    Select every <=-20% priority stock daily plus up to 25 normal stocks.
-    Normal stocks are ordered by oldest completed analysis and become due
-    again after fourteen calendar days (about ten trading sessions).
-    ERROR records are retried after three calendar days.
+    Select fresh seven-day -20% crossings first, then up to 25 due stocks
+    for the normal fourteen-day AI-analysis rotation. A stale breach is
+    eligible for normal rotation. ERROR records retry after three days.
     """
     run_day = datetime.strptime(str(run_date)[:10], "%Y-%m-%d").date()
     latest_by_code = {}
@@ -3709,7 +3708,7 @@ def run_daily_mainwatchlist_batch():
     daily_news = collect_daily_batch_news(stocks)
 
     # Reuse existing sheet data. Daily_Batch_Log is the per-stock daily record;
-    # News_History prevents repeated sentiment work; Volume_History enriches alerts.
+    # News_History archives evidence; Volume_History enriches priority alerts.
     progress_records = get_all_daily_batch_progress(spreadsheet)
     prior_records = [
         row for row in progress_records
@@ -3836,7 +3835,12 @@ def run_daily_mainwatchlist_batch():
                 ).strip()
                 previous_analysis = str(previous.get("analysis", "")).strip()
 
-                if fingerprint and fingerprint == old_fingerprint and previous_analysis:
+                if (
+                    not is_fresh_priority
+                    and fingerprint
+                    and fingerprint == old_fingerprint
+                    and previous_analysis
+                ):
                     analysis = previous_analysis
                     status = "UNCHANGED"
                 else:

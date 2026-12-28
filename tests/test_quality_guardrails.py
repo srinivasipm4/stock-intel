@@ -95,3 +95,28 @@ class AnalysisPromptGuardrailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
+    def test_fresh_crossing_selection_precedes_rotation_and_ai(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("select_mainwatchlist_batch("))
+        self.assertLess(body.index("select_mainwatchlist_batch("), body.index("analyze_weekly_stock_change("))
+        self.assertIn('if not is_fresh_priority', body)
+
+    def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertLess(body.index('"ALERT_PENDING"'), body.index("send_telegram_message(message)"))
+        self.assertIn('if crossed_weekly_threshold:', body)
+        self.assertIn('"TELEGRAM_SENT", "ALERT_PENDING"', body)
+
+    def test_mainwatchlist_news_archive_does_not_run_broad_sentiment_ai(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertNotIn("analyze_news_sentiment(", body)
+        self.assertIn("record_news_article(article)", body)
