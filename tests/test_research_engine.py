@@ -829,7 +829,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[0]["observed_on"], date(2026, 12, 28))
 
     def test_mii_epoch_listing_and_removal_dates_are_parsed_without_dateutil_guessing(self):
-        payload = "\\n".join([
+        payload = "\n".join([
             "FinInstrmId|TckrSymb|SctySrs|ISIN|ListgDt|RmvlDt|DelFlg|SctyStsNrmlMkt|ElgbltyNrmlMkt",
             "12345|GGBL|SM|INE0R8C01018|1767225600|0|N|6|1",
             "12346|OLD|EQ|INE000A01001|1704067200|1798761600|Y|0|0",
@@ -844,7 +844,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[1]["effective_to"], date(2027, 1, 1))
 
     def test_mii_epoch_milliseconds_are_parsed_as_utc_dates(self):
-        payload = "\\n".join([
+        payload = "\n".join([
             "TckrSymb|SctySrs|ISIN|ListgDt|RmvlDt",
             "GGBL|SM|INE0R8C01018|1767225600000|0",
         ]).encode()
