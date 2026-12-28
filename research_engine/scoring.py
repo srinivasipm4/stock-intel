@@ -108,6 +108,7 @@ def calculate_financial_metrics_from_facts(
     statement_basis: str,
     currency_unit: str,
     period_type: str,
+    growth_basis: str | None = None,
 ) -> dict:
     """Calculate deterministic ratios from explicitly normalized financial facts.
 
@@ -126,6 +127,10 @@ def calculate_financial_metrics_from_facts(
         raise ValueError("financial facts must be normalized to INR_CRORE")
     if period_type not in {"ANNUAL", "QUARTERLY"}:
         raise ValueError("period_type must be ANNUAL or QUARTERLY")
+    if previous_revenue is not None or previous_pat is not None:
+        growth_basis = str(growth_basis or "").strip().upper()
+        if growth_basis not in ({"YOY"} if period_type == "ANNUAL" else {"YOY", "QOQ"}):
+            raise ValueError("growth_basis must match the reporting period comparison")
     if promoter_pledge_pct is not None:
         promoter_pledge_pct = _percentage_ratio(promoter_pledge_pct, 100)
     roe_numerator = pat_attributable_to_owners if pat_attributable_to_owners is not None else pat
@@ -135,6 +140,7 @@ def calculate_financial_metrics_from_facts(
         "statement_basis": statement_basis,
         "currency_unit": currency_unit,
         "period_type": period_type,
+        "growth_basis": growth_basis,
         "revenue_growth": revenue_growth,
         "pat_growth": pat_growth,
         "profit_growth": pat_growth,
