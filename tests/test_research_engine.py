@@ -538,7 +538,11 @@ class NSEReportResolverTests(unittest.TestCase):
     def test_report_payload_validator_rejects_html_and_checks_archive_content(self):
         with self.assertRaises(ValueError):
             validate_nse_report_payload("security_master", b"<html>denied</html>")
-        import io, zipfile
+        import gzip, io, zipfile
+        gzip_payload = gzip.compress(b"FinInstrmId,TckrSymb,SctySrs,ISIN\\n1,GGBL,SM,INE0R8C01018")
+        self.assertEqual(validate_nse_report_payload("security_master", gzip_payload)["format"], "gzip_csv")
+        with self.assertRaises(ValueError):
+            validate_nse_report_payload("security_master", b"not a gzip file")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("data.csv", "TradDt,TckrSymb,SctySrs,ISIN,ClsPric\n2026-12-24,GGBL,SM,INE000A01000,10")
