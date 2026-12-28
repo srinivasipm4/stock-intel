@@ -92,12 +92,36 @@ def reconcile_watchlist_security(row: dict, master_rows: list[dict]) -> dict:
                    if item.get("exchange") == "NSE"
                    and item.get("symbol", "").upper() == key.symbol_or_code
                    and item.get("segment") == key.segment]
-    if len(matches) == 1:
+    if not matches:
+        return {"status": "not_found", "watchlist_code": row.get("CODE"),
+                "security": None, "candidate_count": 0}
+
+    # NSE may publish SM and ST rows for the same SME symbol/ISIN. These are
+    # trading-series variants of one security, not competing issuer identities.
+    # Collapse only when a non-empty ISIN and exchange code identify the same
+    # instrument; rows without an ISIN remain distinct and fail closed.
+    identities = {}
+    for item in matches:
+        isin = str(item.get("isin") or "").strip().upper()
+        code = str(item.get("scrip_code") or "").strip().lstrip("0")
+        if not isin:
+            key = ("unverified", len(identities), str(item.get("series") or ""))
+        else:
+            key = (isin, code)
+        if key not in identities:
+            identities[key] = dict(item)
+            identities[key]["series_variants"] = []
+        series = str(item.get("series") or "").strip().upper()
+        if series and series not in identities[key]["series_variants"]:
+            identities[key]["series_variants"].append(series)
+
+    if len(identities) == 1:
+        security = next(iter(identities.values()))
+        security["series_variants"].sort()
         return {"status": "matched", "watchlist_code": row.get("CODE"),
-                "security": matches[0], "candidate_count": 1}
-    return {"status": "not_found" if not matches else "ambiguous",
-            "watchlist_code": row.get("CODE"), "security": None,
-            "candidate_count": len(matches)}
+                "security": security, "candidate_count": 1}
+    return {"status": "ambiguous", "watchlist_code": row.get("CODE"),
+            "security": None, "candidate_count": len(identities)}
 
 
 def audit_watchlist_against_master(watchlist_rows: list[dict],
