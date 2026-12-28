@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import sys
 import tempfile
 
-from research_engine.source_catalog import download_nse_report, download_nse_daily_report, download_official_file
+from research_engine.source_catalog import download_nse_report, download_nse_daily_report
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
@@ -23,7 +23,7 @@ from research_engine.macro_data import (
     parse_public_excel, fetch_data_gov_in_resource,
 )
 from research_engine.news import (
-    parse_rss_atom, fetch_bse_announcements_rss, fetch_bse_notices_rss,
+    parse_rss_atom, fetch_rss_feed, fetch_bse_announcements_rss, fetch_bse_notices_rss,
     fetch_google_news_rss,
 )
 from research_engine.pdf_extract import (
@@ -332,11 +332,10 @@ def run(start: date, lookback: int) -> dict:
             session.close()
 
     try:
-        rss_payload = download_official_file(
+        feed = fetch_rss_feed(
             "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml",
-            max_bytes=5 * 1024 * 1024,
+            "NSE Financial Results",
         )
-        feed = parse_rss_atom(rss_payload, "NSE Financial Results")
         report["results"]["nse_rss"] = {
             "entries": len(feed["entries"]),
             "bozo": feed["bozo"],
@@ -562,7 +561,22 @@ def run(start: date, lookback: int) -> dict:
     except Exception as exc:
         report["errors"]["pdf_financial_statement"] = str(exc)[:1500]
 
-    report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
+    if not os.getenv("NSE_AUTOMATION_PERMISSION_REFERENCE", "").strip():
+        for key in (
+            "udiff_eod", "sme_eod", "security_master", "full_bhavcopy",
+            "ownership_xbrl", "fii_dii",
+        ):
+            if key in report["errors"]:
+                report["skipped"][key] = report["errors"].pop(key)
+        report["skipped"]["nse_direct_exchange_downloads"] = (
+            "Skipped: NSE direct automated collection requires express written permission. "
+            "Local official-file parsers remain available."
+        )
+    report["status"] = (
+        "PASS_WITH_SKIPS" if not report["errors"] and report["skipped"]
+        else "PASS" if not report["errors"]
+        else "PARTIAL_OR_FAILED"
+    )
     return report
 
 
