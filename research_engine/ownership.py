@@ -55,7 +55,7 @@ def shareholder_group(concept: str, dimensions: list[dict]) -> str:
         return "custodian_or_depository_receipt_holder_candidate"
     if "shareholding pattern" in value:
         return "shareholding_pattern_aggregate_candidate"
-    if value.strip() in {"indian", "indian member"}:
+    if "indian member" in value:
         return "indian_shareholding_aggregate_candidate"
     if any(term in value for term in ("public", "individual", "retail")):
         return "public_candidate"
