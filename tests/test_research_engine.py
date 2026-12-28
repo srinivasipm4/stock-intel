@@ -10,7 +10,7 @@ from research_engine.scoring import calculate_financial_metrics, score_opportuni
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource
 from research_engine.storage import connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
-from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report)
+from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
 from research_engine.price_metrics import calculate_price_metrics
@@ -310,6 +310,23 @@ class ScoringTests(unittest.TestCase):
 
 
 class MacroAndStorageTests(unittest.TestCase):
+
+    def test_official_download_validates_redirect_before_following(self):
+        from unittest.mock import patch
+        class Redirect:
+            status_code = 302
+            headers = {"Location": "https://evil.example/steal"}
+            content = b""
+            def close(self):
+                return None
+        with patch("research_engine.source_catalog.requests.get", return_value=Redirect()) as request:
+            with self.assertRaises(ValueError):
+                download_official_file("https://nsearchives.nseindia.com/content/cm/file.csv")
+        self.assertEqual(request.call_count, 1)
+
+    def test_official_download_rejects_nonstandard_ports(self):
+        with self.assertRaises(ValueError):
+            validate_official_download_url("https://nsearchives.nseindia.com:8080/file.csv")
     def test_only_official_https_hosts_allowed(self):
         validate_public_data_url("https://api.data.gov.in/resource/example")
         with self.assertRaises(ValueError):
