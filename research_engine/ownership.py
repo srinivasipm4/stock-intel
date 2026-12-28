@@ -24,6 +24,12 @@ def shareholder_group(concept: str, dimensions: list[dict]) -> str:
         return "foreign_institutional"
     if "foreign direct investment" in value:
         return "foreign_direct_investment_candidate"
+    if "other institutions foreign" in value:
+        return "foreign_institutional_candidate"
+    if "institutions foreign" in value:
+        return "foreign_institutional_candidate"
+    if "institutions domestic" in value or "domestic institutions" in value:
+        return "domestic_institutional_candidate"
     if "foreign national" in value:
         return "foreign_nationals_candidate"
     # UTI must be a complete token; substring matching mislabels "OtherNonInstitutions".
