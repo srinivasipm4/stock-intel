@@ -112,6 +112,63 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertNotIn("123", str(shape))
 
 
+    def test_fincrux_recursively_extracts_nested_array_financial_periods(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            {"financials": [
+                {"period": "2026-09-30", "revenue": 1234},
+                {"period": "2026-06-30", "revenue": 1100},
+            ]}
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(
+            result["section_periods"]["quarterly_results"],
+            ["2026-09-30", "2026-06-30"],
+        )
+        self.assertEqual(result["quarterly_results_period_count"], 2)
+        self.assertIn("financials", result["section_row_fields"]["quarterly_results"])
+        self.assertIn("period", result["section_period_fields"]["quarterly_results"])
+
+    def test_fincrux_normalises_quarter_labels_in_nested_financial_records(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            {"period": "Q2 FY2026", "financials": {"revenue": 1234}}
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-Q2"])
+
+    def test_fincrux_fails_nonempty_arrays_with_zero_reporting_periods(self):
+        payload = fincrux_payload()
+        for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
+            payload["data"][key] = [{"financials": {"revenue": 1234}}]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertTrue(result["has_financial_rows"])
+        self.assertFalse(result["has_reporting_periods"])
+        self.assertFalse(result["has_quarterly_periods"])
+        self.assertEqual(result["reporting_period_count"], 0)
+        self.assertEqual(result["quarterly_results_period_count"], 0)
+
+    def test_dalalos_reports_staleness_and_cache_age_separately(self):
+        payload = dalalos_payload()
+        payload["as_of"] = "2026-09-30"
+        payload["cached_at"] = "2026-12-29T00:00:00Z"
+        payload["data_age_seconds"] = 3600
+        payload["freshness"] = {
+            "stale": True,
+            "reason_text": "A newer filing is due but not yet available.",
+        }
+        result = api_test.validate_dalalos_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["freshness_status"], "STALE")
+        self.assertEqual(result["data_age_seconds"], 3600)
+        self.assertEqual(result["as_of"], "2026-09-30")
+        self.assertEqual(
+            result["freshness_reason"],
+            "A newer filing is due but not yet available.",
+        )
+
     def test_fincrux_rejects_empty_financial_sections(self):
         payload = fincrux_payload()
         for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
