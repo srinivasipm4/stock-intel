@@ -83,9 +83,21 @@ def group_duplicate_news(articles: list[dict], threshold: float = 0.90,
     titles = [re.sub(r"\s+", " ", str(a.get("title", "")).lower()).strip() for a in articles]
     if len(articles) == 1:
         return [[0]]
-    matrix = TfidfVectorizer(ngram_range=(1, 2), lowercase=True).fit_transform(titles)
-    similarities = cosine_similarity(matrix)
     parent = list(range(len(articles)))
+    nonempty = [i for i, title in enumerate(titles) if title]
+    if len(nonempty) < 2:
+        return [[i] for i in range(len(articles))]
+    try:
+        matrix = TfidfVectorizer(ngram_range=(1, 2), lowercase=True).fit_transform(
+            [titles[i] for i in nonempty]
+        )
+        compact_similarities = cosine_similarity(matrix)
+    except ValueError:  # Empty vocabulary (e.g. punctuation-only titles).
+        return [[i] for i in range(len(articles))]
+    similarity_by_pair = {
+        (nonempty[i], nonempty[j]): compact_similarities[i, j]
+        for i in range(len(nonempty)) for j in range(i + 1, len(nonempty))
+    }
 
     def find(x):
         while parent[x] != x:
@@ -106,7 +118,8 @@ def group_duplicate_news(articles: list[dict], threshold: float = 0.90,
                 hours = abs((da - db).total_seconds()) / 3600
             except (KeyError, ValueError, TypeError):
                 continue
-            if hours <= max_hours and similarities[i, j] >= threshold:
+            similarity = similarity_by_pair.get((i, j), 0.0)
+            if hours <= max_hours and similarity >= threshold:
                 ra, rb = find(i), find(j)
                 parent[rb] = ra
     groups = {}
@@ -142,3 +155,20 @@ def classify_exchange_event(title: str, description: str, *,
     return {"event_type": "unclassified", "treatment": "manual_review",
             "reason": "no deterministic rule matched",
             "investment_impact": "not_assessed"}
+
+
+# Strict schema for optional AI interpretation. Deterministic facts and rules
+# remain the source of record; this schema only validates response structure.
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class AIResearchSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issuer_id: str = Field(min_length=1, max_length=80)
+    sentiment: Literal["Positive", "Neutral", "Negative"]
+    sentiment_score: int = Field(ge=-100, le=100)
+    materiality: Literal["High", "Medium", "Low", "Unknown"]
+    factual_claims: list[str] = Field(default_factory=list, max_length=20)
+    evidence_urls: list[str] = Field(min_length=1, max_length=10)
+    caveats: list[str] = Field(default_factory=list, max_length=20)
