@@ -56,6 +56,66 @@ def load_watchlist_xlsx(path: str | Path, sheet_name: str = "MainWatchlist") -> 
         workbook.close()
 
 
+def audit_watchlist_metadata(watchlist_rows: list[dict]) -> dict:
+    """Flag missing identity/classification metadata without guessing replacements."""
+    issues = []
+    counts = {
+        "rows_seen": len(watchlist_rows or []),
+        "blank_code": 0,
+        "index_rows": 0,
+        "etf_rows": 0,
+        "company_rows": 0,
+        "missing_company": 0,
+        "missing_aliases": 0,
+        "missing_sector": 0,
+        "missing_industry": 0,
+        "unclassified_sector_or_industry": 0,
+    }
+    for row in watchlist_rows or []:
+        code = str(row.get("CODE") or "").strip().upper()
+        if not code:
+            counts["blank_code"] += 1
+            issues.append({"row": row.get("_row_number"), "code": "", "issues": ["blank_code"]})
+            continue
+        sector = str(row.get("Sector") or row.get("sector") or "").strip()
+        industry = str(row.get("Industry") or row.get("industry") or "").strip()
+        stock = str(row.get("STOCK") or row.get("stock") or "").strip()
+        company = str(row.get("COMPANY") or row.get("company") or "").strip()
+        aliases = row.get("ALIASES", row.get("aliases", [])) or []
+        if isinstance(aliases, str):
+            aliases = [item.strip() for item in aliases.split(",") if item.strip()]
+        row_issues = []
+        if code.startswith("INDEX"):
+            counts["index_rows"] += 1
+            continue
+        if sector.upper().startswith("ETF") or " ETF" in stock.upper():
+            counts["etf_rows"] += 1
+            continue
+        counts["company_rows"] += 1
+        if not company:
+            counts["missing_company"] += 1
+            row_issues.append("missing_company")
+        if not aliases:
+            counts["missing_aliases"] += 1
+            row_issues.append("missing_aliases")
+        if not sector:
+            counts["missing_sector"] += 1
+            row_issues.append("missing_sector")
+        if not industry:
+            counts["missing_industry"] += 1
+            row_issues.append("missing_industry")
+        if "unclassified" in f"{sector} {industry}".lower():
+            counts["unclassified_sector_or_industry"] += 1
+            row_issues.append("unclassified_sector_or_industry")
+        if row_issues:
+            issues.append({
+                "row": row.get("_row_number"), "code": code,
+                "company": company or stock, "issues": row_issues,
+            })
+    return {"counts": counts, "issues": issues,
+            "note": "This is a completeness audit only; it does not certify sector/industry values against an exchange taxonomy."}
+
+
 def _records_for_security(records: list[dict], key) -> list[dict]:
     candidates = []
     for record in records:
@@ -164,6 +224,7 @@ def audit_files(workbook_path: str | Path, *, nse_path: str | Path | None = None
     if not records:
         raise ValueError("At least one dated NSE or BSE EOD file is required")
     result = audit_watchlist_eod(watchlist, records)
+    result["watchlist_metadata"] = audit_watchlist_metadata(watchlist)
     result["workbook"] = str(workbook_path)
     result["sheet"] = sheet_name
     result["source_files"] = {
