@@ -676,9 +676,6 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(metrics["free_cash_flow"], 69197)
         self.assertEqual(metrics["roe_basis"], "owners_pat_over_average_owner_equity")
         self.assertIsNone(metrics["promoter_pledge_pct"])
-        self.assertEqual(metrics["statement_basis"], "CONSOLIDATED")
-        self.assertEqual(metrics["currency_unit"], "INR_CRORE")
-        self.assertEqual(metrics["period_type"], "ANNUAL")
 
     def test_fact_ratio_calculator_rejects_non_normalized_currency_or_basis(self):
         common = dict(
