@@ -688,6 +688,7 @@ class MacroApiTests(unittest.TestCase):
         from unittest.mock import patch
         from types import SimpleNamespace
         bad = SimpleNamespace(
+            status_code=200,
             raise_for_status=lambda: None,
             url="https://example.org/steal.csv",
             headers={}, iter_content=lambda chunk_size: iter([b"x"]),
@@ -909,14 +910,34 @@ class CorporateActionTests(unittest.TestCase):
         )
         self.assertEqual(result["rows"][0]["adjusted_close"], 100)
 
-    def test_cash_dividend_is_explicitly_excluded_from_price_adjustments(self):
+    def test_cash_dividend_adjustment_reduces_pre_ex_date_close(self):
+        result = adjust_price_history_for_corporate_actions(
+            [{"trade_date": "2026-01-01", "close": 100},
+             {"trade_date": "2026-01-02", "close": 95}],
+            [{"action_type": "cash_dividend", "ex_date": "2026-01-02",
+              "previous_close": 100, "dividend_per_share": 5,
+              "source_url": "https://www.nseindia.com/dividend.pdf"}]
+        )
+        self.assertAlmostEqual(result["rows"][0]["adjusted_close"], 95)
+        self.assertEqual(result["rows"][1]["adjusted_close"], 95)
+
+    def test_rights_issue_uses_theoretical_ex_rights_price(self):
         result = adjust_price_history_for_corporate_actions(
             [{"trade_date": "2026-01-01", "close": 100}],
-            [{"action_type": "dividend", "ex_date": "2026-01-02",
-              "cash_amount": 5, "source_url": "https://www.nseindia.com/dividend.pdf"}]
+            [{"action_type": "rights_issue", "ex_date": "2026-01-02",
+              "existing_shares": 1, "rights_shares": 1,
+              "previous_close": 100, "subscription_price": 50,
+              "source_url": "https://www.nseindia.com/rights.pdf"}]
         )
-        self.assertEqual(result["rows"][0]["adjusted_close"], 100)
-        self.assertEqual(len(result["excluded_actions"]), 1)
+        self.assertAlmostEqual(result["rows"][0]["adjusted_close"], 75)
+
+    def test_dividend_requires_verified_cash_amount_and_previous_close(self):
+        with self.assertRaises(ValueError):
+            adjust_price_history_for_corporate_actions(
+                [{"trade_date": "2026-01-01", "close": 100}],
+                [{"action_type": "dividend", "ex_date": "2026-01-02",
+                  "cash_amount": 5, "source_url": "https://www.nseindia.com/dividend.pdf"}]
+            )
 
     def test_split_requires_source_ratio_and_ex_date(self):
         with self.assertRaises(ValueError):
