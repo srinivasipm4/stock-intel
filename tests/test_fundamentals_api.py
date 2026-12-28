@@ -1,0 +1,143 @@
+import importlib.util
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "fundamentals-api-test.py"
+SPEC = importlib.util.spec_from_file_location("fundamentals_api_test", MODULE_PATH)
+api_test = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(api_test)
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, payload=None):
+        self.status_code = status_code
+        self._payload = payload or {}
+        self.closed = False
+
+    def json(self):
+        return self._payload
+
+    def close(self):
+        self.closed = True
+
+
+def dalalos_payload(symbol="ADANIPORTS", basis="consolidated"):
+    return {
+        "status": "success",
+        "data": {
+            "name": "Adani Ports and Special Economic Zone Limited",
+            "nse_symbol": symbol,
+            "isin": "INE742F01042",
+            "bse_code": "532921",
+            "statement_type": basis,
+            "period_type": "quarterly",
+            "currency": "INR",
+            "periods": [{
+                "period_end": "2026-09-30",
+                "source": "bse-xbrl",
+                "income": {"revenue_from_operations": 1000},
+                "balance_sheet": {"total_assets": 5000},
+                "cash_flow_available": True,
+            }],
+        },
+        "cached_at": "2026-12-28T12:00:00Z",
+        "stale": False,
+    }
+
+
+def fincrux_payload(symbol="ADANIPORTS", basis="consolidated"):
+    return {
+        "success": "true",
+        "company": "ADANI PORTS AND SPECIAL ECONOMIC ZONE LTD",
+        "trading_symbol": symbol,
+        "data": {
+            "statement_type": basis,
+            "last_updated_at": "2026-12-28T12:00:00",
+            "quarterly_results": [{"period_end": "2026-09-30"}],
+            "profit_and_loss": [{"period_end": "2026-09-30"}],
+            "balance_sheet": [{"period_end": "2026-09-30"}],
+            "cash_flows": [{"period_end": "2026-09-30"}],
+            "ratios": [{"period_end": "2026-09-30"}],
+            "shareholding_quarterly": [{"period_end": "2026-09-30"}],
+            "shareholding_yearly": [{"period_end": "2026-03-31"}],
+        },
+    }
+
+
+class FundamentalsApiValidationTests(unittest.TestCase):
+    def test_dalalos_identity_basis_and_quarterly_period_validation(self):
+        result = api_test.validate_dalalos_payload(dalalos_payload(), "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["period_ends"], ["2026-09-30"])
+        self.assertEqual(result["served_basis"], "consolidated")
+
+    def test_dalalos_rejects_wrong_symbol_and_statement_basis(self):
+        result = api_test.validate_dalalos_payload(
+            dalalos_payload(symbol="OTHER", basis="standalone"), "ADANIPORTS"
+        )
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertFalse(result["identity_ok"])
+        self.assertFalse(result["basis_ok"])
+
+    def test_fincrux_validates_documented_sections_and_accepts_documented_typo(self):
+        result = api_test.validate_fincrux_payload(fincrux_payload(), "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["section_counts"]["profit_and_loss"], 1)
+        payload = fincrux_payload()
+        payload["data"]["quaterly_results"] = payload["data"].pop("quarterly_results")
+        typo_result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(typo_result["status"], "PASS")
+        self.assertEqual(typo_result["quarterly_section_key"], "quaterly_results")
+
+    def test_fincrux_rejects_empty_financial_sections(self):
+        payload = fincrux_payload()
+        for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
+            payload["data"][key] = []
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertFalse(result["has_financial_rows"])
+
+    def test_run_makes_one_request_per_provider_and_aligns_periods(self):
+        responses = [
+            FakeResponse(payload=dalalos_payload()),
+            FakeResponse(payload=fincrux_payload()),
+        ]
+        with patch.dict(os.environ, {
+            "DALAL_API_KEY": "test-dalal-key",
+            "FINCRUX_API_KEY": "test-fincrux-key",
+        }, clear=False), patch.object(api_test.requests, "get", side_effect=responses) as get:
+            report = api_test.run("ADANIPORTS", "consolidated")
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(get.call_count, 2)
+        self.assertIn("/stocks/ADANIPORTS/financials", get.call_args_list[0].args[0])
+        self.assertEqual(get.call_args_list[0].kwargs["headers"]["Authorization"], "Bearer test-dalal-key")
+        self.assertIn("/api/financials/ADANIPORTS", get.call_args_list[1].args[0])
+        self.assertEqual(get.call_args_list[1].kwargs["params"]["api_key"], "test-fincrux-key")
+        self.assertEqual(report["period_alignment"]["overlap"], ["2026-09-30"])
+        self.assertTrue(all(response.closed for response in responses))
+
+    def test_http_429_is_recorded_without_retry(self):
+        response = FakeResponse(status_code=429)
+        with patch.object(api_test.requests, "get", return_value=response) as get:
+            status, payload, error = api_test._request_json("Fincrux", "https://api.fincrux.org/api/financials/ADANIPORTS")
+        self.assertEqual(status, 429)
+        self.assertIsNone(payload)
+        self.assertEqual(error["error_category"], "RATE_LIMITED_NO_RETRY")
+        self.assertFalse(error["retry_performed"])
+        self.assertEqual(get.call_count, 1)
+        self.assertTrue(response.closed)
+
+    def test_missing_secrets_skip_providers_without_network_calls(self):
+        with patch.dict(os.environ, {"DALAL_API_KEY": "", "FINCRUX_API_KEY": ""}, clear=False), \
+             patch.object(api_test.requests, "get") as get:
+            report = api_test.run("ADANIPORTS", "consolidated")
+        self.assertEqual(report["status"], "PARTIAL_OR_FAILED")
+        self.assertEqual(report["providers"]["dalalos"]["status"], "SKIPPED_MISSING_SECRET")
+        self.assertEqual(report["providers"]["fincrux"]["status"], "SKIPPED_MISSING_SECRET")
+        get.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
