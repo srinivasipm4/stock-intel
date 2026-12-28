@@ -474,6 +474,21 @@ class OwnershipTests(unittest.TestCase):
                               [{"member": "in-bse-shp:ForeignPortfolioInvestorMember"}]),
             "foreign_institutional",
         )
+        self.assertEqual(
+            shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                              [{"member": "in-bse-shp:AlternativeInvestmentFundsMember"}]),
+            "domestic_institutional_candidate",
+        )
+        self.assertEqual(
+            shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                              [{"member": "in-bse-shp:ProvidentFundsOrPensionFundsMember"}]),
+            "domestic_institutional_candidate",
+        )
+        self.assertEqual(
+            shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                              [{"member": "in-bse-shp:IndianMember"}]),
+            "unclassified",
+        )
 
     SAMPLE = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
 <context id="q"><entity><identifier scheme="test">INE12345</identifier></entity><period><instant>2026-09-30</instant></period><scenario><explicitMember dimension="HolderAxis">PromoterAndPromoterGroup</explicitMember></scenario></context>
