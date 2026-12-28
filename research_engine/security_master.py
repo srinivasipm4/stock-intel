@@ -64,7 +64,7 @@ def parse_security_master_csv(payload: bytes, exchange: str,
             "FinInstrmActlEndDt", "SctyActlEndDt", "LstTrdngDt",
             "RmvlDt", "DelistingDate", "EffectiveTo",
         )))
-        segment = "SME" if series == "SM" else "EQUITY"
+        segment = "SME" if series in {"SM", "ST"} else "EQUITY"
         output.append({
             "exchange": exchange.upper(), "symbol": symbol, "scrip_code": code,
             "series": series, "segment": segment, "isin": isin,
