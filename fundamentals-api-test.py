@@ -209,7 +209,8 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
     section_counts: dict[str, int | None] = {}
     section_periods: dict[str, list[str]] = {}
     section_row_fields: dict[str, list[str]] = {}
-    section_period_fields: dict[str, list[str]] = {}\n    section_shapes: dict[str, dict] = {}
+    section_period_fields: dict[str, list[str]] = {}
+    section_shapes: dict[str, dict] = {}
     missing_sections: list[str] = []
     for logical_name, actual_key in sections.items():
         if actual_key is None or actual_key not in data:
@@ -231,6 +232,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         section_periods[logical_name] = metadata["periods"]
         section_row_fields[logical_name] = metadata["row_field_names"]
         section_period_fields[logical_name] = metadata["period_field_names"]
+        section_shapes[logical_name] = _shape_metadata(value)
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
     schema_ok = not missing_sections
@@ -251,7 +253,8 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "section_counts": section_counts,
         "section_periods": section_periods,
         "section_row_fields": section_row_fields,
-        "section_period_fields": section_period_fields,\n        "section_shapes": section_shapes,
+        "section_period_fields": section_period_fields,
+        "section_shapes": section_shapes,
         "missing_or_invalid_sections": missing_sections,
         "has_financial_rows": has_financial_rows,
         "identity_ok": identity_ok,
