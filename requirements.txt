@@ -3,3 +3,4 @@ gspread
 google-auth
 requests
 google-genai
+pdfplumber
