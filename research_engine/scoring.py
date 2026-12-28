@@ -56,9 +56,6 @@ def calculate_financial_metrics(current: Mapping, previous: Mapping | None = Non
         revenue_growth = _growth(current.get("revenue"), previous.get("revenue"))
         pat_growth = _growth(current.get("pat"), previous.get("pat"))
     return {
-        "statement_basis": statement_basis,
-        "currency_unit": currency_unit,
-        "period_type": period_type,
         "revenue_growth": revenue_growth,
         "pat_growth": pat_growth,
         "roe": safe_ratio(current.get("pat"), current.get("average_equity")),
