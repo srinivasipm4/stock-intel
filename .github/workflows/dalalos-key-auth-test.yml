@@ -1,0 +1,106 @@
+name: DalalOS API Key Authentication Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      query:
+        description: Company name or NSE symbol for a minimal search request
+        required: true
+        default: RELIANCE
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dalalos-key-auth-test
+  cancel-in-progress: false
+
+jobs:
+  authenticate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Make one authenticated DalalOS search request
+        env:
+          DALAL_API_KEY: ${{ secrets.DALAL_API_KEY }}
+          SEARCH_QUERY: ${{ inputs.query }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          key = os.environ.get("DALAL_API_KEY", "")
+          if not key:
+              print("RESULT=FAIL")
+              print("DETAIL=GitHub Actions secret DALAL_API_KEY is missing or unavailable")
+              sys.exit(2)
+
+          query = os.environ.get("SEARCH_QUERY", "RELIANCE")
+          url = "https://mcp.dalalos.in/v1/search?" + urllib.parse.urlencode({
+              "q": query,
+              "limit": 1,
+          })
+          request = urllib.request.Request(
+              url,
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Accept": "application/json",
+                  "User-Agent": "stock-intel-dalalos-auth-check/1.0",
+              },
+              method="GET",
+          )
+
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  http_status = response.status
+                  response_headers = response.headers
+                  raw = response.read()
+          except urllib.error.HTTPError as error:
+              http_status = error.code
+              response_headers = error.headers
+              raw = error.read()
+          except Exception as error:
+              print("RESULT=ERROR")
+              print("DETAIL=Network or TLS failure: " + type(error).__name__)
+              sys.exit(3)
+
+          try:
+              body = json.loads(raw.decode("utf-8"))
+          except Exception:
+              body = {}
+
+          api_status = body.get("status", "unavailable")
+          data = body.get("data")
+          print("HTTP_STATUS=" + str(http_status))
+          print("API_STATUS=" + str(api_status))
+          print("REASON_CODE=" + str(body.get("reason_code", "none")))
+          print("SOURCE=" + str(body.get("source", "none")))
+          print("CACHED_AT=" + str(body.get("cached_at", "none")))
+          print("AS_OF=" + str(body.get("as_of", "none")))
+          print("STALE=" + str(body.get("stale", "unknown")))
+          print("CREDITS_CHARGED=" + str(response_headers.get("X-DalalOS-Credits-Charged", "not supplied")))
+          if isinstance(data, list):
+              print("RESULT_COUNT=" + str(len(data)))
+          elif isinstance(data, dict):
+              print("RESULT_COUNT=object")
+          else:
+              print("RESULT_COUNT=0")
+
+          if http_status == 200 and api_status == "success":
+              print("RESULT=PASS: API key authenticated successfully")
+              sys.exit(0)
+          if http_status in (401, 403):
+              print("RESULT=FAIL: key rejected or account not authorised")
+          elif http_status == 402:
+              print("RESULT=FAIL: monthly REST credit allowance exhausted")
+          elif http_status == 429:
+              print("RESULT=FAIL: rate or concurrency limit; no retry attempted")
+          else:
+              print("RESULT=FAIL: request did not return a successful API envelope")
+          sys.exit(1)
+          PY
