@@ -148,7 +148,11 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
         key = (exchange, segment, symbol)
         effective_from = _coerce_identity_date(row.get("effective_from"))
         effective_to = _coerce_identity_date(row.get("effective_to"))
-        identity = (isin, series, code)
+        # Trading series (EQ/BE/SM/ST) is a market classification, not a
+        # distinct issuer/security identity. NSE can publish parallel SM/ST
+        # rows for one SME listing; only an ISIN or exchange-code transition
+        # should create a new effective identity.
+        identity = (isin, code)
         grouped.setdefault(key, []).append({
             "observed_on": observed, "identity": identity,
             "effective_from": effective_from, "effective_to": effective_to,
