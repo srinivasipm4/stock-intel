@@ -47,7 +47,28 @@ def _percentage_ratio(numerator, denominator):
     return percentage if 0 <= percentage <= 100 else None
 
 
-def calculate_financial_metrics(
+def calculate_financial_metrics(current: Mapping, previous: Mapping | None = None) -> dict:
+    """Calculate only ratios whose inputs and reporting periods are supplied."""
+    previous = previous or {}
+    revenue_growth = None
+    pat_growth = None
+    if previous:
+        revenue_growth = _growth(current.get("revenue"), previous.get("revenue"))
+        pat_growth = _growth(current.get("pat"), previous.get("pat"))
+    return {
+        "revenue_growth": revenue_growth,
+        "pat_growth": pat_growth,
+        "roe": safe_ratio(current.get("pat"), current.get("average_equity")),
+        "roce": safe_ratio(current.get("ebit"), current.get("capital_employed")),
+        "operating_cash_to_pat": safe_ratio(current.get("operating_cash_flow"), current.get("pat")),
+        "debt_to_equity": safe_ratio(current.get("total_debt"), current.get("total_equity")),
+        "promoter_pledge_pct": _percentage_ratio(
+            current.get("pledged_promoter_shares"), current.get("promoter_shares")
+        ),
+    }
+
+
+def calculate_financial_metrics_from_facts(
     revenue: float,
     pat: float,
     average_equity: float,
@@ -77,11 +98,12 @@ def calculate_financial_metrics(
     capital_expenditure is supplied as a positive magnitude.
     """
     roe_numerator = pat_attributable_to_owners if pat_attributable_to_owners is not None else pat
+    revenue_growth = _growth(revenue, previous_revenue) if previous_revenue is not None else None
+    pat_growth = _growth(pat, previous_pat) if previous_pat is not None else None
     return {
-        "revenue_growth": safe_ratio(revenue - previous_revenue, previous_revenue)
-            if previous_revenue is not None else None,
-        "profit_growth": safe_ratio(pat - previous_pat, previous_pat)
-            if previous_pat is not None else None,
+        "revenue_growth": revenue_growth,
+        "pat_growth": pat_growth,
+        "profit_growth": pat_growth,
         "roe": safe_ratio(roe_numerator, average_equity),
         "roe_basis": (
             "owners_pat_over_average_owner_equity"
@@ -105,7 +127,6 @@ def calculate_financial_metrics(
             if capital_expenditure is not None else None
         ),
     }
-
 
 def validate_peer_comparability(company_type: str, metric_names: list[str]) -> dict:
     key = company_type.strip().lower().replace(" ", "_")
