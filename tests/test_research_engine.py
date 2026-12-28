@@ -9,7 +9,7 @@ from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
 from research_engine.bse_security_master import parse_bse_security_master_csv, build_exchange_identifier_crosswalk
-from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
+from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary, build_google_news_rss_url, fetch_rss_feed
 from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, validate_balance_sheet_equation, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
 from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots, load_security_master_universe)
@@ -592,6 +592,58 @@ class OwnershipTests(unittest.TestCase):
                 session=session,
             )
 
+
+    def test_google_news_rss_url_is_free_and_query_encoded(self):
+        url = build_google_news_rss_url("Reliance Industries & retail", recency="7d")
+        parsed = urlsplit(url)
+        query = parse_qs(parsed.query)
+        self.assertEqual(parsed.hostname, "news.google.com")
+        self.assertIn("Reliance Industries & retail when:7d", query["q"][0])
+        with self.assertRaises(ValueError):
+            build_google_news_rss_url("")
+        with self.assertRaises(ValueError):
+            build_google_news_rss_url("RELIANCE", recency="365d")
+
+    def test_rss_fetch_rejects_redirects_outside_allowlist(self):
+        class FakeResponse:
+            status_code = 302
+            headers = {"Location": "https://evil.example/feed.xml"}
+            url = "https://www.bseindia.com/data/xml/announcements.xml"
+            closed = False
+            def close(self):
+                self.closed = True
+        response = FakeResponse()
+        with patch("research_engine.news.requests.get", return_value=response) as get:
+            with self.assertRaises(ValueError):
+                fetch_rss_feed("https://www.bseindia.com/data/xml/announcements.xml", "BSE")
+        self.assertTrue(response.closed)
+        self.assertEqual(get.call_count, 1)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
+    def test_rss_fetch_parses_feed_and_closes_response(self):
+        payload = b"""<?xml version="1.0"?>
+        <rss version="2.0"><channel><title>Test</title>
+        <item><title>Reliance announcement</title><link>https://www.bseindia.com/notice/1</link>
+        <pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate></item>
+        </channel></rss>"""
+        class FakeResponse:
+            status_code = 200
+            headers = {}
+            url = "https://www.bseindia.com/data/xml/announcements.xml"
+            closed = False
+            def raise_for_status(self):
+                return None
+            def iter_content(self, chunk_size=65536):
+                yield payload
+            def close(self):
+                self.closed = True
+        response = FakeResponse()
+        with patch("research_engine.news.requests.get", return_value=response) as get:
+            result = fetch_rss_feed("https://www.bseindia.com/data/xml/announcements.xml", "BSE")
+        self.assertEqual(result["entries"][0]["title"], "Reliance announcement")
+        self.assertEqual(result["source"], "BSE")
+        self.assertTrue(response.closed)
+        self.assertTrue(get.call_args.kwargs["stream"])
 
 class NewsTests(unittest.TestCase):
     def test_url_canonicalization_removes_tracking(self):
