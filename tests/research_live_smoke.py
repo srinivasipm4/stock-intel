@@ -19,8 +19,6 @@ def _download_latest(dataset: str, start: date, lookback: int) -> dict:
             continue
         try:
             result = download_nse_report(dataset, day)
-            result.pop("content")
-            result["content"] = download_nse_report(dataset, day)["content"]
             return result
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -35,7 +33,7 @@ def run(start: date, lookback: int) -> dict:
 
     # UDiFF regular segment.
     udiff = _download_latest("udiff_eod", start, lookback)
-    raw = download_nse_report("udiff_eod", date.fromisoformat(udiff["trade_date"]))["content"]
+    raw = udiff["content"]
     udiff_rows = parse_bhavcopy_zip(raw, "NSE", udiff["url"])
     symbols = {row["symbol"] for row in udiff_rows if row["symbol"]}
     report["results"]["udiff_eod"] = {
@@ -47,7 +45,7 @@ def run(start: date, lookback: int) -> dict:
 
     # NSE SME report; verify the three watchlist SME securities.
     sme = _download_latest("sme_eod", start, lookback)
-    sme_raw = download_nse_report("sme_eod", date.fromisoformat(sme["trade_date"]))["content"]
+    sme_raw = sme["content"]
     sme_rows = parse_bhavcopy_csv(sme_raw, "NSE", sme["url"])
     sme_symbols = {row["symbol"] for row in sme_rows if row["symbol"]}
     target = {"GGBL", "TAC", "ORIANA"}
@@ -61,7 +59,7 @@ def run(start: date, lookback: int) -> dict:
 
     # Daily MII security master; verify identity metadata for the same SME stocks.
     master = _download_latest("security_master", start, lookback)
-    master_raw = download_nse_report("security_master", date.fromisoformat(master["trade_date"]))["content"]
+    master_raw = master["content"]
     master_rows = parse_security_master_csv(master_raw, "NSE", date.fromisoformat(master["trade_date"]))
     by_symbol = {}
     for row in master_rows:
@@ -78,7 +76,7 @@ def run(start: date, lookback: int) -> dict:
 
     # Full Bhavcopy includes deliverable quantity / percentage columns.
     full = _download_latest("full_bhavcopy", start, lookback)
-    full_raw = download_nse_report("full_bhavcopy", date.fromisoformat(full["trade_date"]))["content"]
+    full_raw = full["content"]
     full_rows = parse_bhavcopy_csv(full_raw, "NSE", full["url"])
     delivery_rows = [row for row in full_rows if row.get("delivery_qty") is not None]
     delivery_pct_rows = [row for row in full_rows if row.get("delivery_pct") is not None]
