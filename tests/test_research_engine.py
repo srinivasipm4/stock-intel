@@ -487,8 +487,23 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(
             shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
                               [{"member": "in-bse-shp:IndianMember"}]),
-            "unclassified",
+            "indian_shareholding_aggregate_candidate",
         )
+        cases = {
+            "in-bse-shp:OthersIndianShareholders_Context15": "other_indian_shareholders_candidate",
+            "in-bse-shp:BodiesCorporateMember": "bodies_corporate_candidate",
+            "in-bse-shp:ForeignDirectInvestmentMember": "foreign_direct_investment_candidate",
+            "in-bse-shp:NonResidentIndiansMember": "non_resident_indian_candidate",
+            "in-bse-shp:InvestorEducationAndProtectionFundMember": "investor_education_protection_fund_candidate",
+            "in-bse-shp:CustodianOrDRHolderMember": "custodian_or_depository_receipt_holder_candidate",
+        }
+        for member, expected in cases.items():
+            with self.subTest(member=member):
+                self.assertEqual(
+                    shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                                      [{"member": member}]),
+                    expected,
+                )
 
     SAMPLE = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
 <context id="q"><entity><identifier scheme="test">INE12345</identifier></entity><period><instant>2026-09-30</instant></period><scenario><explicitMember dimension="HolderAxis">PromoterAndPromoterGroup</explicitMember></scenario></context>
