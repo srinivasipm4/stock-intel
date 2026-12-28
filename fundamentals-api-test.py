@@ -310,7 +310,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         section_row_fields[logical_name] = metadata["row_field_names"]
         section_period_fields[logical_name] = metadata["period_field_names"]
         section_objects_visited[logical_name] = metadata["objects_visited"]
-        section_shapes[logical_name] = _shape_metadata(value)
+        section_shapes[logical_name] = _shape_metadata(value, max_depth=5)
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
     schema_ok = not missing_sections
