@@ -42,6 +42,8 @@ def parse_watchlist_code(code: str) -> SecurityKey:
         return SecurityKey("BSE", "EQUITY", parts[1])
     if exchange != "NSE":
         raise ValueError(f"Unsupported exchange prefix: {exchange}")
+    if len(parts) == 2 and parts[1] == "SME":
+        raise ValueError("NSE SME code must include a symbol")
     if len(parts) == 3 and parts[1] == "SME":
         segment, symbol = "SME", parts[2]
     elif len(parts) == 2:
