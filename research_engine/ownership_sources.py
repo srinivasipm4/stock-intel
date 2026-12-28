@@ -79,6 +79,7 @@ def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
     index = str(segment or "").strip().lower()
     if index not in {"equities", "sme"}:
         raise ValueError("segment must be equities or sme")
+    validate_official_download_url(NSE_SHAREHOLDING_API)
     own_session = session is None
     client = session or make_nse_session(timeout)
     response = None
