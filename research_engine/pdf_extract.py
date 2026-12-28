@@ -72,7 +72,7 @@ def download_public_pdf(url: str, allowed_hosts: set[str], timeout: int = 45,
 
 STATEMENT_EVIDENCE = {
     "consolidated_profit_and_loss": (
-        "revenue from operations", "profit before tax",
+        "revenue from operations", "profit before tax", "profit after tax",
         "profit for the year", "total income",
     ),
     "consolidated_balance_sheet": (
