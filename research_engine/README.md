@@ -54,3 +54,34 @@ be treated as verified solely because an HTTP request succeeded.
 PyMuPDF is not a mandatory dependency because its AGPL/commercial licensing
 needs review. pypdfium2 is currently used for page location. pdfplumber remains
 the selected-page extractor. Tesseract is an optional external OCR dependency.
+
+
+## Live validation commands and limitations
+
+Run the dated public-source smoke checks separately from the unit suite:
+
+```bash
+python tests/research_live_smoke.py --date 2026-12-28 --lookback-days 10
+```
+
+Optional operator-selected sources:
+- `RBI_DBIE_EXPORT_URL`: a public RBI DBIE CSV/XLS/XLSX export URL.
+- `DATA_GOV_IN_RESOURCE_URL` and `DATA_GOV_IN_API_KEY`: a specific data.gov.in resource and the operator's free API key. Dataset IDs are never guessed.
+
+The NSE `fiidiiTradeReact` endpoint is market-level daily activity, not stock-level
+ownership. NSE labels FII/FPI and DII values provisional and subject to
+custodial confirmation. The adapter preserves this status, records the values
+in INR crore, checks buy minus sell against reported net, and does not claim the
+endpoint's scope is verified. Daily snapshots must be stored to build history;
+the endpoint is not treated as a historical archive.
+
+NSE shareholding XBRL is validated only after a real issuer filing has been
+downloaded and its entity identifier reconciled against the dated security
+master. If NSE returns HTTP 403 from a hosted runner, rerun the live smoke from
+an approved network such as the project's OCI VM; do not bypass exchange
+access controls or mark the parser live-verified.
+
+BSE EOD file parsing is available for a manually downloaded official file.
+Automated BSE downloads remain disabled until data-use terms or a licence are
+confirmed. NSE UDiFF rows are used for SME EOD coverage when a separate SME
+report is not published or discoverable for the requested session.
