@@ -323,32 +323,6 @@ def run(start: date, lookback: int) -> dict:
     except Exception as exc:
         report["errors"]["nse_rss"] = str(exc)[:1500]
 
-    try:
-        feed = fetch_bse_announcements_rss()
-        report["results"]["bse_rss"] = {
-            "entries": len(feed["entries"]),
-            "bozo": feed["bozo"],
-            "byte_count": feed["byte_count"],
-            "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
-        }
-        if not feed["entries"]:
-            raise RuntimeError("BSE announcements RSS returned no parseable entries")
-    except Exception as exc:
-        report["errors"]["bse_rss"] = str(exc)[:1500]
-
-    try:
-        feed = fetch_google_news_rss("Reliance Industries India stock", recency="7d")
-        report["results"]["google_news_rss"] = {
-            "entries": len(feed["entries"]),
-            "bozo": feed["bozo"],
-            "byte_count": feed["byte_count"],
-            "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
-        }
-        if not feed["entries"]:
-            raise RuntimeError("Google News RSS returned no parseable entries")
-    except Exception as exc:
-        report["errors"]["google_news_rss"] = str(exc)[:1500]
-
     for key, fetcher in (
         ("bse_announcements_rss", fetch_bse_announcements_rss),
         ("bse_notices_rss", fetch_bse_notices_rss),
@@ -359,11 +333,12 @@ def run(start: date, lookback: int) -> dict:
             report["results"][key] = {
                 "entries": len(feed["entries"]),
                 "bozo": feed["bozo"],
+                "byte_count": feed.get("byte_count"),
                 "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
                 "feed_url": feed.get("feed_url"),
             }
-            if feed["bozo"]:
-                raise RuntimeError(f"{key} returned malformed RSS/Atom")
+            if feed["bozo"] or not feed["entries"]:
+                raise RuntimeError(f"{key} returned no valid RSS/Atom entries")
         except Exception as exc:
             report["errors"][key] = str(exc)[:1500]
 
