@@ -17,6 +17,7 @@ from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
 from research_engine.price_metrics import calculate_price_metrics
 from research_engine.backtest import evaluate_point_in_time_signals
+from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
 from research_engine.corporate_actions import adjust_price_history_for_corporate_actions
 
 
@@ -991,6 +992,58 @@ class NSEReportResolverTests(unittest.TestCase):
             archive.writestr("data.csv", "TradDt,TckrSymb,SctySrs,ISIN,ClsPric\n2026-12-24,GGBL,SM,INE000A01000,10")
         result = validate_nse_report_payload("udiff_eod", buf.getvalue())
         self.assertEqual(result["format"], "zip_csv")
+
+
+class PdfExtractionTests(unittest.TestCase):
+    def test_two_stage_pdf_page_locator_and_table_extractor(self):
+        import tempfile
+        from pathlib import Path
+        from reportlab.pdfgen import canvas
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "annual-report.pdf"
+            c = canvas.Canvas(str(path))
+            for index in range(1, 7):
+                if index == 2:
+                    c.drawString(60, 760, "CONSOLIDATED STATEMENT OF PROFIT AND LOSS")
+                    c.drawString(60, 720, "Revenue from operations                 1,250.00")
+                    c.drawString(60, 700, "Profit after tax                          125.00")
+                elif index == 4:
+                    c.drawString(60, 760, "CONSOLIDATED BALANCE SHEET")
+                    c.drawString(60, 720, "Total assets                             5,000.00")
+                elif index == 5:
+                    c.drawString(60, 760, "CONSOLIDATED CASH FLOW STATEMENT")
+                    c.drawString(60, 720, "Net cash from operating activities         250.00")
+                else:
+                    c.drawString(60, 760, f"Annual report narrative page {index}")
+                c.showPage()
+            c.save()
+
+            located = locate_statement_pages(str(path))
+            self.assertEqual(located["matches"]["consolidated_profit_and_loss"], [2])
+            self.assertEqual(located["matches"]["consolidated_balance_sheet"], [4])
+            self.assertEqual(located["matches"]["consolidated_cash_flow"], [5])
+            selected = extract_selected_pages(str(path), [2, 4, 5])
+            self.assertEqual(selected["count"], 3)
+            self.assertIn("CONSOLIDATED STATEMENT OF PROFIT AND LOSS",
+                          selected["pages"][0]["text"])
+            with self.assertRaises(ValueError):
+                extract_selected_pages(str(path), [99])
+
+    def test_pdf_page_locator_handles_empty_or_missing_heading(self):
+        import tempfile
+        from pathlib import Path
+        from reportlab.pdfgen import canvas
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "other.pdf"
+            c = canvas.Canvas(str(path))
+            c.drawString(60, 760, "General company overview")
+            c.showPage()
+            c.save()
+            result = locate_statement_pages(str(path))
+            self.assertEqual(result["matches"]["consolidated_cash_flow"], [])
+
+
 
 
 if __name__ == "__main__":
