@@ -336,6 +336,7 @@ def run(start: date, lookback: int) -> dict:
                 "bozo": feed["bozo"],
                 "byte_count": feed.get("byte_count"),
                 "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
+                "sample_summary": feed["entries"][0].get("summary", "")[:500] if feed["entries"] else None,
                 "feed_url": feed.get("feed_url"),
             }
             if key == "google_news_rss":
