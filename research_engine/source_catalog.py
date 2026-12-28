@@ -70,15 +70,20 @@ def _allowed_host(host: str) -> bool:
     )
 
 
-def validate_official_download_url(url: str) -> None:
+def _validate_official_url_syntax(url: str):
     parts = urlsplit(str(url or ""))
     if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
         raise ValueError("Official download URL must use HTTPS without credentials or a nonstandard port")
     if not _allowed_host(parts.hostname or ""):
         raise ValueError(
-            "Automated file retrieval is enabled only for official NSE hosts. "
+            "Official file links must use an allowlisted NSE host. "
             "BSE files require manual import until automation terms or a data licence are confirmed."
         )
+    return parts
+
+
+def validate_official_download_url(url: str) -> None:
+    _validate_official_url_syntax(url)
     permission_reference = os.getenv("NSE_AUTOMATION_PERMISSION_REFERENCE", "").strip()
     if not permission_reference:
         raise PermissionError(
@@ -114,7 +119,9 @@ def discover_nse_report_links(html_payload: bytes) -> list[dict]:
                 elif href.startswith("/"):
                     href = "https://www.nseindia.in" + href
                 try:
-                    validate_official_download_url(href)
+                    # Parsing a saved catalogue page is local-only; permission
+                    # is checked later when a caller fetches the discovered URL.
+                    _validate_official_url_syntax(href)
                 except ValueError:
                     continue
                 found.append({"dataset": dataset, "label": label, "url": href})
