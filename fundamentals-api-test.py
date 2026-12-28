@@ -227,6 +227,12 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         "cached_at": payload.get("cached_at"),
         "stale": payload.get("stale") if payload.get("stale") is not None else freshness.get("stale"),
         "freshness_reason": freshness.get("reason_text") or freshness.get("reason"),
+        "freshness_reason_codes": freshness.get("reason_codes") if isinstance(freshness.get("reason_codes"), list) else [],
+        "freshness_period_as_of": (freshness.get("period") or {}).get("as_of") if isinstance(freshness.get("period"), dict) else None,
+        "freshness_period_label": (freshness.get("period") or {}).get("label") if isinstance(freshness.get("period"), dict) else None,
+        "freshness_filed_at": (freshness.get("period") or {}).get("filed_at") if isinstance(freshness.get("period"), dict) else None,
+        "source_check_status": (freshness.get("source_check") or {}).get("status") if isinstance(freshness.get("source_check"), dict) else None,
+        "newer_filing_present": bool(freshness.get("newer_filing")) if "newer_filing" in freshness else None,
         "data_age_seconds": payload.get("data_age_seconds"),
         "freshness_status": (
             "STALE" if (payload.get("stale") is True or freshness.get("stale") is True)
