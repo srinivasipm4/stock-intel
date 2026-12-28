@@ -19,7 +19,10 @@ from research_engine.macro_data import (
     fetch_public_csv, parse_amfi_nav_text, parse_public_csv,
     parse_public_excel, fetch_data_gov_in_resource,
 )
-from research_engine.news import parse_rss_atom
+from research_engine.news import (
+    parse_rss_atom, fetch_bse_announcements_rss, fetch_bse_notices_rss,
+    fetch_google_news_rss,
+)
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
@@ -319,6 +322,24 @@ def run(start: date, lookback: int) -> dict:
             raise RuntimeError("NSE Financial Results RSS returned no parseable entries")
     except Exception as exc:
         report["errors"]["nse_rss"] = str(exc)[:1500]
+
+    for key, fetcher in (
+        ("bse_announcements_rss", fetch_bse_announcements_rss),
+        ("bse_notices_rss", fetch_bse_notices_rss),
+        ("google_news_rss", lambda: fetch_google_news_rss("Reliance Industries", recency="7d")),
+    ):
+        try:
+            feed = fetcher()
+            report["results"][key] = {
+                "entries": len(feed["entries"]),
+                "bozo": feed["bozo"],
+                "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
+                "feed_url": feed.get("feed_url"),
+            }
+            if feed["bozo"]:
+                raise RuntimeError(f"{key} returned malformed RSS/Atom")
+        except Exception as exc:
+            report["errors"][key] = str(exc)[:1500]
 
     try:
         nav_payload = fetch_public_csv("https://portal.amfiindia.com/spages/NAVAll.txt")
