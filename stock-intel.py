@@ -3716,6 +3716,11 @@ def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days
         return False
     if str(previous_record.get("status", "")).strip().upper() not in {"ERROR", "ANALYSED"}:
         return False
+    # A retry must retain evidence of the original <= -20% reading. Never
+    # promote an incomplete or above-threshold record into a Telegram alert.
+    original_crossing = parse_percentage(previous_record.get("weeklyChange"))
+    if original_crossing is None or original_crossing > -20.0:
+        return False
     previous_day = _normalise_daily_log_date(previous_record.get("runDate"))
     current_day = _normalise_daily_log_date(run_date)
     if not previous_day or not current_day:
