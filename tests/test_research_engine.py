@@ -676,10 +676,12 @@ class ScoringTests(unittest.TestCase):
             statement_basis="CONSOLIDATED",
             currency_unit="INR_CRORE",
             period_type="ANNUAL",
+            growth_basis="YOY",
         )
         self.assertEqual(metrics["statement_basis"], "CONSOLIDATED")
         self.assertEqual(metrics["currency_unit"], "INR_CRORE")
         self.assertEqual(metrics["period_type"], "ANNUAL")
+        self.assertEqual(metrics["growth_basis"], "YOY")
         self.assertAlmostEqual(metrics["revenue_growth"], 0.0974752483, places=7)
         self.assertAlmostEqual(metrics["pat_growth"], 0.1776556101, places=7)
         self.assertAlmostEqual(metrics["roe"], 0.0924606377, places=7)
