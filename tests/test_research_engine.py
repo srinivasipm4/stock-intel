@@ -831,6 +831,16 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[0]["isin"], "INE0R8C01018")
         self.assertEqual(parsed[0]["observed_on"], date(2026, 12, 28))
 
+    def test_security_master_normalizes_st_series_as_sme(self):
+        payload = (
+            "TckrSymb|SctySrs|ISIN|ListgDt\n"
+            "STOCKX|ST|INE000A01001|1767225600"
+        ).encode()
+        parsed = parse_security_master_csv(payload, "NSE", date(2026, 12, 28))
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["segment"], "SME")
+        self.assertEqual(parsed[0]["series"], "ST")
+
     def test_mii_epoch_listing_and_removal_dates_are_parsed_without_dateutil_guessing(self):
         payload = "\n".join([
             "FinInstrmId|TckrSymb|SctySrs|ISIN|ListgDt|RmvlDt|DelFlg|SctyStsNrmlMkt|ElgbltyNrmlMkt",
