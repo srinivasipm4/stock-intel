@@ -39,6 +39,14 @@ def _growth(current_value, previous_value):
     return safe_ratio(current_number - previous_number, previous_number)
 
 
+def _percentage_ratio(numerator, denominator):
+    value = safe_ratio(numerator, denominator)
+    if value is None:
+        return None
+    percentage = value * 100.0
+    return percentage if 0 <= percentage <= 100 else None
+
+
 def calculate_financial_metrics(current: Mapping, previous: Mapping | None = None) -> dict:
     """Calculate only ratios whose inputs and reporting periods are supplied."""
     previous = previous or {}
@@ -54,7 +62,7 @@ def calculate_financial_metrics(current: Mapping, previous: Mapping | None = Non
         "roce": safe_ratio(current.get("ebit"), current.get("capital_employed")),
         "operating_cash_to_pat": safe_ratio(current.get("operating_cash_flow"), current.get("pat")),
         "debt_to_equity": safe_ratio(current.get("total_debt"), current.get("total_equity")),
-        "promoter_pledge_pct": safe_ratio(current.get("pledged_promoter_shares"), current.get("promoter_shares")),
+        "promoter_pledge_pct": _percentage_ratio(current.get("pledged_promoter_shares"), current.get("promoter_shares")),
     }
 
 
