@@ -18,10 +18,17 @@ def _first(row, names):
 
 
 def _parse_date(value):
-    if not value:
+    raw = str(value or "").strip()
+    if not raw or raw == "0":
         return None
+    # NSE MII security-master date fields are often Unix epoch seconds.
+    if raw.isdigit() and len(raw) >= 9:
+        try:
+            return datetime.fromtimestamp(int(raw), tz=timezone.utc).date()
+        except (ValueError, OverflowError, OSError):
+            return None
     try:
-        return date_parser.parse(value, dayfirst=True, fuzzy=False).date()
+        return date_parser.parse(raw, dayfirst=True, fuzzy=False).date()
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -50,14 +57,18 @@ def parse_security_master_csv(payload: bytes, exchange: str,
         code = _first(row, ("FinInstrmId", "SC_CODE", "SCRIP_CD", "SecurityCode", "ScripCode"))
         series = _first(row, ("SctySrs", "SCTY_SRS", "SERIES", "Series")).upper()
         isin = _first(row, ("ISIN", "ISIN_CODE", "ISINCode", "ISINCode")).upper()
-        start = _parse_date(_first(row, ("FinInstrmActlStartDt", "FinInstrmActlStartDt", "SctyActlStartDt", "TradgStartDt", "ListingDate", "ListDt", "EffectiveFrom")))
-        end = _parse_date(_first(row, ("FinInstrmActlEndDt", "FinInstrmActlEndDt", "SctyActlEndDt", "LstTrdngDt", "DelistingDate", "EffectiveTo")))
+        start = _parse_date(_first(row, ("FinInstrmActlStartDt", "SctyActlStartDt", "TradgStartDt", "ListgDt", "ListingDate", "ListDt", "EffectiveFrom")))
+        end = _parse_date(_first(row, ("FinInstrmActlEndDt", "SctyActlEndDt", "LstTrdngDt", "RmvlDt", "DelistingDate", "EffectiveTo")))
         segment = "SME" if series == "SM" else "EQUITY"
         output.append({
             "exchange": exchange.upper(), "symbol": symbol, "scrip_code": code,
             "series": series, "segment": segment, "isin": isin,
             "effective_from": start, "effective_to": end,
             "observed_on": as_of_date,
+            "is_deleted": _first(row, ("DelFlg", "DeleteFlag")).upper() == "Y",
+            "normal_market_status_raw": _first(row, ("SctyStsNrmlMkt",)),
+            "normal_market_eligibility_raw": _first(row, ("ElgbltyNrmlMkt",)),
+            "trading_permitted_raw": _first(row, ("TradgPrtd",)),
             "raw_fields": {str(k): str(v) for k, v in row.items()},
         })
     return output
