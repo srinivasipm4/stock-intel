@@ -18,78 +18,90 @@ def _download_latest(dataset: str, start: date, lookback: int) -> dict:
         if day.weekday() >= 5:
             continue
         try:
-            result = download_nse_report(dataset, day)
-            return result
+            return download_nse_report(dataset, day)
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             failures.append({"date": day.isoformat(), "status": status, "error": str(exc)[:180]})
-            # A 404 may mean a non-trading day or a missing report. Network,
-            # throttling and access errors stop immediately rather than retrying
-            # many dates against an exchange endpoint.
+            # Retry a dated report only when the exchange reports no file for
+            # that date. Network failures, throttles and access denials stop.
             if status != 404:
                 break
     raise RuntimeError(json.dumps({"dataset": dataset, "failures": failures[-5:]}))
 
 
 def run(start: date, lookback: int) -> dict:
-    report = {"as_of_search": start.isoformat(), "results": {}}
+    report = {"as_of_search": start.isoformat(), "results": {}, "errors": {}}
 
-    # UDiFF regular segment.
-    udiff = _download_latest("udiff_eod", start, lookback)
-    raw = udiff["content"]
-    udiff_rows = parse_bhavcopy_zip(raw, "NSE", udiff["url"])
-    symbols = {row["symbol"] for row in udiff_rows if row["symbol"]}
-    report["results"]["udiff_eod"] = {
-        "trade_date": udiff["trade_date"], "rows": len(udiff_rows),
-        "unique_symbols": len(symbols), "sample_symbols": sorted(symbols)[:10],
-    }
-    if len(udiff_rows) < 1000:
-        raise RuntimeError("UDiFF file returned implausibly few records")
+    try:
+        udiff = _download_latest("udiff_eod", start, lookback)
+        rows = parse_bhavcopy_zip(udiff["content"], "NSE", udiff["url"])
+        symbols = {row["symbol"] for row in rows if row["symbol"]}
+        report["results"]["udiff_eod"] = {
+            "trade_date": udiff["trade_date"], "rows": len(rows),
+            "unique_symbols": len(symbols),
+        }
+        if len(rows) < 1000:
+            raise RuntimeError("UDiFF file returned implausibly few records")
+    except Exception as exc:
+        report["errors"]["udiff_eod"] = str(exc)[:1500]
 
-    # NSE SME report; verify the three watchlist SME securities.
-    sme = _download_latest("sme_eod", start, lookback)
-    sme_raw = sme["content"]
-    sme_rows = parse_bhavcopy_csv(sme_raw, "NSE", sme["url"])
-    sme_symbols = {row["symbol"] for row in sme_rows if row["symbol"]}
     target = {"GGBL", "TAC", "ORIANA"}
-    report["results"]["sme_eod"] = {
-        "trade_date": sme["trade_date"], "rows": len(sme_rows),
-        "target_symbols_found": sorted(target & sme_symbols),
-        "target_symbols_missing": sorted(target - sme_symbols),
-    }
-    if not target.issubset(sme_symbols):
-        raise RuntimeError("NSE SME report did not contain all expected active watchlist symbols")
+    try:
+        sme = _download_latest("sme_eod", start, lookback)
+        rows = parse_bhavcopy_csv(sme["content"], "NSE", sme["url"])
+        symbols = {row["symbol"] for row in rows if row["symbol"]}
+        missing = sorted(target - symbols)
+        report["results"]["sme_eod"] = {
+            "trade_date": sme["trade_date"], "rows": len(rows),
+            "target_symbols_found": sorted(target & symbols),
+            "target_symbols_missing": missing,
+        }
+        if missing:
+            raise RuntimeError("Missing expected SME symbols: " + ", ".join(missing))
+    except Exception as exc:
+        report["errors"]["sme_eod"] = str(exc)[:1500]
 
-    # Daily MII security master; verify identity metadata for the same SME stocks.
-    master = _download_latest("security_master", start, lookback)
-    master_raw = master["content"]
-    master_rows = parse_security_master_csv(master_raw, "NSE", date.fromisoformat(master["trade_date"]))
-    by_symbol = {}
-    for row in master_rows:
-        if row["symbol"] in target:
-            by_symbol.setdefault(row["symbol"], []).append(row)
-    missing = sorted(symbol for symbol in target if not by_symbol.get(symbol))
-    report["results"]["security_master"] = {
-        "trade_date": master["trade_date"], "rows": len(master_rows),
-        "target_symbols": {symbol: by_symbol.get(symbol, []) for symbol in sorted(target)},
-        "missing_symbols": missing,
-    }
-    if missing:
-        raise RuntimeError("NSE MII security master missing expected SME securities")
+    try:
+        master = _download_latest("security_master", start, lookback)
+        rows = parse_security_master_csv(
+            master["content"], "NSE", date.fromisoformat(master["trade_date"])
+        )
+        by_symbol = {}
+        for row in rows:
+            if row["symbol"] in target:
+                by_symbol.setdefault(row["symbol"], []).append({
+                    "symbol": row["symbol"], "series": row["series"],
+                    "segment": row["segment"], "isin": row["isin"],
+                    "effective_from": row["effective_from"],
+                    "effective_to": row["effective_to"],
+                    "observed_on": row["observed_on"],
+                })
+        missing = sorted(symbol for symbol in target if not by_symbol.get(symbol))
+        report["results"]["security_master"] = {
+            "trade_date": master["trade_date"], "rows": len(rows),
+            "target_security_records": by_symbol, "missing_symbols": missing,
+        }
+        if missing:
+            raise RuntimeError("MII security master missing expected symbols: " + ", ".join(missing))
+    except Exception as exc:
+        report["errors"]["security_master"] = str(exc)[:1500]
 
-    # Full Bhavcopy includes deliverable quantity / percentage columns.
-    full = _download_latest("full_bhavcopy", start, lookback)
-    full_raw = full["content"]
-    full_rows = parse_bhavcopy_csv(full_raw, "NSE", full["url"])
-    delivery_rows = [row for row in full_rows if row.get("delivery_qty") is not None]
-    delivery_pct_rows = [row for row in full_rows if row.get("delivery_pct") is not None]
-    report["results"]["full_bhavcopy"] = {
-        "trade_date": full["trade_date"], "rows": len(full_rows),
-        "delivery_qty_rows": len(delivery_rows),
-        "delivery_pct_rows": len(delivery_pct_rows),
-    }
-    if not full_rows or not delivery_pct_rows:
-        raise RuntimeError("Full Bhavcopy did not expose expected market/delivery values")
+    try:
+        full = _download_latest("full_bhavcopy", start, lookback)
+        rows = parse_bhavcopy_csv(full["content"], "NSE", full["url"])
+        delivery_qty_rows = sum(row.get("delivery_qty") is not None for row in rows)
+        delivery_pct_rows = sum(row.get("delivery_pct") is not None for row in rows)
+        report["results"]["full_bhavcopy"] = {
+            "trade_date": full["trade_date"], "rows": len(rows),
+            "delivery_qty_rows": delivery_qty_rows,
+            "delivery_pct_rows": delivery_pct_rows,
+        }
+        if not rows or not delivery_pct_rows:
+            raise RuntimeError("Full Bhavcopy did not expose expected delivery fields")
+    except Exception as exc:
+        report["errors"]["full_bhavcopy"] = str(exc)[:1500]
+
+    report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
     return report
 
 
@@ -98,9 +110,8 @@ if __name__ == "__main__":
     parser.add_argument("--date", default=date.today().isoformat())
     parser.add_argument("--lookback-days", type=int, default=10)
     args = parser.parse_args()
-    try:
-        output = run(date.fromisoformat(args.date), args.lookback_days)
-        print("LIVE_NSE_SMOKE_RESULT=" + json.dumps(output, default=str, sort_keys=True))
-    except Exception as exc:
-        print("LIVE_NSE_SMOKE_FAILED=" + str(exc), file=sys.stderr)
-        raise
+    result = run(date.fromisoformat(args.date), args.lookback_days)
+    print("LIVE_NSE_SMOKE_RESULT=" + json.dumps(result, default=str, sort_keys=True))
+    if result["status"] != "PASS":
+        print("Live NSE validation did not pass all datasets.", file=sys.stderr)
+        sys.exit(1)
