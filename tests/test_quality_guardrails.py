@@ -11,6 +11,7 @@ TREE = ast.parse(SOURCE)
 FUNCTION_NAMES = {
     "parse_percentage", "audit_mainwatchlist_rows",
     "has_new_weekly_decline_crossing", "should_retry_mainwatchlist_priority",
+    "calculate_mainwatchlist_daily_batch_size",
     "_normalise_daily_log_date",
     "_news_usage_entry", "_news_provider_is_disabled",
     "_record_news_provider_failure", "_get_ai_error_status_code",
@@ -103,10 +104,10 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
-        self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("stock for stock in all_stocks"))
-        self.assertLess(body.index("stock for stock in all_stocks"), body.index("analyze_weekly_stock_change("))
-        self.assertNotIn("select_mainwatchlist_batch(", body)
-        self.assertIn("non-crossing stocks will not receive AI analysis", body)
+        self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("select_mainwatchlist_batch("))
+        self.assertLess(body.index("select_mainwatchlist_batch("), body.index("analyze_weekly_stock_change("))
+        self.assertIn("calculate_mainwatchlist_daily_batch_size(", body)
+        self.assertIn("priority fresh -20%% crossings/retries", body)
         self.assertIn("for archive_stock in all_stocks:", body)
 
     def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
@@ -144,18 +145,27 @@ class MainWatchlistPriorityRetryTests(unittest.TestCase):
         self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-18"))
 
 
-class MainWatchlistNoRoutineAiTests(unittest.TestCase):
-    def test_only_priority_queue_enters_stock_ai_loop(self):
+class MainWatchlistFortnightlyRotationTests(unittest.TestCase):
+    def test_dynamic_daily_quota_covers_universe_within_fourteen_days(self):
+        calculate = NAMESPACE["calculate_mainwatchlist_daily_batch_size"]
+        self.assertEqual(calculate(210, 14), 15)
+        self.assertEqual(calculate(201, 14), 15)
+        self.assertEqual(calculate(250, 14), 18)
+        self.assertEqual(calculate(1, 14), 1)
+        self.assertEqual(calculate(0, 14), 0)
+
+    def test_priority_queue_precedes_dynamic_normal_rotation(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
-        queue = body.index('stocks = [\n        stock for stock in all_stocks')
-        loop = body.index('for stock in stocks:', queue)
-        ai = body.index('analyze_weekly_stock_change(', loop)
-        self.assertLess(queue, loop)
-        self.assertLess(loop, ai)
-        self.assertNotIn('select_mainwatchlist_batch(', body)
-        self.assertIn('non-crossing stocks will not receive AI analysis', body)
+        priority_check = body.index("has_new_weekly_decline_crossing(")
+        rotation = body.index("select_mainwatchlist_batch(")
+        ai_loop = body.index("for stock in stocks:", rotation)
+        ai_call = body.index("analyze_weekly_stock_change(", ai_loop)
+        self.assertLess(priority_check, rotation)
+        self.assertLess(rotation, ai_loop)
+        self.assertLess(ai_loop, ai_call)
+        self.assertIn("max_normal_stocks=normal_batch_size", body)
 
     def test_news_archive_covers_full_universe_without_sentiment_ai(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
