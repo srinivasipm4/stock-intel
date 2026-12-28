@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 from datetime import date, timedelta
@@ -245,7 +246,17 @@ def run(start: date, lookback: int) -> dict:
             "fact_count": len(parsed["facts"]),
             "context_count": len(parsed["contexts"]),
             "percentage_fact_count": sum(bool(fact.get("is_percentage_concept_candidate")) for fact in parsed["facts"]),
-            "grouped_shareholder_fact_count": sum(bool(fact.get("shareholder_group_candidate")) for fact in parsed["facts"]),
+            "grouped_shareholder_fact_count": sum(
+                fact.get("shareholder_group_candidate") != "unclassified" for fact in parsed["facts"]
+            ),
+            "shareholder_group_counts": dict(Counter(
+                fact.get("shareholder_group_candidate", "missing") for fact in parsed["facts"]
+            )),
+            "unclassified_percentage_fact_count": sum(
+                bool(fact.get("is_percentage_concept_candidate"))
+                and fact.get("shareholder_group_candidate") == "unclassified"
+                for fact in parsed["facts"]
+            ),
             "sample_percentage_facts": [
                 {key: fact.get(key) for key in (
                     "concept", "raw_value", "context_ref", "period", "unit_ref",
