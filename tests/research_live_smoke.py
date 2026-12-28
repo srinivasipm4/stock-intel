@@ -9,7 +9,7 @@ import sys
 from research_engine.source_catalog import download_nse_report, download_nse_daily_report
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
-from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
+from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
 
 
@@ -170,15 +170,17 @@ def run(start: date, lookback: int) -> dict:
     except Exception as exc:
         report["errors"]["full_bhavcopy"] = str(exc)[:1500]
 
+    session = None
     try:
-        index = fetch_shareholding_filing_index("RELIANCE", segment="equities")
+        session = make_nse_session()
+        index = fetch_shareholding_filing_index("RELIANCE", segment="equities", session=session)
         latest = index.get("latest")
         if not latest:
             raise RuntimeError("NSE shareholding API returned no RELIANCE XBRL filing")
         expected_isin = str((latest.get("raw_metadata") or {}).get("isin") or "").strip()
         if not expected_isin:
             raise RuntimeError("Latest RELIANCE filing metadata omitted its ISIN")
-        xbrl_payload = download_shareholding_xbrl(latest)
+        xbrl_payload = download_shareholding_xbrl(latest, session=session)
         parsed = extract_shareholding_xbrl(xbrl_payload, {expected_isin})
         if not parsed["identity_valid"] or not parsed["facts"]:
             raise RuntimeError("Downloaded RELIANCE XBRL failed issuer or fact validation")
@@ -195,6 +197,9 @@ def run(start: date, lookback: int) -> dict:
         }
     except Exception as exc:
         report["errors"]["ownership_xbrl"] = str(exc)[:1500]
+    finally:
+        if session is not None:
+            session.close()
 
     report.pop("_udiff_sme_verified", None)
     report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
