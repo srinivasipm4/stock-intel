@@ -10,7 +10,8 @@ SOURCE = Path("stock-intel.py").read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
 FUNCTION_NAMES = {
     "parse_percentage", "audit_mainwatchlist_rows",
-    "has_new_weekly_decline_crossing", "_normalise_daily_log_date",
+    "has_new_weekly_decline_crossing", "should_retry_mainwatchlist_priority",
+    "_normalise_daily_log_date",
     "_news_usage_entry", "_news_provider_is_disabled",
     "_record_news_provider_failure", "_get_ai_error_status_code",
 }
@@ -95,3 +96,46 @@ class AnalysisPromptGuardrailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
+    def test_fresh_crossing_selection_precedes_rotation_and_ai(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("select_mainwatchlist_batch("))
+        self.assertLess(body.index("select_mainwatchlist_batch("), body.index("analyze_weekly_stock_change("))
+        self.assertIn('not is_fresh_priority', body)
+
+    def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertLess(body.index('"ALERT_PENDING"'), body.index("send_telegram_message(message)"))
+        self.assertIn('if crossed_weekly_threshold:', body)
+        self.assertIn('"TELEGRAM_SENT", "ALERT_PENDING"', body)
+
+    def test_mainwatchlist_news_archive_does_not_run_broad_sentiment_ai(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        self.assertNotIn("analyze_news_sentiment(", body)
+        self.assertIn("record_news_article(article)", body)
+
+class MainWatchlistPriorityRetryTests(unittest.TestCase):
+    def test_ai_failure_retries_priority_event_within_seven_days(self):
+        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-24"}
+        self.assertTrue(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-25"))
+
+    def test_analysis_saved_but_alert_not_sent_retries_priority_event(self):
+        prior = {"priority": "PRIORITY", "status": "ANALYSED", "runDate": "2026-12-24"}
+        self.assertTrue(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-26"))
+
+    def test_confirmed_or_uncertain_delivery_is_not_retried(self):
+        for status in ("TELEGRAM_SENT", "ALERT_PENDING"):
+            prior = {"priority": "PRIORITY", "status": status, "runDate": "2026-12-24"}
+            self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-25"))
+
+    def test_priority_retry_expires_after_seven_days(self):
+        prior = {"priority": "PRIORITY", "status": "ERROR", "runDate": "2026-12-10"}
+        self.assertFalse(NAMESPACE["should_retry_mainwatchlist_priority"](prior, "2026-12-18"))

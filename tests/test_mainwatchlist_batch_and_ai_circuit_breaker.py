@@ -51,6 +51,7 @@ class MainWatchlistRotationTests(unittest.TestCase):
         return [{
             "CODE": f"NSE:S{i:03d}", "STOCK": f"Stock {i}",
             "_weekly_change_parsed": -25.0 if i in (0, 1) else -2.0,
+            "_fresh_weekly_crossing": i in (0, 1),
         } for i in range(count)]
 
     def test_priority_stocks_always_selected_and_normal_batch_limited(self):
