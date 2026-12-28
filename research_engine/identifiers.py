@@ -164,13 +164,19 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
             # identity transition for the same symbol.
             official_identities = {row["identity"] for row in official}
             inferred_identities = {row["identity"] for row in inferred}
-            if inferred_identities - official_identities:
+            unverified_identities = inferred_identities - official_identities
+            first_unverified_observation = None
+            if unverified_identities:
+                first_unverified_observation = min(
+                    row["observed_on"] for row in inferred
+                    if row["identity"] in unverified_identities
+                )
                 ambiguous.append({
                     "exchange": exchange, "segment": segment,
                     "symbol_or_code": symbol, "reason": "mixed_official_and_inferred_identities",
-                    "candidate_count": len(inferred_identities - official_identities),
+                    "candidate_count": len(unverified_identities),
+                    "first_unverified_observation": first_unverified_observation,
                 })
-                continue
             unique = {}
             for row in official:
                 key = (row["identity"], row["effective_from"], row["effective_to"])
@@ -186,6 +192,10 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
                 if next_start and end is None and ordered[index + 1]["identity"] != row["identity"]:
                     end = next_start - timedelta(days=1)
                     basis = "official_start_inferred_end"
+                elif (end is None and first_unverified_observation
+                      and first_unverified_observation > row["effective_from"]):
+                    end = first_unverified_observation - timedelta(days=1)
+                    basis = "official_start_inferred_end_due_unverified_transition"
                 else:
                     basis = row["date_basis"] or "official_exchange_effective_dates"
                 if row["effective_to"] and row["effective_to"] < row["effective_from"]:
