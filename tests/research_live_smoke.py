@@ -132,21 +132,33 @@ def run(start: date, lookback: int) -> dict:
         for row in rows:
             if (row["symbol"] in target and row.get("segment") == "SME"
                     and row.get("isin") and row.get("observed_on") == as_of):
-                by_symbol.setdefault(row["symbol"], []).append({
-                    "symbol": row["symbol"], "series": row["series"],
-                    "segment": row["segment"], "isin": row["isin"],
-                    "effective_from": row["effective_from"],
-                    "effective_to": row["effective_to"],
-                    "observed_on": row["observed_on"],
-                })
-        invalid = {symbol: len(by_symbol.get(symbol, []))
-                   for symbol in sorted(target) if len(by_symbol.get(symbol, [])) != 1}
+                # Parallel SM/ST rows with the same exchange instrument ID
+                # and ISIN are series variants, not separate securities.
+                identity = (row["isin"], row.get("scrip_code") or "")
+                bucket = by_symbol.setdefault(row["symbol"], {})
+                if identity not in bucket:
+                    bucket[identity] = {
+                        "symbol": row["symbol"], "scrip_code": row.get("scrip_code"),
+                        "series_variants": [], "segment": row["segment"],
+                        "isin": row["isin"], "effective_from": row["effective_from"],
+                        "effective_to": row["effective_to"], "observed_on": row["observed_on"],
+                    }
+                series = row.get("series")
+                if series and series not in bucket[identity]["series_variants"]:
+                    bucket[identity]["series_variants"].append(series)
+        active_records = {
+            symbol: [dict(record, series_variants=sorted(record["series_variants"]))
+                     for record in identities.values()]
+            for symbol, identities in by_symbol.items()
+        }
+        invalid = {symbol: len(by_symbol.get(symbol, {}))
+                   for symbol in sorted(target) if len(by_symbol.get(symbol, {})) != 1}
         first_row = rows[0] if rows else {}
         report["results"]["security_master"] = {
             "trade_date": master["trade_date"], "rows": len(rows),
             "header_fields": list(first_row.get("raw_fields", {}).keys()),
             "sample_fields": first_row.get("raw_fields", {}),
-            "active_target_security_records": by_symbol,
+            "active_target_security_records": active_records,
             "invalid_identity_counts": invalid,
         }
         if invalid:
