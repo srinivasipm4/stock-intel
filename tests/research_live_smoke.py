@@ -7,12 +7,13 @@ import os
 from datetime import date, timedelta
 import sys
 
-from research_engine.source_catalog import download_nse_report, download_nse_daily_report
+from research_engine.source_catalog import download_nse_report, download_nse_daily_report, download_official_file
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
-from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text, parse_public_csv, parse_public_excel, fetch_data_gov_in_resource
+from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text
+from research_engine.news import parse_rss_atom, parse_public_csv, parse_public_excel, fetch_data_gov_in_resource
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
@@ -211,6 +212,22 @@ def run(start: date, lookback: int) -> dict:
     finally:
         if session is not None:
             session.close()
+
+    try:
+        rss_payload = download_official_file(
+            "https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml",
+            max_bytes=5 * 1024 * 1024,
+        )
+        feed = parse_rss_atom(rss_payload, "NSE Financial Results")
+        report["results"]["nse_rss"] = {
+            "entries": len(feed["entries"]),
+            "bozo": feed["bozo"],
+            "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
+        }
+        if not feed["entries"]:
+            raise RuntimeError("NSE Financial Results RSS returned no parseable entries")
+    except Exception as exc:
+        report["errors"]["nse_rss"] = str(exc)[:1500]
 
     try:
         nav_payload = fetch_public_csv("https://portal.amfiindia.com/spages/NAVAll.txt")
