@@ -223,11 +223,20 @@ def prioritise_main_watchlist_stocks(stocks):
     return priority_stocks + remaining_stocks
 
 
-MAINWATCHLIST_NORMAL_BATCH_SIZE = 25
-# Fourteen calendar days approximates ten trading sessions. Using the
-# last completed date (rather than a month key) makes the rotation continuous
-# across month boundaries and resilient to holidays/missed workflow runs.
+# The normal rotation is sized dynamically so the full MainWatchlist
+# universe is covered in one fourteen-calendar-day cycle.
 MAINWATCHLIST_ROTATION_DAYS = 14
+MAINWATCHLIST_NORMAL_BATCH_SIZE = 25  # Legacy default; daily run uses dynamic sizing.
+
+
+def calculate_mainwatchlist_daily_batch_size(stock_count,
+                                             rotation_days=MAINWATCHLIST_ROTATION_DAYS):
+    """Return the normal daily quota needed to cover the universe in one rotation."""
+    count = max(0, int(stock_count or 0))
+    days = max(1, int(rotation_days or 1))
+    if count == 0:
+        return 0
+    return max(1, (count + days - 1) // days)
 MAINWATCHLIST_COMPLETED_STATUSES = {
     "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "TELEGRAM_SENT"
 }
@@ -3728,10 +3737,10 @@ def run_daily_mainwatchlist_batch():
     logging.info("Starting daily MainWatchlist batch: %s", run_date)
 
     spreadsheet = connect_to_spreadsheet()
-    stocks = prioritise_main_watchlist_stocks(
+    all_stocks = prioritise_main_watchlist_stocks(
         get_main_watchlist_stocks(spreadsheet)
     )
-    daily_news = collect_daily_batch_news(stocks)
+    daily_news = collect_daily_batch_news(all_stocks)
 
     # Reuse existing sheet data. Daily_Batch_Log is the per-stock daily record;
     # News_History archives evidence; Volume_History enriches priority alerts.
@@ -3749,11 +3758,12 @@ def run_daily_mainwatchlist_batch():
         for row in get_daily_batch_progress(run_date, records=progress_records)
     }
 
-    # Check every stock for a fresh weekly -20% crossing before selecting
-    # AI work. Fresh crossings run first; all other stocks remain eligible
-    # for the ordinary 25-stock fortnightly rotation.
+    # Check the weekly threshold across the full universe before any AI call.
+    # Fresh crossings and eligible retries are selected first. The normal
+    # rotation follows, with a dynamic quota that covers the whole universe
+    # within fourteen calendar days.
     fresh_crossing_count = 0
-    for stock in stocks:
+    for stock in all_stocks:
         code = str(stock.get("CODE", "")).strip()
         previous = previous_by_code.get(code, {})
         fresh_crossing = has_new_weekly_decline_crossing(
@@ -3773,24 +3783,65 @@ def run_daily_mainwatchlist_batch():
         if stock["_fresh_weekly_crossing"]:
             fresh_crossing_count += 1
 
-    stocks = select_mainwatchlist_batch(
-        stocks, run_date, progress_records,
-        max_normal_stocks=MAINWATCHLIST_NORMAL_BATCH_SIZE
+    normal_batch_size = calculate_mainwatchlist_daily_batch_size(
+        len(all_stocks), MAINWATCHLIST_ROTATION_DAYS
     )
+    stocks = select_mainwatchlist_batch(
+        all_stocks,
+        run_date,
+        progress_records,
+        max_normal_stocks=normal_batch_size
+    )
+    normal_selected_count = max(0, len(stocks) - fresh_crossing_count)
     logging.info(
-        "MainWatchlist AI queue: fresh -20%% crossings=%s first; "
-        "normal fortnightly stocks=%s (maximum %s).",
+        "MainWatchlist AI queue: priority fresh -20%% crossings/retries=%s first; "
+        "normal daily rotation=%s (dynamic quota=%s; universe=%s; target cycle=%s days).",
         fresh_crossing_count,
-        max(0, len(stocks) - fresh_crossing_count),
-        MAINWATCHLIST_NORMAL_BATCH_SIZE
+        normal_selected_count,
+        normal_batch_size,
+        len(all_stocks),
+        MAINWATCHLIST_ROTATION_DAYS
     )
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
     # News_History is an archive; sentiment inference is not run over the
     # full MainWatchlist news universe in this batch.
 
-    # Archive each selected article once, with all matched MainWatchlist stocks.
+    # Archive matched news for the full MainWatchlist independently of AI.
+    # Only the priority queue below is allowed to invoke stock-specific AI.
     articles_to_archive = {}
+    matched_news_by_code = {}
+    for archive_stock in all_stocks:
+        archive_code = str(archive_stock.get("CODE", "")).strip()
+        archive_name = str(archive_stock.get("STOCK", archive_code)).strip()
+        archive_company = str(archive_stock.get("COMPANY", "")).strip()
+        if not archive_code:
+            continue
+        matched_items = get_daily_stock_news(archive_stock, daily_news)
+        matched_news_by_code[archive_code] = matched_items
+        for article in matched_items:
+            article_url = str(article.get("link", "")).strip()
+            if not article_url.startswith(("https://", "http://")):
+                continue
+            if article_url not in articles_to_archive:
+                articles_to_archive[article_url] = {
+                    **article,
+                    "matched_stock_codes": set(),
+                    "matched_stock_names": set(),
+                    "relevance_score": int(article.get("daily_relevance_score", 0)),
+                    "alert_status": "MATCHED"
+                }
+            else:
+                articles_to_archive[article_url]["relevance_score"] = max(
+                    int(articles_to_archive[article_url].get("relevance_score", 0)),
+                    int(article.get("daily_relevance_score", 0))
+                )
+            articles_to_archive[article_url]["matched_stock_codes"].add(archive_code)
+            if archive_name:
+                articles_to_archive[article_url]["matched_stock_names"].add(archive_name)
+            if archive_company:
+                articles_to_archive[article_url]["matched_stock_names"].add(archive_company)
+
     processed = 0
     skipped = 0
     sent = 0
@@ -3835,59 +3886,23 @@ def run_daily_mainwatchlist_batch():
                 fingerprint = str(today_record.get("newsFingerprint", "")).strip()
                 analysis_saved = True
             else:
-                matched_news = get_daily_stock_news(stock, daily_news)
+                matched_news = matched_news_by_code.get(code, [])
                 fingerprint = create_news_fingerprint(matched_news)
 
-                # Build News_History archive entries while processing every stock.
-                for article in matched_news:
-                    article_url = str(article.get("link", "")).strip()
-                    if not article_url.startswith(("https://", "http://")):
-                        continue
-                    if article_url not in articles_to_archive:
-                        articles_to_archive[article_url] = {
-                            **article,
-                            "matched_stock_codes": set(),
-                            "matched_stock_names": set(),
-                            "relevance_score": int(article.get("daily_relevance_score", 0)),
-                            "alert_status": "MATCHED"
-                        }
-                    else:
-                        articles_to_archive[article_url]["relevance_score"] = max(
-                            int(articles_to_archive[article_url].get("relevance_score", 0)),
-                            int(article.get("daily_relevance_score", 0))
-                        )
-                    articles_to_archive[article_url]["matched_stock_codes"].add(code)
-                    if name:
-                        articles_to_archive[article_url]["matched_stock_names"].add(name)
-                    if company:
-                        articles_to_archive[article_url]["matched_stock_names"].add(company)
-
-                old_fingerprint = str(
-                    previous.get("newsFingerprint", "")
-                ).strip()
-                previous_analysis = str(previous.get("analysis", "")).strip()
-
-                if (
-                    not is_fresh_priority
-                    and fingerprint
-                    and fingerprint == old_fingerprint
-                    and previous_analysis
-                ):
-                    analysis = previous_analysis
-                    status = "UNCHANGED"
-                else:
-                    analysis = clean_stock_analysis_output(
-                        analyze_weekly_stock_change(
-                            name, code, company, aliases,
-                            weekly_change, matched_news,
-                            volume_metrics=calculate_volume_metrics(volume_rows, code),
-                            sector=str(stock.get("Sector", "")).strip(),
-                            daily_change=parse_percentage(stock.get("Change"))
-                        )
+                # This queue contains only fresh -20% crossings or eligible
+                # retries. Always obtain a fresh stock-specific AI assessment.
+                analysis = clean_stock_analysis_output(
+                    analyze_weekly_stock_change(
+                        name, code, company, aliases,
+                        weekly_change, matched_news,
+                        volume_metrics=calculate_volume_metrics(volume_rows, code),
+                        sector=str(stock.get("Sector", "")).strip(),
+                        daily_change=parse_percentage(stock.get("Change"))
                     )
-                    if not analysis or "AI analysis unavailable" in analysis:
-                        raise RuntimeError("AI analysis failed")
-                    status = "ANALYSED" if matched_news else "NO_RELEVANT_NEWS"
+                )
+                if not analysis or "AI analysis unavailable" in analysis:
+                    raise RuntimeError("AI analysis failed")
+                status = "ANALYSED" if matched_news else "NO_RELEVANT_NEWS"
 
                 # Save a dated record for every stock, including those without news.
                 save_daily_batch_progress(
