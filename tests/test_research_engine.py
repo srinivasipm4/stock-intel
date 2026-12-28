@@ -149,7 +149,7 @@ class MarketDataTests(unittest.TestCase):
 
     def test_sme_st_series_is_normalized_and_matched(self):
         csv_payload = (
-            "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,TtlTradgVol\\n"
+            "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,TtlTradgVol\n"
             "2026-12-24,STOCKX,ST,INE000A01001,10,12,9,11,5000"
         )
         rows = parse_bhavcopy_csv(csv_payload, "NSE", "fixture")
