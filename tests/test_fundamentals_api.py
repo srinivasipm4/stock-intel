@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -104,9 +105,10 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             FakeResponse(payload=dalalos_payload()),
             FakeResponse(payload=fincrux_payload()),
         ]
-        with patch.dict(os.environ, {
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
             "DALAL_API_KEY": "test-dalal-key",
             "FINCRUX_API_KEY": "test-fincrux-key",
+            "PROVIDER_LEDGER_PATH": str(Path(temp) / "quota.sqlite3"),
         }, clear=False), patch.object(api_test.requests, "get", side_effect=responses) as get:
             report = api_test.run("ADANIPORTS", "consolidated")
         self.assertEqual(report["status"], "PASS")
@@ -135,9 +137,10 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             FakeResponse(payload=dalal),
             FakeResponse(payload=fincrux),
         ]
-        with patch.dict(os.environ, {
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
             "DALAL_API_KEY": "test-dalal-key",
             "FINCRUX_API_KEY": "test-fincrux-key",
+            "PROVIDER_LEDGER_PATH": str(Path(temp) / "quota.sqlite3"),
         }, clear=False), patch.object(api_test.requests, "get", side_effect=responses):
             report = api_test.run("ADANIPORTS", "consolidated")
         alignment = report["period_alignment"]
@@ -148,6 +151,47 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(alignment["fincrux_annual_shareholding_periods"], ["2026-03-31"])
         self.assertEqual(alignment["fincrux_other_section_periods"]["profit_and_loss"], ["2026-03-31"])
         self.assertEqual(alignment["fincrux_other_section_periods"]["cash_flows"], ["2026-03-31"])
+
+
+    def test_run_reuses_successful_cached_responses_without_new_requests(self):
+        responses = [
+            FakeResponse(payload=dalalos_payload()),
+            FakeResponse(payload=fincrux_payload()),
+        ]
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+            "DALAL_API_KEY": "test-dalal-key",
+            "FINCRUX_API_KEY": "test-fincrux-key",
+            "PROVIDER_LEDGER_PATH": str(Path(temp) / "quota.sqlite3"),
+        }, clear=False):
+            with patch.object(api_test.requests, "get", side_effect=responses) as first_get:
+                first = api_test.run("ADANIPORTS", "consolidated")
+            self.assertEqual(first["status"], "PASS")
+            self.assertEqual(first_get.call_count, 2)
+            with patch.object(api_test.requests, "get") as second_get:
+                second = api_test.run("ADANIPORTS", "consolidated")
+            self.assertEqual(second["status"], "PASS")
+            self.assertEqual(second_get.call_count, 0)
+            self.assertTrue(second["providers"]["dalalos"]["cache_hit"])
+            self.assertTrue(second["providers"]["fincrux"]["cache_hit"])
+
+    def test_governed_request_opens_breaker_after_429_and_does_not_retry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = api_test.ProviderQuotaLedger(Path(temp) / "quota.sqlite3")
+            response = FakeResponse(status_code=429)
+            with patch.object(api_test.requests, "get", return_value=response) as get:
+                first = api_test._governed_request(
+                    ledger, "fincrux", "https://api.fincrux.org/api/financials/ABC",
+                    endpoint="/api/financials/ABC", cache_params={"basis": "consolidated"},
+                )
+                second = api_test._governed_request(
+                    ledger, "fincrux", "https://api.fincrux.org/api/financials/ABC",
+                    endpoint="/api/financials/ABC", cache_params={"basis": "consolidated"},
+                )
+            self.assertEqual(first[0], 429)
+            self.assertEqual(first[2]["error_category"], "RATE_LIMITED_NO_RETRY")
+            self.assertEqual(second[2]["status"], "SKIPPED_CIRCUIT_OPEN")
+            self.assertEqual(get.call_count, 1)
+            self.assertTrue(response.closed)
 
     def test_http_429_is_recorded_without_retry(self):
         response = FakeResponse(status_code=429)
