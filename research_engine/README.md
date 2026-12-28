@@ -85,3 +85,14 @@ BSE EOD file parsing is available for a manually downloaded official file.
 Automated BSE downloads remain disabled until data-use terms or a licence are
 confirmed. NSE UDiFF rows are used for SME EOD coverage when a separate SME
 report is not published or discoverable for the requested session.
+
+
+For shareholding XBRL, the NSE filing index links each filing to an NSE symbol
+and ISIN, while the XBRL instance may use a BSE scrip code as its entity
+identifier (for example, RELIANCE uses BSE code 500325). Production identity
+validation therefore requires an exact ISIN-to-BSE-scrip-code crosswalk.
+The `bse_security_master.py` parser accepts a manually downloaded
+`BSE_EQ_SCRIP_DDMMYYYY.csv` / documented Scrip Master file and joins it to
+NSE MII records by ISIN only. Duplicate mappings are quarantined. BSE
+automation remains disabled; the RELIANCE live-smoke fixture is separately
+cross-checked against an official NSE archive filing.
