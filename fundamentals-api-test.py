@@ -31,6 +31,12 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
     text = str(value).strip()
     if not text:
         return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ].+", text):
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
+        except ValueError:
+            return None
     match = re.fullmatch(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", text)
     if match:
         try:
@@ -54,6 +60,12 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
             return parsed.strftime("%Y-%m")
         except ValueError:
             return None
+    for fmt in ("%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y"):
+        try:
+            from datetime import datetime
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
     match = re.fullmatch(r"(?:Q([1-4])\s*[- ]?\s*(?:FY)?\s*(\d{2,4})|(\d{4})\s*[-/]?\s*Q([1-4]))", text, re.I)
     if match:
         if match.group(1):
