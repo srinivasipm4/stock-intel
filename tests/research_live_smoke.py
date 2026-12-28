@@ -25,6 +25,9 @@ from research_engine.news import (
     parse_rss_atom, fetch_bse_announcements_rss, fetch_bse_notices_rss,
     fetch_google_news_rss,
 )
+from research_engine.pdf_extract import (
+    download_public_pdf, locate_statement_pages, extract_selected_pages,
+)
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
