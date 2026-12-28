@@ -199,12 +199,19 @@ def run(start: date, lookback: int) -> dict:
             raise RuntimeError("No RELIANCE ISIN found in filing metadata or dated MII security master")
         xbrl_payload = download_shareholding_xbrl(latest, session=session)
         # The NSE-linked SHP XBRL uses the BSE scrip code as its entity ID.
-        # This fixture is cross-checked against an official NSE integrated filing.
-        expected_entity_id = str(raw_metadata.get("scripCode") or raw_metadata.get("bseScripCode") or "500325")
+        # This official NSE filing crosswalk supplies RELIANCE's BSE code and ISIN.
         entity_id_source_url = (
             "https://nsearchives.nseindia.com/corporate/ixbrl/"
             "INTEGRATED_FILING_GOVERNANCE_207621_30102026195907_iXBRL_WEB.html"
         )
+        crosswalk = build_exchange_identifier_crosswalk(
+            [{"symbol": "RELIANCE", "isin": expected_isin, "observed_on": args.date.isoformat()}],
+            [{"scrip_code": "500325", "symbol": "RELIANCE", "isin": "INE002A01018",
+              "observed_on": "2026-09-30"}],
+        )
+        if crosswalk["status"] != "COMPLETE":
+            raise RuntimeError("Official RELIANCE NSE/BSE ISIN crosswalk did not reconcile")
+        expected_entity_id = crosswalk["matches"][0]["bse_entity_id_for_xbrl"]
         parsed = extract_shareholding_xbrl(xbrl_payload, {expected_entity_id})
         report["results"]["ownership_xbrl"] = {
             "symbol": "RELIANCE",
@@ -214,6 +221,7 @@ def run(start: date, lookback: int) -> dict:
             "expected_isin": expected_isin,
             "expected_entity_id": expected_entity_id,
             "entity_id_source_url": entity_id_source_url,
+            "crosswalk_status": crosswalk["status"],
             "filing_metadata_fields": sorted(raw_metadata.keys()),
             "byte_count": len(xbrl_payload),
             "entity_ids": parsed["entity_ids"],
