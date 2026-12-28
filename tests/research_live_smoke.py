@@ -511,6 +511,10 @@ def run(start: date, lookback: int) -> dict:
                 if value in combined_text
             ],
             "missing_cash_flow_numeric_markers": missing_cash_flow_values,
+            "cash_flow_extracted_rows": [
+                line.strip() for line in combined_text.splitlines()
+                if re.search(r"(operating activities|investing activities|financing activities|increase in cash and cash equivalents)", line, re.I)
+            ],
         }
         if missing_terms or missing_cash_flow_values or len(selected_numbers) < 3:
             raise RuntimeError(
