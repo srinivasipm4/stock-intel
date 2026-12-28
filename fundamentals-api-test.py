@@ -266,17 +266,30 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
         report["providers"]["fincrux"]["http_status"] = status
 
     dalal_periods = set(report["providers"]["dalalos"].get("period_ends", []))
-    fincrux_periods: set[str] = set()
     fincrux_period_sections = report["providers"]["fincrux"].get("section_periods", {})
-    for values in fincrux_period_sections.values():
-        fincrux_periods.update(values)
+    # Do not mix annual shareholding snapshots into quarterly financial-period
+    # alignment. Keep annual ownership periods visible as a separate series.
+    quarterly_section_names = (
+        "quarterly_results", "profit_and_loss", "balance_sheet",
+        "cash_flows", "ratios", "shareholding_quarterly",
+    )
+    fincrux_quarterly_periods: set[str] = set()
+    for section_name in quarterly_section_names:
+        fincrux_quarterly_periods.update(
+            fincrux_period_sections.get(section_name, [])
+        )
+    fincrux_annual_shareholding_periods = set(
+        fincrux_period_sections.get("shareholding_yearly", [])
+    )
     report["period_alignment"] = {
+        "period_basis": "quarterly_financial_and_quarterly_shareholding_only",
         "dalalos_periods": sorted(dalal_periods),
-        "fincrux_periods": sorted(fincrux_periods),
-        "overlap": sorted(dalal_periods & fincrux_periods),
-        "dalalos_only": sorted(dalal_periods - fincrux_periods),
-        "fincrux_only": sorted(fincrux_periods - dalal_periods),
-        "note": "Period alignment only. Numeric values are not compared until field names, units, and reporting bases are independently mapped.",
+        "fincrux_quarterly_periods": sorted(fincrux_quarterly_periods),
+        "fincrux_annual_shareholding_periods": sorted(fincrux_annual_shareholding_periods),
+        "overlap": sorted(dalal_periods & fincrux_quarterly_periods),
+        "dalalos_only": sorted(dalal_periods - fincrux_quarterly_periods),
+        "fincrux_only": sorted(fincrux_quarterly_periods - dalal_periods),
+        "note": "Quarterly periods only; annual shareholding dates are reported separately. Numeric values are not compared until exact line items, units, currency, and reporting bases are independently mapped.",
     }
 
     statuses = [item.get("status") for item in report["providers"].values()]
