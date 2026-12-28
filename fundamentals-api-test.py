@@ -489,7 +489,12 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
     periods_ok = bool(period_ends)
-    stale_value = payload.get("stale") if payload.get("stale") is not None else freshness.get("stale")
+    # Fail conservatively if either authoritative envelope or detailed
+    # freshness metadata explicitly flags stale data.
+    stale_values = (payload.get("stale"), freshness.get("stale"))
+    stale_value = True if True in stale_values else (
+        False if False in stale_values else None
+    )
     cache_age = payload.get("data_age_seconds")
     if isinstance(cache_age, bool) or not isinstance(cache_age, (int, float)):
         cache_age = None
