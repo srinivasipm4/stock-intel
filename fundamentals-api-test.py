@@ -24,44 +24,93 @@ TIMEOUT_SECONDS = 25
 USER_AGENT = "StockIntel-Isolated-Fundamentals-Test/1.0"
 
 
-def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> dict:
-    """Extract period fields and expose schema keys without financial values.
+def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -> str | None:
+    """Return a stable period label for common date, quarter and FY formats."""
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    match = re.fullmatch(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", text)
+    if match:
+        try:
+            return date(int(match.group(1)), int(match.group(2)), int(match.group(3))).isoformat()
+        except ValueError:
+            return None
+    match = re.fullmatch(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", text)
+    if match:
+        try:
+            return date(int(match.group(3)), int(match.group(2)), int(match.group(1))).isoformat()
+        except ValueError:
+            return None
+    match = re.fullmatch(r"(\d{4})[-/](0?[1-9]|1[0-2])", text)
+    if match:
+        return f"{int(match.group(1)):04d}-{int(match.group(2)):02d}"
+    match = re.fullmatch(r"([A-Za-z]{3,9})[ -]+(\d{4})", text)
+    if match:
+        try:
+            from datetime import datetime
+            parsed = datetime.strptime(match.group(1)[:3].title() + " " + match.group(2), "%b %Y")
+            return parsed.strftime("%Y-%m")
+        except ValueError:
+            return None
+    match = re.fullmatch(r"(?:Q([1-4])\s*[- ]?\s*(?:FY)?\s*(\d{2,4})|(\d{4})\s*[-/]?\s*Q([1-4]))", text, re.I)
+    if match:
+        if match.group(1):
+            year = int(match.group(2))
+            year = year + 2000 if year < 100 else year
+            return f"{year:04d}-Q{match.group(1)}"
+        return f"{int(match.group(3)):04d}-Q{match.group(4)}"
+    match = re.fullmatch(r"FY\s*[- ]?\s*(\d{2,4})", text, re.I)
+    if match:
+        if exclude_fiscal_year_labels:
+            return None
+        year = int(match.group(1))
+        year = year + 2000 if year < 100 else year
+        return f"FY{year:04d}"
+    return None
 
-    Quarterly sections can contain a separate FY label alongside a true
-    quarter-end date. In that context, FY labels describe the fiscal year,
-    not an additional reporting period, and must not enter quarterly alignment.
-    """
-    if not isinstance(rows, list):
-        return {"periods": [], "row_field_names": [], "period_field_names": []}
+
+def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> dict:
+    """Extract reporting periods recursively, including nested arrays/objects."""
     found: list[str] = []
     row_fields: set[str] = set()
     period_fields: set[str] = set()
-    date_keys = ("period_end", "period_end_date", "end_date", "as_of",
-                 "report_date", "reporting_date", "date", "quarter_end",
-                 "financial_year_end", "period", "quarter", "year")
-    date_pattern = re.compile(r"^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{4}|(?:Q[1-4]|FY)\s*[- ]?\d{2,4})$", re.I)
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        row_fields.update(str(key) for key in row)
-        candidates = [(key, row.get(key)) for key in date_keys if key in row]
-        # Some providers use a provider-specific date-column name. Accept it
-        # only when its value is recognisably a date/quarter label.
-        for key, value in row.items():
-            if key not in date_keys and any(token in str(key).lower() for token in ("period", "date", "quarter", "year")):
-                candidates.append((key, value))
-        for key, value in candidates:
-            if isinstance(value, (str, int, float)) and date_pattern.match(str(value).strip()):
-                text = str(value).strip()
-                is_fiscal_year_label = bool(re.match(r"^FY\s*[- ]?\d{2,4}$", text, re.I))
-                if exclude_fiscal_year_labels and is_fiscal_year_label:
-                    continue
-                period_fields.add(str(key))
-                if text not in found:
-                    found.append(text)
-    return {"periods": found[:12], "row_field_names": sorted(row_fields)[:80],
-            "period_field_names": sorted(period_fields)}
+    date_key_tokens = ("period", "date", "quarter", "year", "as_of")
+    visited = 0
 
+    def walk(node: Any, depth: int = 0) -> None:
+        nonlocal visited
+        if depth > 12 or visited > 10000:
+            return
+        if isinstance(node, list):
+            for child in node:
+                walk(child, depth + 1)
+            return
+        if not isinstance(node, dict):
+            return
+        visited += 1
+        for key, value in node.items():
+            key_text = str(key)
+            row_fields.add(key_text)
+            if any(token in key_text.lower() for token in date_key_tokens):
+                normalised = _normalise_period(
+                    value, exclude_fiscal_year_labels=exclude_fiscal_year_labels
+                )
+                if normalised:
+                    period_fields.add(key_text)
+                    if normalised not in found:
+                        found.append(normalised)
+            if isinstance(value, (dict, list)):
+                walk(value, depth + 1)
+
+    walk(rows)
+    return {
+        "periods": found[:24],
+        "row_field_names": sorted(row_fields)[:120],
+        "period_field_names": sorted(period_fields),
+        "objects_visited": visited,
+    }
 
 
 def _shape_metadata(value: Any, *, max_depth: int = 3) -> dict:
