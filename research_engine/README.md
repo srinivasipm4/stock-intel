@@ -82,10 +82,14 @@ master. If NSE returns HTTP 403 from a hosted runner, rerun the live smoke from
 an approved network such as the project's OCI VM; do not bypass exchange
 access controls or mark the parser live-verified.
 
-BSE EOD file parsing is available for a manually downloaded official file.
-Automated BSE downloads remain disabled until data-use terms or a licence are
-confirmed. NSE UDiFF rows are used for SME EOD coverage when a separate SME
-report is not published or discoverable for the requested session.
+BSE EOD file parsing is available for a manually obtained official file.
+Automated BSE EOD ingestion remains disabled under the project's no-paid-data
+constraint: BSE's published domestic tariff sheet lists an annual individual-
+use fee for the EOD Bhavcopy product. Do not substitute private member-portal
+access or bypass exchange access controls. Manual imports are allowed only
+when the operator has obtained the file through a permitted route. NSE UDiFF
+rows are used for SME EOD coverage when a separate SME report is not published
+or discoverable for the requested session.
 
 
 For shareholding XBRL, the NSE filing index links each filing to an NSE symbol
