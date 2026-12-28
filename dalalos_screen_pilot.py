@@ -151,6 +151,7 @@ def run(
     watchlist_records: list[dict[str, Any]],
     *,
     max_rows: int = DEFAULT_MAX_ROWS,
+    page_size: int = MAX_PAGE_SIZE,
     priority: bool | None = None,
     ledger_path: str | Path | None = None,
 ) -> dict:
@@ -158,6 +159,8 @@ def run(
         raise ValueError("A non-empty DalalOS screen query is required")
     if not 1 <= int(max_rows) <= 500:
         raise ValueError("max_rows must be between 1 and 500")
+    if not 1 <= int(page_size) <= MAX_PAGE_SIZE:
+        raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
     symbols, isins = _normalise_watchlist(watchlist_records)
     if not symbols and not isins:
         raise ValueError("watchlist_records must contain at least one symbol or ISIN")
@@ -176,10 +179,10 @@ def run(
     snapshot_id: int | None = None
     total_matches = None
     offset = 0
-    max_pages = math.ceil(max_rows / MAX_PAGE_SIZE)
+    max_pages = math.ceil(max_rows / page_size)
 
     for _ in range(max_pages):
-        limit = min(MAX_PAGE_SIZE, max_rows - len(rows))
+        limit = min(page_size, max_rows - len(rows))
         body = {
             "query": query.strip(),
             "dialect": "dalalos",
