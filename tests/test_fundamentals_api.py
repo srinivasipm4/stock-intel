@@ -159,6 +159,14 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         payload["freshness"] = {
             "stale": True,
             "reason_text": "A newer filing is due but not yet available.",
+            "reason_codes": ["newer_filing_due"],
+            "period": {
+                "as_of": "2026-09-30",
+                "label": "Q2 FY27",
+                "filed_at": "2026-10-30T21:32:55+05:30",
+            },
+            "source_check": {"status": "recent"},
+            "newer_filing": {"period_end": "2026-12-31"},
         }
         result = api_test.validate_dalalos_payload(payload, "ADANIPORTS")
         self.assertEqual(result["freshness_status"], "STALE")
@@ -168,6 +176,11 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             result["freshness_reason"],
             "A newer filing is due but not yet available.",
         )
+        self.assertEqual(result["freshness_reason_codes"], ["newer_filing_due"])
+        self.assertEqual(result["freshness_period_label"], "Q2 FY27")
+        self.assertEqual(result["freshness_filed_at"], "2026-10-30T21:32:55+05:30")
+        self.assertEqual(result["source_check_status"], "recent")
+        self.assertTrue(result["newer_filing_present"])
 
     def test_fincrux_rejects_empty_financial_sections(self):
         payload = fincrux_payload()
