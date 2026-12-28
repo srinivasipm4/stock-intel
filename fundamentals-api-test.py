@@ -256,13 +256,16 @@ def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> 
 def _matrix_metric_records(value: Any, *, exclude_fiscal_year_labels: bool = False) -> list[dict]:
     """Extract metric/period/value triples from common financial matrix layouts."""
     records: list[dict] = []
-    seen: set[tuple[str, str, float]] = set()
+    seen: set[tuple[str, str, int | float]] = set()
 
-    def number(cell: Any) -> float | None:
+    def number(cell: Any) -> int | float | None:
+        from decimal import Decimal, InvalidOperation
         if isinstance(cell, bool) or cell is None:
             return None
-        if isinstance(cell, (int, float)):
-            return float(cell)
+        if isinstance(cell, int):
+            return cell
+        if isinstance(cell, float):
+            return cell if cell == cell and abs(cell) != float("inf") else None
         if not isinstance(cell, str):
             return None
         text = cell.strip().replace(",", "").replace("₹", "").replace("Rs.", "").replace("Rs", "")
@@ -271,9 +274,13 @@ def _matrix_metric_records(value: Any, *, exclude_fiscal_year_labels: bool = Fal
         negative = text.startswith("(") and text.endswith(")")
         text = text.strip("() ").replace(" ", "")
         try:
-            result = float(text)
-            return -result if negative else result
-        except ValueError:
+            result = Decimal(text)
+            if not result.is_finite():
+                return None
+            if negative:
+                result = -result
+            return int(result) if result == result.to_integral_value() else float(result)
+        except (InvalidOperation, ValueError):
             return None
 
     def consume(header: list[Any], data_rows: list[Any], path: str) -> None:
@@ -694,6 +701,215 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "data_currency": data.get("currency") or payload.get("currency"),
         "data_unit": data.get("unit") or data.get("units") or payload.get("unit") or payload.get("units"),
         "data_scale": data.get("scale") or data.get("unit_scale") or payload.get("scale"),
+    }
+
+
+def _fincrux_unit_metadata(data: dict, payload: dict) -> dict:
+    """Resolve only explicitly declared currency/scale metadata; never infer."""
+    raw_unit = (
+        data.get("unit") or data.get("units") or data.get("value_unit")
+        or payload.get("unit") or payload.get("units")
+    )
+    raw_scale = data.get("scale") or data.get("unit_scale") or payload.get("scale")
+    raw_currency = data.get("currency") or payload.get("currency")
+    unit_text = str(raw_unit or "").strip().lower().replace("₹", "inr")
+    currency = str(raw_currency or "").strip().upper() or None
+    if currency is None and unit_text:
+        if "inr" in unit_text or "rupee" in unit_text:
+            currency = "INR"
+    multiplier = None
+    scale_label = None
+    if isinstance(raw_scale, (int, float)) and not isinstance(raw_scale, bool):
+        if raw_scale > 0:
+            multiplier = float(raw_scale)
+            scale_label = f"explicit_multiplier_{raw_scale:g}"
+    elif raw_scale:
+        scale_text = str(raw_scale).strip().lower()
+        scale_map = {
+            "rupee": 1, "rupees": 1, "inr": 1, "unit": 1, "units": 1,
+            "lakh": 100_000, "lakhs": 100_000, "inr lakh": 100_000,
+            "crore": 10_000_000, "crores": 10_000_000, "cr": 10_000_000,
+            "inr crore": 10_000_000, "inr cr": 10_000_000,
+            "million": 1_000_000, "inr million": 1_000_000,
+            "billion": 1_000_000_000, "inr billion": 1_000_000_000,
+        }
+        if scale_text in scale_map:
+            multiplier = scale_map[scale_text]
+            scale_label = scale_text
+    if multiplier is None and unit_text:
+        scale_patterns = (
+            (("crore", "crores", "inr cr", "cr."), 10_000_000, "INR_CRORE"),
+            (("lakh", "lakhs"), 100_000, "INR_LAKH"),
+            (("million",), 1_000_000, "INR_MILLION"),
+            (("billion",), 1_000_000_000, "INR_BILLION"),
+        )
+        for tokens, factor, label in scale_patterns:
+            if any(token in unit_text for token in tokens):
+                multiplier = factor
+                scale_label = label
+                break
+        if multiplier is None and unit_text in {"inr", "rupee", "rupees", "inr rupees"}:
+            multiplier = 1
+            scale_label = "INR"
+    return {
+        "raw_unit": raw_unit,
+        "raw_scale": raw_scale,
+        "currency": currency,
+        "to_inr_multiplier": multiplier if currency in (None, "INR") else None,
+        "scale_label": scale_label,
+        "status": (
+            "RESOLVED" if multiplier is not None and currency in (None, "INR")
+            else "UNKNOWN_OR_UNSUPPORTED"
+        ),
+    }
+
+
+def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict:
+    """Reconcile only exact-period, explicitly-scaled, defensibly mapped figures.
+
+    The function deliberately refuses to treat annual P&L or cash-flow values
+    as discrete quarterly flows, and does not equate total liabilities with
+    liabilities-plus-equity presentations.
+    """
+    unit = fincrux_report.get("unit_metadata") or {"status": "UNKNOWN_OR_UNSUPPORTED"}
+    dalal_periods = {
+        row.get("period_end"): row
+        for row in dalal_report.get("period_values", [])
+        if isinstance(row, dict) and row.get("period_end")
+    }
+    fincrux_sections = fincrux_report.get("section_matrix_metric_records") or {}
+    quarterly_records = fincrux_sections.get("quarterly_results", [])
+    balance_records = fincrux_sections.get("balance_sheet", [])
+    results: list[dict] = []
+
+    # These mappings are limited to labels whose economic meaning is reasonably
+    # clear; every result retains its mapping caveat.
+    metric_specs = {
+        "sales": {
+            "labels": {"sales", "revenue", "revenue from operations"},
+            "dalal_section": "income", "dalal_field": "revenue_from_operations",
+            "section": "quarterly_results", "definition_status": "MAPPED_REVENUE_FROM_OPERATIONS",
+        },
+        "expenses": {
+            "labels": {"expenses", "total expenses"},
+            "dalal_section": "income", "dalal_field": "total_expenses",
+            "section": "quarterly_results", "definition_status": "REVIEW_LINE_ITEM_DEFINITION",
+        },
+        "profit_before_tax": {
+            "labels": {"profit before tax", "profit before taxation", "pbt"},
+            "dalal_section": "income", "dalal_field": "pretax_income",
+            "section": "quarterly_results", "definition_status": "MAPPED_PBT_BEFORE_ASSOCIATES",
+        },
+        "net_profit": {
+            "labels": {"net profit", "net profit after tax", "profit after tax"},
+            "dalal_section": "income", "dalal_field": "net_income",
+            "section": "quarterly_results", "definition_status": "REVIEW_GROUP_AND_NCI_ATTRIBUTION",
+        },
+        "total_assets": {
+            "labels": {"total assets"},
+            "dalal_section": "balance_sheet", "dalal_field": "total_assets",
+            "section": "balance_sheet", "definition_status": "MAPPED_TOTAL_ASSETS",
+        },
+    }
+    for metric_name, spec in metric_specs.items():
+        records = quarterly_records if spec["section"] == "quarterly_results" else balance_records
+        candidates = [
+            row for row in records
+            if str(row.get("metric", "")).strip().casefold() in spec["labels"]
+        ]
+        if not candidates:
+            results.append({
+                "metric": metric_name,
+                "status": "METRIC_NOT_FOUND",
+                "fincrux_section": spec["section"],
+            })
+            continue
+        for row in candidates:
+            period = row.get("period")
+            dalal = dalal_periods.get(period)
+            if not dalal:
+                results.append({
+                    "metric": metric_name, "period": period,
+                    "fincrux_value": row.get("value"), "status": "NO_COMMON_PERIOD",
+                    "fincrux_section": spec["section"],
+                })
+                continue
+            dalal_block = dalal.get(spec["dalal_section"])
+            dalal_block = dalal_block if isinstance(dalal_block, dict) else {}
+            dalal_value = dalal_block.get(spec["dalal_field"])
+            if isinstance(dalal_value, bool) or not isinstance(dalal_value, (int, float)):
+                results.append({
+                    "metric": metric_name, "period": period,
+                    "fincrux_value": row.get("value"), "dalalos_value": dalal_value,
+                    "status": "DALALOS_VALUE_UNAVAILABLE",
+                    "fincrux_section": spec["section"],
+                })
+                continue
+            if unit.get("status") != "RESOLVED":
+                results.append({
+                    "metric": metric_name, "period": period,
+                    "fincrux_value": row.get("value"), "dalalos_value": dalal_value,
+                    "status": "NOT_COMPARABLE_UNIT_UNKNOWN",
+                    "unit_metadata": unit,
+                    "fincrux_section": spec["section"],
+                })
+                continue
+            fincrux_inr = row["value"] * unit["to_inr_multiplier"]
+            difference = fincrux_inr - dalal_value
+            percent_difference = (
+                (difference / dalal_value) * 100 if dalal_value != 0
+                else None
+            )
+            status = "NUMERIC_EQUAL" if difference == 0 else "NUMERIC_DIFFERENCE_REVIEW"
+            if spec["definition_status"] != "MAPPED_REVENUE_FROM_OPERATIONS" and spec["definition_status"] != "MAPPED_PBT_BEFORE_ASSOCIATES" and spec["definition_status"] != "MAPPED_TOTAL_ASSETS":
+                status = "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE"
+            results.append({
+                "metric": metric_name,
+                "period": period,
+                "fincrux_value_raw": row.get("value"),
+                "fincrux_raw_unit": unit,
+                "fincrux_value_in_inr": fincrux_inr,
+                "dalalos_value_in_inr": dalal_value,
+                "difference_in_inr": difference,
+                "percent_difference_vs_dalalos": percent_difference,
+                "status": status,
+                "definition_status": spec["definition_status"],
+                "fincrux_section": spec["section"],
+            })
+
+    # Do not manufacture comparisons for lines whose definitions/cadence are
+    # not equivalent to the available DalalOS quarterly endpoint.
+    skipped = [
+        {
+            "metric": "total_liabilities",
+            "status": "NOT_COMPARABLE_DEFINITION",
+            "reason": "Fincrux rendered Total Liabilities appears to include equity (it reconciles to Total Assets); DalalOS total_liabilities is a liabilities-only field. No direct match is safe without API definitions.",
+        },
+        {
+            "metric": "cash_flows",
+            "status": "NOT_AVAILABLE_IN_DALALOS_QUARTERLY_RESPONSE",
+            "reason": "DalalOS documents no quarterly cash-flow figures in the quarterly endpoint; Fincrux cash-flow section is reported separately and must not be aligned to a same-date quarterly flow without cadence/basis proof.",
+        },
+        {
+            "metric": "profit_and_loss_section",
+            "status": "CADENCE_NOT_CONFIRMED",
+            "reason": "Fincrux profit_and_loss may be annual while DalalOS periods requested here are quarterly; coincident March period-end does not prove comparable flow duration.",
+        },
+    ]
+    comparable = [row for row in results if row.get("status") in {
+        "NUMERIC_EQUAL", "NUMERIC_DIFFERENCE_REVIEW",
+        "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
+    }]
+    return {
+        "unit_metadata": unit,
+        "comparison_count": len(comparable),
+        "comparisons": results,
+        "non_comparable_metrics": skipped,
+        "overall_status": (
+            "COMPARISONS_AVAILABLE" if comparable
+            else "NO_SAFE_NUMERIC_COMPARISONS"
+        ),
+        "policy": "No implicit scale assumptions, no quarterly/annual flow alignment, no liability/equity conflation, no tolerance-based PASS; differences remain review items.",
     }
 
 def _request_json(provider: str, url: str, *, headers: dict | None = None,
