@@ -769,12 +769,13 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[0]["observed_on"], date(2026, 12, 28))
 
     def test_mii_epoch_listing_and_removal_dates_are_parsed_without_dateutil_guessing(self):
-        payload = (
-            "FinInstrmId|TckrSymb|SctySrs|ISIN|ListgDt|RmvlDt|DelFlg|SctyStsNrmlMkt|ElgbltyNrmlMkt\\n"
-            "12345|GGBL|SM|INE0R8C01018|1767225600|0|N|6|1\\n"
-            "12346|OLD|EQ|INE000A01001|1704067200|1798761600|Y|0|0"
-        ).encode()
+        payload = "\\n".join([
+            "FinInstrmId|TckrSymb|SctySrs|ISIN|ListgDt|RmvlDt|DelFlg|SctyStsNrmlMkt|ElgbltyNrmlMkt",
+            "12345|GGBL|SM|INE0R8C01018|1767225600|0|N|6|1",
+            "12346|OLD|EQ|INE000A01001|1704067200|1798761600|Y|0|0",
+        ]).encode()
         parsed = parse_security_master_csv(payload, "NSE", date(2026, 12, 28))
+        self.assertEqual(len(parsed), 2)
         self.assertEqual(parsed[0]["effective_from"], date(2026, 1, 1))
         self.assertIsNone(parsed[0]["effective_to"])
         self.assertFalse(parsed[0]["is_deleted"])
