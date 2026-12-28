@@ -9,7 +9,13 @@ This pilot is separate from production monitoring. It does not write to Google S
 3. The workflow reads repository secrets `DALAL_API_KEY` and `FINCRUX_API_KEY`. Do not put either key in workflow inputs, code, logs, or artifacts.
 4. Download the `fundamentals-api-validation-report` artifact.
 
-The workflow is manual-only. It makes at most one request to each provider per run and never retries HTTP 429. Fincrux documents a Hobby limit of five requests per day; avoid rerunning after a quota response.
+The workflow is manual-only. It makes at most one request to each provider per run and never retries HTTP 429.
+
+Published free-tier limits:
+- DalalOS Free: 50 REST credits per month; most routes cost one credit per call.
+- Fincrux Hobby: five API requests per day.
+
+These limits are not sufficient for a daily 190–250-stock fundamentals sweep. Keep both providers as isolated spot-check/fallback sources only; do not add per-stock calls to the MainWatchlist rotation. The current workflow validates one symbol and must not be looped over the universe. Avoid rerunning after a quota response.
 
 ## Endpoints used
 
