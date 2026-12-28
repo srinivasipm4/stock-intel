@@ -247,7 +247,7 @@ class PDFExtractionTests(unittest.TestCase):
             extracted = extract_selected_pages(str(path), located["matches"]["consolidated_profit_and_loss"])
             self.assertIn(2, located["matches"]["consolidated_profit_and_loss"])
             self.assertEqual(extracted["count"], 1)
-            self.assertIn("Revenue 1000", extracted["pages"][0]["text"])
+            self.assertIn("Revenue from operations 1000", extracted["pages"][0]["text"])
 
     def test_selected_pdf_pages_reject_out_of_bounds(self):
         import tempfile
@@ -1841,6 +1841,7 @@ class PdfExtractionTests(unittest.TestCase):
                 elif index == 4:
                     c.drawString(60, 760, "CONSOLIDATED BALANCE SHEET")
                     c.drawString(60, 720, "Total assets                             5,000.00")
+                    c.drawString(60, 700, "Total equity and liabilities              5,000.00")
                 elif index == 5:
                     c.drawString(60, 760, "CONSOLIDATED CASH FLOW STATEMENT")
                     c.drawString(60, 720, "Net cash from operating activities         250.00")
