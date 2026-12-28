@@ -4,7 +4,7 @@ from datetime import timezone, date
 
 from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity, build_effective_security_history)
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
-from research_engine.ownership import extract_shareholding_xbrl
+from research_engine.ownership import extract_shareholding_xbrl, shareholder_group
 from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii_dii_activity
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
@@ -430,6 +430,23 @@ class WorkbookAuditTests(unittest.TestCase):
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_shareholder_group_candidates_cover_bse_taxonomy_members(self):
+        self.assertEqual(
+            shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                              [{"member": "in-bse-shp:OtherIndianShareholdersMember"}]),
+            "other_indian_shareholders_candidate",
+        )
+        self.assertEqual(
+            shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                              [{"member": "in-bse-shp:PromoterAndPromoterGroupMember"}]),
+            "promoter_promoter_group",
+        )
+        self.assertEqual(
+            shareholder_group("ShareholdingAsAPercentageOfTotalNumberOfShares",
+                              [{"member": "in-bse-shp:ForeignPortfolioInvestorMember"}]),
+            "foreign_institutional",
+        )
+
     SAMPLE = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
 <context id="q"><entity><identifier scheme="test">INE12345</identifier></entity><period><instant>2026-09-30</instant></period><scenario><explicitMember dimension="HolderAxis">PromoterAndPromoterGroup</explicitMember></scenario></context>
 <unit id="pure"><measure>pure</measure></unit>
