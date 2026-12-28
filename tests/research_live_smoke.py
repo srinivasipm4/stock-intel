@@ -517,7 +517,7 @@ def run(start: date, lookback: int) -> dict:
             key for key, expected in expected_cash_flow_values.items()
             if cash_flow_line_items["items"].get(key, {}).get("current_value") != expected
         ]
-        cash_flow_unit_found = bool(re.search(r"\\bin crore\\b", cash_flow_page_text, re.I))
+        cash_flow_unit_found = bool(re.search(r"\bin crore\b", cash_flow_page_text, re.I))
         report["results"]["pdf_financial_statement"] = {
             "source_url": downloaded["url"],
             "byte_count": downloaded["byte_count"],
