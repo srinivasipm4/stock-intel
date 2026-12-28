@@ -99,46 +99,232 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
 
 
 def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> dict:
-    """Extract reporting periods recursively, including nested arrays/objects."""
+    """Extract periods from records, nested arrays, and row/column matrices.
+
+    Fincrux publishes financial sections as arrays. Their rendered statement
+    tables place reporting periods in column headers and line items in rows;
+    the API schema does not fully specify the inner array layout. This parser
+    therefore recognizes explicit header/row containers and two-dimensional
+    row-major or date-first matrices, while retaining nested record support.
+    """
     found: list[str] = []
     row_fields: set[str] = set()
     period_fields: set[str] = set()
+    matrix_header_paths: set[str] = set()
+    matrix_layouts: set[str] = set()
+    matrix_row_count = 0
+    objects_visited = 0
+    nodes_visited = 0
     date_key_tokens = ("period", "date", "quarter", "year", "as_of")
-    visited = 0
+    header_markers = {"category", "particular", "particulars", "metric", "metrics", "item", "line item", "description"}
 
-    def walk(node: Any, depth: int = 0) -> None:
-        nonlocal visited
-        if depth > 12 or visited > 10000:
+    def add(value: Any, field: str, *, matrix_path: str | None = None) -> None:
+        normalised = _normalise_period(
+            value, exclude_fiscal_year_labels=exclude_fiscal_year_labels
+        )
+        if normalised:
+            if normalised not in found:
+                found.append(normalised)
+            if field:
+                period_fields.add(field)
+            if matrix_path:
+                matrix_header_paths.add(matrix_path)
+
+    def is_scalar(value: Any) -> bool:
+        return value is None or isinstance(value, (str, int, float, bool))
+
+    def _row_periods(row: list[Any]) -> list[tuple[int, str]]:
+        result: list[tuple[int, str]] = []
+        for index, cell in enumerate(row):
+            normalised = _normalise_period(
+                cell, exclude_fiscal_year_labels=exclude_fiscal_year_labels
+            )
+            if normalised:
+                result.append((index, normalised))
+        return result
+
+    def inspect_matrix(node: list[Any], path: str) -> None:
+        nonlocal matrix_row_count
+        matrix_rows = [row for row in node if isinstance(row, list)]
+        if not matrix_rows:
+            # Explicit header/column arrays can hold the dates directly.
+            leaf = path.rsplit(".", 1)[-1].lower()
+            if any(token in leaf for token in ("header", "column", "period")):
+                for cell in node:
+                    add(cell, leaf, matrix_path=path)
             return
+
+        # Row-major: ["Category", "Dec 2024", ...] followed by metric rows.
+        for header_index, header in enumerate(node[:4]):
+            if not isinstance(header, list):
+                continue
+            header_periods = _row_periods(header)
+            if not header_periods:
+                continue
+            first = str(header[0]).strip().lower() if header else ""
+            has_label_header = first in header_markers
+            max_period_index = max(index for index, _ in header_periods)
+            data_rows = [
+                row for row in node[header_index + 1:]
+                if isinstance(row, list) and len(row) > max_period_index
+                and row and not _normalise_period(
+                    row[0], exclude_fiscal_year_labels=exclude_fiscal_year_labels
+                )
+            ]
+            # One date is accepted only when the first header cell explicitly
+            # identifies a metric/category column and at least one data row fits.
+            if data_rows and (has_label_header or len(header_periods) >= 2):
+                layout = "row_major_header_columns"
+                matrix_layouts.add(layout)
+                matrix_header_paths.add(f"{path}[{header_index}]")
+                matrix_row_count += len(data_rows)
+                for index, period in header_periods:
+                    add(period, f"column[{index}]", matrix_path=f"{path}[{header_index}]")
+
+        # Date-first / transposed matrix: first column contains periods.
+        date_rows: list[tuple[int, str]] = []
+        for row_index, row in enumerate(node[1:], start=1):
+            if not isinstance(row, list) or len(row) < 2:
+                continue
+            normalised = _normalise_period(
+                row[0], exclude_fiscal_year_labels=exclude_fiscal_year_labels
+            )
+            if normalised:
+                date_rows.append((row_index, normalised))
+        first_row = node[0] if node and isinstance(node[0], list) else []
+        if date_rows and len(first_row) >= 2 and not _normalise_period(
+            first_row[0], exclude_fiscal_year_labels=exclude_fiscal_year_labels
+        ):
+            metric_headers = [
+                cell for cell in first_row[1:]
+                if isinstance(cell, str) and cell.strip()
+            ]
+            if metric_headers:
+                matrix_layouts.add("date_first_rows")
+                matrix_header_paths.add(f"{path}[0]")
+                matrix_row_count += len(date_rows)
+                for _, period in date_rows:
+                    add(period, "row[0]", matrix_path=path)
+
+    def walk(node: Any, path: str = "root", depth: int = 0) -> None:
+        nonlocal objects_visited, nodes_visited
+        if depth > 16 or nodes_visited > 30000:
+            return
+        nodes_visited += 1
         if isinstance(node, list):
-            for child in node:
-                walk(child, depth + 1)
+            inspect_matrix(node, path)
+            for index, child in enumerate(node):
+                walk(child, f"{path}[{index}]", depth + 1)
             return
         if not isinstance(node, dict):
             return
-        visited += 1
+        objects_visited += 1
         for key, value in node.items():
             key_text = str(key)
+            lower_key = key_text.lower()
             row_fields.add(key_text)
-            if any(token in key_text.lower() for token in date_key_tokens):
-                normalised = _normalise_period(
-                    value, exclude_fiscal_year_labels=exclude_fiscal_year_labels
-                )
-                if normalised:
-                    period_fields.add(key_text)
-                    if normalised not in found:
-                        found.append(normalised)
+            # Some APIs use the period itself as a dynamic object key.
+            add(key_text, key_text, matrix_path=None)
+            if any(token in lower_key for token in date_key_tokens):
+                if isinstance(value, list):
+                    for cell in value:
+                        add(cell, key_text, matrix_path=path + "." + key_text)
+                else:
+                    add(value, key_text)
             if isinstance(value, (dict, list)):
-                walk(value, depth + 1)
+                walk(value, path + "." + key_text, depth + 1)
 
     walk(rows)
     return {
-        "periods": found[:24],
-        "row_field_names": sorted(row_fields)[:120],
+        "periods": found[:96],
+        "row_field_names": sorted(row_fields)[:160],
         "period_field_names": sorted(period_fields),
-        "objects_visited": visited,
+        "objects_visited": objects_visited,
+        "nodes_visited": nodes_visited,
+        "matrix_layouts": sorted(matrix_layouts),
+        "matrix_header_paths": sorted(matrix_header_paths)[:40],
+        "matrix_data_row_count": matrix_row_count,
     }
 
+
+def _matrix_metric_records(value: Any, *, exclude_fiscal_year_labels: bool = False) -> list[dict]:
+    """Extract metric/period/value triples from common financial matrix layouts."""
+    records: list[dict] = []
+    seen: set[tuple[str, str, float]] = set()
+
+    def number(cell: Any) -> float | None:
+        if isinstance(cell, bool) or cell is None:
+            return None
+        if isinstance(cell, (int, float)):
+            return float(cell)
+        if not isinstance(cell, str):
+            return None
+        text = cell.strip().replace(",", "").replace("₹", "").replace("Rs.", "").replace("Rs", "")
+        if not text or text in {"-", "—", "NA", "N/A"} or "%" in text:
+            return None
+        negative = text.startswith("(") and text.endswith(")")
+        text = text.strip("() ").replace(" ", "")
+        try:
+            result = float(text)
+            return -result if negative else result
+        except ValueError:
+            return None
+
+    def consume(header: list[Any], data_rows: list[Any], path: str) -> None:
+        header_periods = [
+            (index, _normalise_period(cell, exclude_fiscal_year_labels=exclude_fiscal_year_labels))
+            for index, cell in enumerate(header)
+        ]
+        header_periods = [(index, period) for index, period in header_periods if period]
+        if not header_periods:
+            return
+        first = str(header[0]).strip().lower() if header else ""
+        if first not in {"category", "particular", "particulars", "metric", "metrics", "item", "line item", "description"} and len(header_periods) < 2:
+            return
+        max_index = max(index for index, _ in header_periods)
+        for row in data_rows:
+            if not isinstance(row, list) or len(row) <= max_index or not row:
+                continue
+            metric = str(row[0]).strip()
+            if not metric or _normalise_period(metric, exclude_fiscal_year_labels=exclude_fiscal_year_labels):
+                continue
+            for index, period in header_periods:
+                if index >= len(row):
+                    continue
+                amount = number(row[index])
+                if amount is None:
+                    continue
+                key = (metric.casefold(), period, amount)
+                if key not in seen:
+                    seen.add(key)
+                    records.append({
+                        "metric": metric,
+                        "period": period,
+                        "value": amount,
+                        "source_path": path,
+                    })
+
+    def walk(node: Any, path: str = "root", depth: int = 0) -> None:
+        if depth > 12:
+            return
+        if isinstance(node, list):
+            if node and isinstance(node[0], list):
+                for header_index, header in enumerate(node[:4]):
+                    if isinstance(header, list):
+                        consume(header, node[header_index + 1:], f"{path}[{header_index}]")
+            for index, child in enumerate(node):
+                walk(child, f"{path}[{index}]", depth + 1)
+        elif isinstance(node, dict):
+            headers = node.get("headers", node.get("columns"))
+            rows = node.get("rows", node.get("data", node.get("values")))
+            if isinstance(headers, list) and isinstance(rows, list):
+                consume(headers, rows, path + ".headers")
+            for key, child in node.items():
+                if isinstance(child, (dict, list)):
+                    walk(child, path + "." + str(key), depth + 1)
+
+    walk(value)
+    return records
 
 def _shape_metadata(value: Any, *, max_depth: int = 3) -> dict:
     """Describe JSON structure without emitting financial values or secrets."""
