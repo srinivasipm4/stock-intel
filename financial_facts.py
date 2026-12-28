@@ -16,7 +16,7 @@ def _local_name(tag):
 
 
 def _text(node):
-    return re.sub(r"\\s+", " ", "".join(node.itertext())).strip()
+    return re.sub(r"\s+", " ", "".join(node.itertext())).strip()
 
 
 def extract_xbrl_facts(xml_bytes):
@@ -72,7 +72,7 @@ def extract_xbrl_facts(xml_bytes):
         if not raw:
             continue
         numeric = raw.replace(",", "")
-        if not re.fullmatch(r"[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?", numeric):
+        if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", numeric):
             continue
         context = contexts.get(context_ref)
         if not context:
