@@ -338,5 +338,140 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         get.assert_not_called()
 
 
+    def test_fincrux_extracts_row_major_matrix_header_periods_and_metric_values(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            ["Category", "Dec 2024", "Mar 2025", "Jun 2025", "Sep 2025",
+             "Dec 2025", "Mar 2026", "Jun 2026", "Sep 2026"],
+            ["Sales", 239986, 261388, 243632, 254623, 264905, 294059, 309468, 330601],
+            ["Expenses", 196197, 217556, 200727, 208738, 218887, 249918, 261951, 273985],
+            ["Net Profit", 21930, 22611, 30783, 22092, 22290, 20589, 23196, 29550],
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(
+            result["section_periods"]["quarterly_results"],
+            ["2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30",
+             "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"],
+        )
+        self.assertIn(
+            "row_major_header_columns",
+            result["section_matrix_layouts"]["quarterly_results"],
+        )
+        records = result["section_matrix_metric_records"]["quarterly_results"]
+        sales_sep_2026 = next(
+            row for row in records
+            if row["metric"] == "Sales" and row["period"] == "2026-09-30"
+        )
+        self.assertEqual(sales_sep_2026["value"], 330601.0)
+
+    def test_fincrux_extracts_headers_rows_object_matrix(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = {
+            "headers": ["Particulars", "Jun 2026", "Sep 2026"],
+            "rows": [
+                ["Sales", "309,468", "330,601"],
+                ["Net Profit", "23,196", "29,550"],
+            ],
+        }
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(
+            result["section_periods"]["quarterly_results"],
+            ["2026-06-30", "2026-09-30"],
+        )
+        records = result["section_matrix_metric_records"]["quarterly_results"]
+        self.assertTrue(any(
+            row["metric"] == "Sales" and row["period"] == "2026-09-30"
+            and row["value"] == 330601.0 for row in records
+        ))
+
+    def test_fincrux_extracts_date_first_transposed_matrix(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            ["Period", "Sales", "Expenses", "Net Profit"],
+            ["Jun 2026", 309468, 261951, 23196],
+            ["Sep 2026", 330601, 273985, 29550],
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(
+            result["section_periods"]["quarterly_results"],
+            ["2026-06-30", "2026-09-30"],
+        )
+        records = result["section_matrix_metric_records"]["quarterly_results"]
+        self.assertTrue(any(
+            row["metric"] == "Sales" and row["period"] == "2026-09-30"
+            and row["value"] == 330601.0 for row in records
+        ))
+
+    def test_fincrux_separates_schema_success_from_financial_data_failure(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            ["Category", "Metric A", "Metric B"],
+            ["Sales", 100, 110],
+        ]
+        for key in ("profit_and_loss", "balance_sheet", "cash_flows"):
+            payload["data"][key] = [{"financials": {"value": 100}}]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["schema_status"], "PASS")
+        self.assertEqual(result["financial_data_status"], "FINANCIAL_DATA_FAILED")
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertEqual(result["quarterly_results_period_count"], 0)
+
+    def test_fincrux_rejects_malformed_matrix_container(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = {
+            "headers": "Sep 2026",
+            "rows": [["Sales", 330601]],
+        }
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["schema_status"], "SCHEMA_FAILED")
+        self.assertIn("quarterly_results", result["missing_or_invalid_sections"])
+
+    def test_fincrux_month_headers_normalize_to_calendar_period_ends(self):
+        self.assertEqual(api_test._normalise_period("Mar 2026"), "2026-03-31")
+        self.assertEqual(api_test._normalise_period("Feb 2024"), "2024-02-29")
+        self.assertEqual(api_test._normalise_period("Sep 2026"), "2026-09-30")
+
+    def test_fincrux_annual_sections_do_not_create_quarterly_alignment(self):
+        dalal = dalalos_payload()
+        fincrux = fincrux_payload()
+        fincrux["data"]["quarterly_results"] = [
+            ["Category", "Mar 2026", "Jun 2026", "Sep 2026"],
+            ["Sales", 294059, 309468, 330601],
+        ]
+        fincrux["data"]["shareholding_yearly"] = [{"financial_year": "FY2026"}]
+        responses = [FakeResponse(payload=dalal), FakeResponse(payload=fincrux)]
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+            "DALAL_API_KEY": "test-dalal-key",
+            "FINCRUX_API_KEY": "test-fincrux-key",
+            "PROVIDER_LEDGER_PATH": str(Path(temp) / "quota.sqlite3"),
+        }, clear=False), patch.object(api_test.requests, "get", side_effect=responses):
+            report = api_test.run("ADANIPORTS", "consolidated")
+        self.assertEqual(report["period_alignment"]["overlap"], ["2026-09-30"])
+        self.assertEqual(report["period_alignment"]["fincrux_annual_shareholding_periods"], ["FY2026"])
+
+    def test_fincrux_last_updated_naive_timestamp_is_not_given_assumed_timezone(self):
+        result = api_test.validate_fincrux_payload(fincrux_payload(), "ADANIPORTS")
+        self.assertEqual(result["last_updated_timestamp_status"], "TIMEZONE_MISSING")
+        self.assertIsNone(result["last_updated_age_seconds"])
+
+    def test_dalalos_reads_standard_envelope_freshness_without_fabricating_reason(self):
+        payload = dalalos_payload()
+        payload["as_of"] = "2026-09-30"
+        payload["cached_at"] = "2026-12-29T00:00:00Z"
+        payload["data_age_seconds"] = 3600
+        payload["stale"] = True
+        payload["reason_code"] = "stale_cache"
+        payload.pop("freshness", None)
+        result = api_test.validate_dalalos_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["cache_freshness_status"], "STALE")
+        self.assertEqual(result["data_age_seconds"], 3600)
+        self.assertEqual(result["as_of"], "2026-09-30")
+        self.assertEqual(result["reason_code"], "stale_cache")
+        self.assertEqual(result["freshness_reason_codes"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
