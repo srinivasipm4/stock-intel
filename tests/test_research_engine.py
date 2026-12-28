@@ -15,6 +15,7 @@ from research_engine.security_master import parse_security_master_csv, reconcile
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
+from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
 from research_engine.price_metrics import calculate_price_metrics
 from research_engine.backtest import evaluate_point_in_time_signals
 from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
@@ -141,6 +142,40 @@ class MarketDataTests(unittest.TestCase):
             z.writestr("bhav.csv", self.NSE_CSV)
         rows = parse_bhavcopy_zip(buf.getvalue(), "NSE", "zip-fixture")
         self.assertEqual(len(rows), 2)
+
+
+class PDFExtractionTests(unittest.TestCase):
+    def test_locates_and_extracts_only_requested_statement_pages(self):
+        import tempfile
+        from pathlib import Path
+        from reportlab.pdfgen import canvas
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "annual_report.pdf"
+            pdf = canvas.Canvas(str(path))
+            pdf.drawString(72, 750, "Annual Report 2026")
+            pdf.showPage()
+            pdf.drawString(72, 750, "Consolidated Statement of Profit and Loss")
+            pdf.drawString(72, 720, "Revenue 1000")
+            pdf.showPage()
+            pdf.drawString(72, 750, "Consolidated Balance Sheet")
+            pdf.save()
+            located = locate_statement_pages(str(path), pages_to_scan=10)
+            extracted = extract_selected_pages(str(path), located["matches"]["consolidated_profit_and_loss"])
+            self.assertIn(2, located["matches"]["consolidated_profit_and_loss"])
+            self.assertEqual(extracted["count"], 1)
+            self.assertIn("Revenue 1000", extracted["pages"][0]["text"])
+
+    def test_selected_pdf_pages_reject_out_of_bounds(self):
+        import tempfile
+        from pathlib import Path
+        from reportlab.pdfgen import canvas
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "one_page.pdf"
+            pdf = canvas.Canvas(str(path))
+            pdf.drawString(72, 750, "One page")
+            pdf.save()
+            with self.assertRaises(ValueError):
+                extract_selected_pages(str(path), [2])
 
 
 class WorkbookAuditTests(unittest.TestCase):
