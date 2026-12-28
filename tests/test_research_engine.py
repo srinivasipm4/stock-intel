@@ -10,7 +10,7 @@ from research_engine.scoring import calculate_financial_metrics, score_opportuni
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
 from research_engine.storage import connect, insert_article
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
-from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload)
+from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
 from research_engine.price_metrics import calculate_price_metrics
@@ -347,6 +347,41 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         audit = audit_watchlist_against_master(rows, master)
         self.assertEqual(audit["counts"]["matched"], 1)
         self.assertEqual(audit["counts"]["ambiguous"], 1)
+
+
+    def test_latest_catalogue_download_selects_dated_sme_report(self):
+        from unittest.mock import patch
+        class Response:
+            content = b'<html><a href="https://nsearchives.nseindia.com/content/sme/sme24122026.csv">SME - Bhavcopy file (csv)</a></html>'
+            def raise_for_status(self):
+                return None
+        payload = b"SYMBOL,SERIES,DATE1\\nGGBL,SM,24-Dec-2026"
+        with patch("research_engine.source_catalog.requests.get", return_value=Response()):
+            with patch("research_engine.source_catalog.download_official_file", return_value=payload):
+                result = download_latest_nse_catalogue_report("sme_eod", date(2026, 12, 28), 10)
+        self.assertEqual(result["trade_date"], "2026-12-24")
+        self.assertIn("sme24122026.csv", result["url"])
+
+    def test_latest_catalogue_download_prefers_nse_listed_security_master(self):
+        from unittest.mock import patch
+        import gzip
+        class Response:
+            content = (
+                b'<html>'
+                b'<a href="https://nsearchives.nseindia.com/content/cm/NSE_CM_security_28122026.csv.gz">CM - MII - Security File (.gz) (NSE Listed securities)</a>'
+                b'<a href="https://nsearchives.nseindia.com/content/cm/NSE_CM_security_28122026_bse.csv.gz">CM - MII - Security File (.gz) (NSE Listed and BSE Exclusive securities)</a>'
+                b'</html>'
+            )
+            def raise_for_status(self):
+                return None
+        payload = gzip.compress(b"FinInstrmId,TckrSymb,SctySrs,ISIN\\n1,GGBL,SM,INE0R8C01018")
+        with patch("research_engine.source_catalog.requests.get", return_value=Response()):
+            with patch("research_engine.source_catalog.download_official_file", return_value=payload) as download:
+                result = download_latest_nse_catalogue_report("security_master", date(2026, 12, 28), 10)
+        self.assertEqual(result["trade_date"], "2026-12-28")
+        self.assertIn("NSE_CM_security_28122026.csv.gz", result["url"])
+        self.assertNotIn("_bse", result["url"])
+        download.assert_called_once()
 
     def test_nse_catalogue_discovery_uses_explicit_links_only(self):
         html = b"""<html><body>
