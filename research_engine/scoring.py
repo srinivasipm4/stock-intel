@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Mapping
+import math
 
 
 OPPORTUNITY_WEIGHTS = {
@@ -22,7 +23,7 @@ def safe_ratio(numerator, denominator):
         n, d = float(numerator), float(denominator)
     except (TypeError, ValueError):
         return None
-    if d == 0:
+    if d <= 0:
         return None
     value = n / d
     return value if value == value and abs(value) != float("inf") else None
@@ -32,6 +33,8 @@ def _growth(current_value, previous_value):
     try:
         current_number, previous_number = float(current_value), float(previous_value)
     except (TypeError, ValueError):
+        return None
+    if previous_number <= 0:
         return None
     return safe_ratio(current_number - previous_number, previous_number)
 
@@ -66,6 +69,8 @@ def score_opportunity(component_scores: Mapping[str, float | None],
                       weights: Mapping[str, float] | None = None) -> dict:
     """Reweight available validated component scores only when coverage is adequate."""
     weights = dict(weights or OPPORTUNITY_WEIGHTS)
+    if not weights or any(not math.isfinite(float(v)) or float(v) <= 0 for v in weights.values()):
+        raise ValueError("All opportunity weights must be finite and positive")
     if set(component_scores) - set(weights):
         raise ValueError("Unknown opportunity-score component supplied")
     available = {}
