@@ -386,6 +386,47 @@ def _http_failure(provider: str, status_code: int) -> dict:
     }
 
 
+def _timestamp_age_metadata(value: Any) -> dict:
+    """Calculate age only when the provider timestamp includes a timezone."""
+    if not isinstance(value, str) or not value.strip():
+        return {"timestamp_status": "MISSING", "age_seconds": None}
+    from datetime import datetime, timezone
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return {"timestamp_status": "INVALID", "age_seconds": None}
+    if parsed.tzinfo is None:
+        return {"timestamp_status": "TIMEZONE_MISSING", "age_seconds": None}
+    age = (datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()
+    return {
+        "timestamp_status": "VALID_TIMEZONE_AWARE",
+        "age_seconds": round(age, 2),
+        "clock_skew_seconds": round(abs(age), 2) if age < 0 else 0,
+    }
+
+
+def _section_row_count(value: Any) -> int | None:
+    if isinstance(value, list):
+        # Count actual row-like entries, not empty wrapper arrays.
+        return sum(1 for row in value if isinstance(row, (dict, list)) and len(row) > 0)
+    if isinstance(value, dict):
+        rows = value.get("rows", value.get("data", value.get("values")))
+        if isinstance(rows, list):
+            return sum(1 for row in rows if isinstance(row, (dict, list)) and len(row) > 0)
+    return None
+
+
+def _section_schema_valid(value: Any) -> bool:
+    if isinstance(value, list):
+        return True
+    if isinstance(value, dict):
+        headers = value.get("headers", value.get("columns"))
+        rows = value.get("rows", value.get("data", value.get("values")))
+        return isinstance(headers, list) and isinstance(rows, list)
+    return False
+
+
 def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "consolidated") -> dict:
     if not isinstance(payload, dict):
         return {"provider": "DalalOS", "status": "INVALID_RESPONSE", "reason": "JSON root is not an object"}
@@ -399,20 +440,36 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
     freshness = payload.get("freshness")
     if not isinstance(freshness, dict):
         freshness = data.get("freshness") if isinstance(data.get("freshness"), dict) else {}
+    scope = data.get("statement_scope")
+    if not isinstance(scope, dict):
+        scope = {}
     actual_symbol = str(data.get("nse_symbol") or "").upper()
-    served_basis = str(
-        data.get("statement_type")
-        or (data.get("statement_scope") or {}).get("served")
-        or ""
-    ).lower()
+    served_basis = str(data.get("statement_type") or scope.get("served") or "").lower()
     periods = data.get("periods")
     if not isinstance(periods, list):
         periods = []
     period_rows = [row for row in periods if isinstance(row, dict)]
+    period_ends: list[str] = []
+    for row in period_rows:
+        period_end = _normalise_period(row.get("period_end"))
+        if period_end and re.fullmatch(r"\d{4}-\d{2}-\d{2}", period_end):
+            period_ends.append(period_end)
     latest = period_rows[0] if period_rows else {}
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
-    periods_ok = bool(period_rows)
+    periods_ok = bool(period_ends)
+    stale_value = payload.get("stale") if payload.get("stale") is not None else freshness.get("stale")
+    cache_age = payload.get("data_age_seconds")
+    if isinstance(cache_age, bool) or not isinstance(cache_age, (int, float)):
+        cache_age = None
+    cache_freshness_status = (
+        "STALE" if stale_value is True
+        else "FRESH" if stale_value is False
+        else "UNKNOWN"
+    )
+    latest_income = latest.get("income") if isinstance(latest.get("income"), dict) else {}
+    latest_balance = latest.get("balance_sheet") if isinstance(latest.get("balance_sheet"), dict) else {}
+    latest_cash_flow = latest.get("cash_flow") if isinstance(latest.get("cash_flow"), dict) else {}
     return {
         "provider": "DalalOS",
         "status": "PASS" if identity_ok and basis_ok and periods_ok else "VALIDATION_FAILED",
@@ -425,33 +482,35 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         "industry": data.get("industry"),
         "requested_basis": expected_basis.lower(),
         "served_basis": served_basis,
-        "statement_scope": data.get("statement_scope"),
+        "statement_scope": scope,
         "period_type": data.get("period_type"),
-        "currency": data.get("currency"),
+        "currency": data.get("currency") or payload.get("currency"),
         "period_count": len(period_rows),
-        "period_ends": [str(row.get("period_end")) for row in period_rows if row.get("period_end")],
+        "period_ends": sorted(set(period_ends), reverse=True),
         "latest_period": latest.get("period_end"),
         "latest_source": latest.get("source"),
         "latest_data_basis": latest.get("data_basis"),
-        "latest_income_fields": sorted((latest.get("income") or {}).keys()) if isinstance(latest.get("income"), dict) else [],
-        "latest_balance_sheet_fields": sorted((latest.get("balance_sheet") or {}).keys()) if isinstance(latest.get("balance_sheet"), dict) else [],
-        "latest_cash_flow_available": latest.get("cash_flow_available"),
+        "latest_income_fields": sorted(latest_income.keys()),
+        "latest_balance_sheet_fields": sorted(latest_balance.keys()),
+        "latest_cash_flow_fields": sorted(latest_cash_flow.keys()),
+        "latest_income_values": latest_income,
+        "latest_balance_sheet_values": latest_balance,
+        "latest_cash_flow_values": latest_cash_flow,
         "as_of": payload.get("as_of") or data.get("as_of"),
         "cached_at": payload.get("cached_at"),
-        "stale": payload.get("stale") if payload.get("stale") is not None else freshness.get("stale"),
+        "data_age_seconds": cache_age,
+        "cache_freshness_status": cache_freshness_status,
+        "stale": stale_value,
+        "reason_code": payload.get("reason_code"),
         "freshness_reason": freshness.get("reason_text") or freshness.get("reason"),
-        "freshness_reason_codes": freshness.get("reason_codes") if isinstance(freshness.get("reason_codes"), list) else [],
+        "freshness_reason_codes": (
+            freshness.get("reason_codes") if isinstance(freshness.get("reason_codes"), list) else []
+        ),
         "freshness_period_as_of": (freshness.get("period") or {}).get("as_of") if isinstance(freshness.get("period"), dict) else None,
         "freshness_period_label": (freshness.get("period") or {}).get("label") if isinstance(freshness.get("period"), dict) else None,
         "freshness_filed_at": (freshness.get("period") or {}).get("filed_at") if isinstance(freshness.get("period"), dict) else None,
         "source_check_status": (freshness.get("source_check") or {}).get("status") if isinstance(freshness.get("source_check"), dict) else None,
         "newer_filing_present": bool(freshness.get("newer_filing")) if "newer_filing" in freshness else None,
-        "data_age_seconds": payload.get("data_age_seconds"),
-        "freshness_status": (
-            "STALE" if (payload.get("stale") is True or freshness.get("stale") is True)
-            else "NOT_STALE" if (payload.get("stale") is False or freshness.get("stale") is False)
-            else "UNKNOWN"
-        ),
         "identity_ok": identity_ok,
         "basis_ok": basis_ok,
         "periods_ok": periods_ok,
@@ -484,25 +543,35 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "shareholding_yearly": "shareholding_yearly",
     }
     section_counts: dict[str, int | None] = {}
+    section_row_counts: dict[str, int | None] = {}
     section_periods: dict[str, list[str]] = {}
     section_row_fields: dict[str, list[str]] = {}
     section_period_fields: dict[str, list[str]] = {}
     section_shapes: dict[str, dict] = {}
     section_objects_visited: dict[str, int] = {}
-    missing_sections: list[str] = []
+    section_matrix_layouts: dict[str, list[str]] = {}
+    section_matrix_metric_records: dict[str, list[dict]] = {}
+    invalid_sections: list[str] = []
     for logical_name, actual_key in sections.items():
         if actual_key is None or actual_key not in data:
-            missing_sections.append(logical_name)
+            invalid_sections.append(logical_name)
             section_counts[logical_name] = None
+            section_row_counts[logical_name] = None
             section_periods[logical_name] = []
             continue
         value = data.get(actual_key)
-        if not isinstance(value, list):
-            missing_sections.append(logical_name)
+        if not _section_schema_valid(value):
+            invalid_sections.append(logical_name)
             section_counts[logical_name] = None
+            section_row_counts[logical_name] = None
             section_periods[logical_name] = []
             continue
-        section_counts[logical_name] = len(value)
+        if isinstance(value, list):
+            section_counts[logical_name] = len(value)
+        else:
+            rows = value.get("rows", value.get("data", value.get("values", [])))
+            section_counts[logical_name] = len(rows) if isinstance(rows, list) else 0
+        section_row_counts[logical_name] = _section_row_count(value)
         metadata = _period_metadata(
             value,
             exclude_fiscal_year_labels=logical_name in {"quarterly_results", "shareholding_quarterly"},
@@ -511,41 +580,52 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         section_row_fields[logical_name] = metadata["row_field_names"]
         section_period_fields[logical_name] = metadata["period_field_names"]
         section_objects_visited[logical_name] = metadata["objects_visited"]
-        section_shapes[logical_name] = _shape_metadata(value, max_depth=5)
+        section_matrix_layouts[logical_name] = metadata["matrix_layouts"]
+        section_matrix_metric_records[logical_name] = _matrix_metric_records(
+            value,
+            exclude_fiscal_year_labels=logical_name in {"quarterly_results", "shareholding_quarterly"},
+        )
+        section_shapes[logical_name] = _shape_metadata(value, max_depth=6)
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
-    schema_ok = not missing_sections
+    schema_ok = not invalid_sections
     core_sections = ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows")
-    has_financial_rows = any((section_counts.get(key) or 0) > 0 for key in core_sections)
-    # A non-empty array is not evidence of usable financial coverage. At least
-    # one real reporting period must be extracted, and quarterly_results itself
-    # must expose a quarterly period before this provider can PASS.
+    has_financial_rows = any((section_row_counts.get(key) or 0) > 0 for key in core_sections)
     reporting_periods = sorted({
         period for key in core_sections for period in section_periods.get(key, [])
     })
-    has_reporting_periods = bool(reporting_periods)
     quarterly_periods = section_periods.get("quarterly_results", [])
+    has_reporting_periods = bool(reporting_periods)
     has_quarterly_periods = bool(quarterly_periods)
+    financial_data_ok = has_financial_rows and has_reporting_periods and has_quarterly_periods
+    last_updated_at = data.get("last_updated_at") or payload.get("last_updated_at") or payload.get("last_updated")
+    updated_age = _timestamp_age_metadata(last_updated_at)
     return {
         "provider": "Fincrux",
-        "status": "PASS" if (
-            identity_ok and basis_ok and schema_ok and has_financial_rows
-            and has_reporting_periods and has_quarterly_periods
-        ) else "VALIDATION_FAILED",
+        "status": "PASS" if identity_ok and basis_ok and schema_ok and financial_data_ok else "VALIDATION_FAILED",
+        "api_envelope_status": "SUCCESS",
+        "schema_status": "PASS" if schema_ok else "SCHEMA_FAILED",
+        "financial_data_status": "PASS" if financial_data_ok else "FINANCIAL_DATA_FAILED",
         "company": payload.get("company") or payload.get("company_name"),
         "requested_symbol": symbol.upper(),
         "returned_symbol": actual_symbol,
         "requested_basis": expected_basis.lower(),
         "served_basis": served_basis,
-        "last_updated_at": data.get("last_updated_at") or payload.get("last_updated"),
+        "last_updated_at": last_updated_at,
+        "last_updated_timestamp_status": updated_age["timestamp_status"],
+        "last_updated_age_seconds": updated_age.get("age_seconds"),
+        "last_updated_clock_skew_seconds": updated_age.get("clock_skew_seconds"),
         "quarterly_section_key": quarterly_key,
         "section_counts": section_counts,
+        "section_row_counts": section_row_counts,
         "section_periods": section_periods,
         "section_row_fields": section_row_fields,
         "section_period_fields": section_period_fields,
         "section_objects_visited": section_objects_visited,
+        "section_matrix_layouts": section_matrix_layouts,
+        "section_matrix_metric_records": section_matrix_metric_records,
         "section_shapes": section_shapes,
-        "missing_or_invalid_sections": missing_sections,
+        "missing_or_invalid_sections": invalid_sections,
         "has_financial_rows": has_financial_rows,
         "reporting_period_count": len(reporting_periods),
         "reporting_periods": reporting_periods,
@@ -555,6 +635,10 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "identity_ok": identity_ok,
         "basis_ok": basis_ok,
         "schema_ok": schema_ok,
+        "financial_data_ok": financial_data_ok,
+        "data_currency": data.get("currency") or payload.get("currency"),
+        "data_unit": data.get("unit") or data.get("units") or payload.get("unit") or payload.get("units"),
+        "data_scale": data.get("scale") or data.get("unit_scale") or payload.get("scale"),
     }
 
 def _request_json(provider: str, url: str, *, headers: dict | None = None,
