@@ -210,7 +210,7 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
                     conflict = True
                     break
                 records.append(EffectiveSecurityIdentity(
-                    exchange, segment, symbol, row["identity"][0],
+                    exchange, segment, symbol, row["identity"],
                     row["effective_from"], end, basis,
                 ))
             if conflict:
@@ -257,7 +257,7 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
             current = {
                 "identity": identity,
                 "record": EffectiveSecurityIdentity(
-                    exchange, segment, symbol, identity[0], observed, None,
+                    exchange, segment, symbol, identity, observed, None,
                     "observed_daily_snapshot_inference",
                 ),
             }
