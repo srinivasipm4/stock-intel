@@ -13,7 +13,7 @@ def _as_date(value):
 
 
 def calculate_price_metrics(records: list[dict]) -> dict:
-    """Use trading sessions. 52-week metrics require 200+ adjusted observations."""
+    """Use trading sessions. 52-week close metrics require 252 adjusted trading sessions."""
     normalized = []
     for item in records or []:
         day = _as_date(item["trade_date"])
@@ -71,19 +71,19 @@ def calculate_price_metrics(records: list[dict]) -> dict:
     available_delivery = [v for v in delivery if v is not None]
     result["delivery_pct_latest"] = delivery[-1] if delivery else None
     result["delivery_pct_5_session_average"] = sum(available_delivery) / len(available_delivery) if available_delivery else None
-    if len(normalized) >= 200 and all(x[3] == "adjusted_close" for x in normalized[-252:]):
+    if len(normalized) >= 252 and all(x[3] == "adjusted_close" for x in normalized[-252:]):
         period = closes[-252:]
         high, low = max(period), min(period)
         result.update({
-            "adjusted_52w_high": high, "adjusted_52w_low": low,
+            "adjusted_52w_high_close": high, "adjusted_52w_low_close": low,
             "distance_from_52w_high": latest[1] / high - 1,
             "distance_from_52w_low": latest[1] / low - 1,
             "52w_status": "ADJUSTED_HISTORY_AVAILABLE",
         })
     else:
         result.update({
-            "adjusted_52w_high": None, "adjusted_52w_low": None,
+            "adjusted_52w_high_close": None, "adjusted_52w_low_close": None,
             "distance_from_52w_high": None, "distance_from_52w_low": None,
-            "52w_status": "REQUIRES_200_PLUS_SPLIT_ADJUSTED_SESSIONS",
+            "52w_status": "REQUIRES_252_SPLIT_BONUS_ADJUSTED_SESSIONS",
         })
     return result
