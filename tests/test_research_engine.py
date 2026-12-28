@@ -673,6 +673,22 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(metrics["free_cash_flow"], 69197)
         self.assertEqual(metrics["roe_basis"], "owners_pat_over_average_owner_equity")
         self.assertIsNone(metrics["promoter_pledge_pct"])
+        self.assertEqual(metrics["statement_basis"], "CONSOLIDATED")
+        self.assertEqual(metrics["currency_unit"], "INR_CRORE")
+        self.assertEqual(metrics["period_type"], "ANNUAL")
+
+    def test_fact_ratio_calculator_rejects_non_normalized_currency_or_basis(self):
+        common = dict(
+            revenue=100, pat=10, average_equity=100, ebit=20,
+            capital_employed=200, operating_cash_flow=12, total_debt=20,
+            total_equity=100, statement_basis="CONSOLIDATED",
+            period_type="ANNUAL",
+        )
+        with self.assertRaises(ValueError):
+            calculate_financial_metrics_from_facts(**common, currency_unit="INR")
+        with self.assertRaises(ValueError):
+            calculate_financial_metrics_from_facts(**{**common, "statement_basis": "MIXED"},
+                                                   currency_unit="INR_CRORE")
 
     def test_growth_and_ratios_do_not_use_nonpositive_denominators(self):
         values = calculate_financial_metrics(
