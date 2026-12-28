@@ -7,7 +7,7 @@ symbol, URL host and XBRL identity before returning filing data.
 from __future__ import annotations
 
 from datetime import date, datetime
-from urllib.parse import urlsplit
+from urllib.parse import urljoin
 import requests
 
 from dateutil import parser as date_parser
@@ -86,8 +86,10 @@ def fetch_shareholding_filing_index(symbol: str, segment: str = "equities",
             if not xbrl:
                 continue
             validate_official_download_url(xbrl)
-            response_symbol = str(item.get("symbol") or item.get("symbolName") or ticker).strip().upper()
-            if response_symbol != ticker:
+            response_symbol = str(
+                item.get("symbol") or item.get("symbolName") or item.get("underlyingSymbol") or ""
+            ).strip().upper()
+            if not response_symbol or response_symbol != ticker:
                 continue
             as_on = _parse_nse_date(item.get("date") or item.get("asOnDate") or item.get("periodEndDate"))
             submission = _parse_nse_date(item.get("submissionDate") or item.get("broadcastDate"))
@@ -122,30 +124,45 @@ def download_shareholding_xbrl(filing: dict, *,
                                session: requests.Session | None = None,
                                timeout: int = 30,
                                max_bytes: int = 20 * 1024 * 1024) -> bytes:
-    """Download one XBRL file only after validating its official NSE URL."""
+    """Download one XBRL file, validating each redirect before following it."""
     url = str(filing.get("xbrl_url") or "").strip()
     validate_official_download_url(url)
     own_session = session is None
     client = session or make_nse_session(timeout)
+    current_url = url
     try:
-        response = client.get(url, timeout=timeout, stream=True)
-        response.raise_for_status()
-        validate_official_download_url(response.url)
-        length = response.headers.get("Content-Length")
-        if length and int(length) > max_bytes:
-            raise ValueError("Shareholding XBRL exceeds configured size limit")
-        parts, total = [], 0
-        for chunk in response.iter_content(chunk_size=128 * 1024):
-            if not chunk:
+        for _ in range(6):
+            validate_official_download_url(current_url)
+            response = client.get(current_url, timeout=timeout, stream=True,
+                                  allow_redirects=False)
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                response.close()
+                if not location:
+                    raise ValueError("XBRL redirect omitted its Location header")
+                current_url = urljoin(current_url, location)
                 continue
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError("Shareholding XBRL exceeds configured size limit")
-            parts.append(chunk)
-        payload = b"".join(parts)
-        if not payload.lstrip().startswith(b"<?xml") and not payload.lstrip().startswith(b"<"):
-            raise ValueError("NSE XBRL download is not XML")
-        return payload
+            try:
+                response.raise_for_status()
+                validate_official_download_url(response.url)
+                length = response.headers.get("Content-Length")
+                if length and int(length) > max_bytes:
+                    raise ValueError("Shareholding XBRL exceeds configured size limit")
+                parts, total = [], 0
+                for chunk in response.iter_content(chunk_size=128 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("Shareholding XBRL exceeds configured size limit")
+                    parts.append(chunk)
+                payload = b"".join(parts)
+                if not payload.lstrip().startswith((b"<?xml", b"<")):
+                    raise ValueError("NSE XBRL download is not XML")
+                return payload
+            finally:
+                response.close()
+        raise ValueError("XBRL download exceeded the maximum redirect count")
     finally:
         if own_session:
             client.close()
