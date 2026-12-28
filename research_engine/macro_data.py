@@ -9,7 +9,7 @@ import requests
 
 
 ALLOWED_EXACT_HOSTS = {
-    "www.amfiindia.com", "amfiindia.com",
+    "www.amfiindia.com", "amfiindia.com", "portal.amfiindia.com",
     "data.rbi.org.in", "dbie.rbi.org.in",
     "api.data.gov.in",
 }
