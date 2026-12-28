@@ -25,7 +25,7 @@ OFFICIAL_SOURCES = (
     ),
     SourceDescriptor(
         "NSE SME Bhavcopy", "NSE", "sme_eod",
-        "https://www.nseindia.com/all-reports-equity-market",
+        "https://www.nseindia.in/all-reports",
         "dynamic_exchange_download",
         "Check series SM and retain ISIN and trade date from the dated official file.",
     ),
@@ -37,7 +37,7 @@ OFFICIAL_SOURCES = (
     ),
     SourceDescriptor(
         "NSE Security Deliverable Data", "NSE", "delivery",
-        "https://www.nseindia.com/all-reports-equity-market",
+        "https://www.nseindia.in/all-reports",
         "dynamic_exchange_download",
         "Delivery fields may be a separate report; join by symbol, series, ISIN and trade date.",
     ),
@@ -60,7 +60,7 @@ def _allowed_host(host: str) -> bool:
     value = (host or "").lower().rstrip(".")
     return (
         value == "nseindia.in" or value.endswith(".nseindia.in")
-        or value == "nseindia.com" or value.endswith(".nseindia.com") or value == "nseindia.in" or value.endswith(".nseindia.in")
+        or value == "nseindia.com" or value.endswith(".nseindia.com")
     )
 
 
