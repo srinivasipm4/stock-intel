@@ -24,8 +24,13 @@ TIMEOUT_SECONDS = 25
 USER_AGENT = "StockIntel-Isolated-Fundamentals-Test/1.0"
 
 
-def _period_metadata(rows: Any) -> dict:
-    """Extract explicit period fields and expose schema keys without financial values."""
+def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> dict:
+    """Extract period fields and expose schema keys without financial values.
+
+    Quarterly sections can contain a separate FY label alongside a true
+    quarter-end date. In that context, FY labels describe the fiscal year,
+    not an additional reporting period, and must not enter quarterly alignment.
+    """
     if not isinstance(rows, list):
         return {"periods": [], "row_field_names": [], "period_field_names": []}
     found: list[str] = []
@@ -47,8 +52,11 @@ def _period_metadata(rows: Any) -> dict:
                 candidates.append((key, value))
         for key, value in candidates:
             if isinstance(value, (str, int, float)) and date_pattern.match(str(value).strip()):
-                period_fields.add(str(key))
                 text = str(value).strip()
+                is_fiscal_year_label = bool(re.match(r"^FY\s*[- ]?\d{2,4}$", text, re.I))
+                if exclude_fiscal_year_labels and is_fiscal_year_label:
+                    continue
+                period_fields.add(str(key))
                 if text not in found:
                     found.append(text)
     return {"periods": found[:12], "row_field_names": sorted(row_fields)[:80],
@@ -180,7 +188,10 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
             section_periods[logical_name] = []
             continue
         section_counts[logical_name] = len(value)
-        metadata = _period_metadata(value)
+        metadata = _period_metadata(
+            value,
+            exclude_fiscal_year_labels=logical_name in {"quarterly_results", "shareholding_quarterly"},
+        )
         section_periods[logical_name] = metadata["periods"]
         section_row_fields[logical_name] = metadata["row_field_names"]
         section_period_fields[logical_name] = metadata["period_field_names"]
