@@ -24,22 +24,39 @@ TIMEOUT_SECONDS = 25
 USER_AGENT = "StockIntel-Isolated-Fundamentals-Test/1.0"
 
 
-def _period_values(rows: Any) -> list[str]:
+def _period_metadata(rows: Any) -> dict:
+    """Extract explicit period fields and expose schema keys without financial values."""
     if not isinstance(rows, list):
-        return []
+        return {"periods": [], "row_field_names": [], "period_field_names": []}
     found: list[str] = []
-    date_keys = ("period_end", "period", "date", "quarter", "year", "as_of", "end_date", "period_end_date")
+    row_fields: set[str] = set()
+    period_fields: set[str] = set()
+    date_keys = ("period_end", "period_end_date", "end_date", "as_of",
+                 "report_date", "reporting_date", "date", "quarter_end",
+                 "financial_year_end", "period", "quarter", "year")
+    date_pattern = re.compile(r"^(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[-/]\\d{4}|(?:Q[1-4]|FY)\\s*[- ]?\\d{2,4})$", re.I)
     for row in rows:
         if not isinstance(row, dict):
             continue
-        for key in date_keys:
-            value = row.get(key)
-            if isinstance(value, (str, int, float)) and str(value).strip():
+        row_fields.update(str(key) for key in row)
+        candidates = [(key, row.get(key)) for key in date_keys if key in row]
+        # Some providers use a provider-specific date-column name. Accept it
+        # only when its value is recognisably a date/quarter label.
+        for key, value in row.items():
+            if key not in date_keys and any(token in str(key).lower() for token in ("period", "date", "quarter", "year")):
+                candidates.append((key, value))
+        for key, value in candidates:
+            if isinstance(value, (str, int, float)) and date_pattern.match(str(value).strip()):
+                period_fields.add(str(key))
                 text = str(value).strip()
                 if text not in found:
                     found.append(text)
-                break
-    return found[:12]
+    return {"periods": found[:12], "row_field_names": sorted(row_fields)[:80],
+            "period_field_names": sorted(period_fields)}
+
+
+def _period_values(rows: Any) -> list[str]:
+    return _period_metadata(rows)["periods"]
 
 
 def _http_failure(provider: str, status_code: int) -> dict:
@@ -147,6 +164,8 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
     }
     section_counts: dict[str, int | None] = {}
     section_periods: dict[str, list[str]] = {}
+    section_row_fields: dict[str, list[str]] = {}
+    section_period_fields: dict[str, list[str]] = {}
     missing_sections: list[str] = []
     for logical_name, actual_key in sections.items():
         if actual_key is None or actual_key not in data:
@@ -161,7 +180,10 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
             section_periods[logical_name] = []
             continue
         section_counts[logical_name] = len(value)
-        section_periods[logical_name] = _period_values(value)
+        metadata = _period_metadata(value)
+        section_periods[logical_name] = metadata["periods"]
+        section_row_fields[logical_name] = metadata["row_field_names"]
+        section_period_fields[logical_name] = metadata["period_field_names"]
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
     schema_ok = not missing_sections
@@ -181,6 +203,8 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "quarterly_section_key": quarterly_key,
         "section_counts": section_counts,
         "section_periods": section_periods,
+        "section_row_fields": section_row_fields,
+        "section_period_fields": section_period_fields,
         "missing_or_invalid_sections": missing_sections,
         "has_financial_rows": has_financial_rows,
         "identity_ok": identity_ok,
