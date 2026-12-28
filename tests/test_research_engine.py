@@ -5,12 +5,13 @@ from datetime import timezone, date
 from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity, build_effective_security_history)
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
 from research_engine.ownership import extract_shareholding_xbrl
+from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii_dii_activity
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
-from research_engine.storage import connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots
+from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots)
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
@@ -176,6 +177,78 @@ class PDFExtractionTests(unittest.TestCase):
             pdf.save()
             with self.assertRaises(ValueError):
                 extract_selected_pages(str(path), [2])
+
+
+class InstitutionalFlowTests(unittest.TestCase):
+    SAMPLE = [
+        {"category": "FII/FPI *", "date": "28-Dec-2026",
+         "buyValue": "1000.00", "sellValue": "1200.00", "netValue": "-200.00"},
+        {"category": "DII **", "date": "28-Dec-2026",
+         "buyValue": "1500.00", "sellValue": "1300.00", "netValue": "200.00"},
+    ]
+
+    def test_fii_dii_parser_marks_data_provisional_and_market_level(self):
+        result = parse_fii_dii_activity(self.SAMPLE)
+        self.assertTrue(result["complete_categories"])
+        self.assertTrue(result["all_net_values_reconcile"])
+        self.assertEqual(result["finality"], "PROVISIONAL")
+        self.assertTrue(result["market_level_only"])
+        self.assertFalse(result["stock_specific"])
+        self.assertEqual(result["rows"][0]["net_value_inr_crore"], -200.0)
+        self.assertFalse(result["rows"][0]["scope_verified"])
+
+    def test_fii_dii_parser_rejects_duplicate_categories_and_mixed_dates(self):
+        with self.assertRaises(ValueError):
+            parse_fii_dii_activity([self.SAMPLE[0], self.SAMPLE[0]])
+        with self.assertRaises(ValueError):
+            parse_fii_dii_activity([
+                self.SAMPLE[0],
+                {**self.SAMPLE[1], "date": "29-Dec-2026"},
+            ])
+
+    def test_fii_dii_parser_flags_net_value_mismatch(self):
+        rows = [dict(self.SAMPLE[0], netValue="-190.00"), self.SAMPLE[1]]
+        result = parse_fii_dii_activity(rows)
+        self.assertFalse(result["all_net_values_reconcile"])
+        self.assertFalse(result["rows"][0]["net_reconciles"])
+
+    def test_fii_dii_fetch_uses_official_api_without_redirect_following(self):
+        from unittest.mock import Mock
+        response = Mock()
+        response.status_code = 200
+        response.url = "https://www.nseindia.com/api/fiidiiTradeReact"
+        response.json.return_value = self.SAMPLE
+        session = Mock()
+        session.get.return_value = response
+        result = fetch_fii_dii_activity(session=session)
+        self.assertEqual(result["date"], "2026-12-28")
+        self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
+        response.close.assert_called_once()
+
+    def test_fii_dii_fetch_rejects_untrusted_redirect(self):
+        from unittest.mock import Mock
+        response = Mock()
+        response.status_code = 302
+        response.headers = {"Location": "https://evil.example/data"}
+        session = Mock()
+        session.get.return_value = response
+        with self.assertRaises(ValueError):
+            fetch_fii_dii_activity(session=session)
+        self.assertEqual(session.get.call_count, 1)
+
+    def test_fii_dii_storage_retains_revisions_and_is_idempotent(self):
+        connection = connect(":memory:")
+        rows = parse_fii_dii_activity(self.SAMPLE)["rows"]
+        self.assertEqual(insert_institutional_flow_snapshots(connection, rows),
+                         {"inserted": 2, "skipped": 0})
+        self.assertEqual(insert_institutional_flow_snapshots(connection, rows),
+                         {"inserted": 0, "skipped": 2})
+        revised = dict(rows[0], net_value_inr_crore=-199.5, net_reconciles=False)
+        self.assertEqual(insert_institutional_flow_snapshots(connection, [revised]),
+                         {"inserted": 1, "skipped": 0})
+        stored = load_institutional_flow_snapshots(connection, start_date="2026-12-28")
+        self.assertEqual(len(stored), 3)
+        self.assertEqual({row["finality"] for row in stored}, {"PROVISIONAL"})
 
 
 class WorkbookAuditTests(unittest.TestCase):
