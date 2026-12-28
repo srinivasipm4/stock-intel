@@ -32,6 +32,11 @@ Telegram, GitHub Actions dispatch, or production mutation code.
 - Shareholding XBRL facts preserve raw unit, concept, context and dimensions.
   Percentage is never inferred from a raw share count.
 - Bulk/block transactions are not a substitute for quarter-end shareholding.
+- Direct NSE EOD, SME, MII, FII/DII and shareholding-index/XBRL downloads are
+  blocked by default. Use manually downloaded official files for local parsing.
+  Set `NSE_AUTOMATION_PERMISSION_REFERENCE` only after obtaining express
+  written permission for automated collection. Explicit RSS feeds are handled
+  separately; this does not authorize scraping other NSE endpoints.
 - News similarity never overrides issuer identity.
 - AI output is supplemental. Deterministic source facts and calculations remain
   reproducible without AI.
@@ -89,19 +94,20 @@ in INR crore, checks buy minus sell against reported net, and does not claim the
 endpoint's scope is verified. Daily snapshots must be stored to build history;
 the endpoint is not treated as a historical archive.
 
-NSE shareholding XBRL is validated only after a real issuer filing has been
-downloaded and its entity identifier reconciled against the dated security
-master. If NSE returns HTTP 403 from a hosted runner, rerun the live smoke from
-an approved network such as the project's OCI VM; do not bypass exchange
-access controls or mark the parser live-verified.
+NSE shareholding XBRL parsing is local and read-only. Fetching the filing
+index or XBRL attachment is blocked unless
+`NSE_AUTOMATION_PERMISSION_REFERENCE` records express written permission.
+Without that permission, download the official filing manually and pass the
+local file to the parser. Do not bypass exchange access controls or treat a
+successful one-off HTTP response as permission for recurring collection.
 
 BSE EOD file parsing is available for a manually obtained official file.
 Automated BSE EOD ingestion remains disabled under the project's no-paid-data
 constraint: BSE's published domestic tariff sheet lists an annual individual-
 use fee for the EOD Bhavcopy product. Do not substitute private member-portal
 access or bypass exchange access controls. Manual imports are allowed only
-when the operator has obtained the file through a permitted route. NSE UDiFF
-rows are used for SME EOD coverage when a separate SME report is not published
+when the operator has obtained the file through a permitted route. Manually obtained NSE UDiFF
+rows can be used for SME EOD coverage when a separate SME report is not published
 or discoverable for the requested session.
 
 
