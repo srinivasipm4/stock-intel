@@ -12,6 +12,7 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
+from research_engine.institutional_data import fetch_fii_dii_activity
 from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text
 from research_engine.news import parse_rss_atom, parse_public_csv, parse_public_excel, fetch_data_gov_in_resource
 
@@ -275,6 +276,28 @@ def run(start: date, lookback: int) -> dict:
             report["errors"]["data_gov_in"] = str(exc)[:1500]
     else:
         report["skipped"]["data_gov_in"] = "DATA_GOV_IN_RESOURCE_URL and DATA_GOV_IN_API_KEY are not configured"
+
+    flow_session = None
+    try:
+        flow_session = make_nse_session()
+        flow = fetch_fii_dii_activity(session=flow_session)
+        report["results"]["fii_dii"] = {
+            "date": flow["date"],
+            "categories_present": flow["categories_present"],
+            "complete_categories": flow["complete_categories"],
+            "all_net_values_reconcile": flow["all_net_values_reconcile"],
+            "finality": flow["finality"],
+            "market_level_only": flow["market_level_only"],
+            "stock_specific": flow["stock_specific"],
+            "scope": flow["rows"][0]["scope"],
+            "scope_verified": flow["rows"][0]["scope_verified"],
+            "rows": flow["rows"],
+        }
+    except Exception as exc:
+        report["errors"]["fii_dii"] = str(exc)[:1500]
+    finally:
+        if flow_session is not None:
+            flow_session.close()
 
     report.pop("_udiff_sme_verified", None)
     report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
