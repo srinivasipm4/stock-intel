@@ -8,6 +8,7 @@ from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii_dii_activity
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
+from research_engine.bse_security_master import parse_bse_security_master_csv, build_exchange_identifier_crosswalk
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
@@ -177,6 +178,54 @@ class PDFExtractionTests(unittest.TestCase):
             pdf.save()
             with self.assertRaises(ValueError):
                 extract_selected_pages(str(path), [2])
+
+
+class BSESecurityMasterTests(unittest.TestCase):
+    def test_parses_documented_bse_master_and_filters_non_equity(self):
+        payload = (
+            "Scrip Code,Instrument Code,Group Name,Scrip Name,ISIN CODE,Market Lot,Face Value,Security Type Flag\n"
+            "500325,RELIANCE,A,Reliance Industries Limited,INE002A01018,1,1000,EQ\n"
+            "100001,MFSCHEME,MF,Mutual Fund Scheme,INF000000001,1,100,MF\n"
+        )
+        result = parse_bse_security_master_csv(payload, date(2026, 12, 28), "BSE_EQ_SCRIP_28122026.csv")
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["records"][0]["scrip_code"], "500325")
+        self.assertEqual(result["records"][0]["isin"], "INE002A01018")
+        self.assertEqual(result["non_equity_rows_skipped"], 1)
+
+    def test_parses_bse_positional_file_and_flags_invalid_isin(self):
+        payload = (
+            "500325,RELIANCE,A,Reliance Industries Limited,INE002A01018,1,1000,EQ\n"
+            "500326,BAD,A,Bad ISIN,NOTANISIN,1,1000,EQ\n"
+        )
+        result = parse_bse_security_master_csv(payload, date(2026, 12, 28))
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(len(result["invalid_rows"]), 1)
+
+    def test_builds_exact_isin_crosswalk_for_xbrl_entity_identifier(self):
+        nse = [{
+            "exchange": "NSE", "symbol": "RELIANCE", "isin": "INE002A01018",
+            "observed_on": "2026-12-28", "company_name": "Reliance Industries Limited",
+        }]
+        bse = [{
+            "exchange": "BSE", "scrip_code": "500325", "symbol": "RELIANCE",
+            "isin": "INE002A01018", "observed_on": "2026-12-28",
+        }]
+        result = build_exchange_identifier_crosswalk(nse, bse)
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertEqual(result["matches"][0]["bse_entity_id_for_xbrl"], "500325")
+        self.assertEqual(result["matches"][0]["identity_basis"], "exact_isin_cross_exchange")
+
+    def test_crosswalk_quarantines_duplicate_bse_codes_for_same_isin(self):
+        nse = [{"symbol": "RELIANCE", "isin": "INE002A01018"}]
+        bse = [
+            {"scrip_code": "500325", "isin": "INE002A01018"},
+            {"scrip_code": "500326", "isin": "INE002A01018"},
+        ]
+        result = build_exchange_identifier_crosswalk(nse, bse)
+        self.assertEqual(result["matches"], [])
+        self.assertEqual(len(result["ambiguous"]), 1)
+        self.assertEqual(result["status"], "INCOMPLETE")
 
 
 class InstitutionalFlowTests(unittest.TestCase):
