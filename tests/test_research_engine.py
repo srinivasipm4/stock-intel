@@ -318,7 +318,7 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
 
     def test_security_master_parser_detects_pipe_delimited_mii_file(self):
         payload = (
-            "FinInstrmId|TckrSymb|SctySrs|FinInstrmNm|ISIN\\n"
+            "FinInstrmId|TckrSymb|SctySrs|FinInstrmNm|ISIN\n"
             "12345|GGBL|SM|GGBL LIMITED|INE0R8C01018"
         ).encode()
         parsed = parse_security_master_csv(payload, "NSE", date(2026, 12, 28))
