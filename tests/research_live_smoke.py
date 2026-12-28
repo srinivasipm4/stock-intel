@@ -476,7 +476,12 @@ def run(start: date, lookback: int) -> dict:
         required_terms = {
             "profit_and_loss": "Revenue from operations",
             "balance_sheet": "Total Assets",
-            "cash_flow": "Net Cash Flow from Operating Activities",
+            # Require independent operating, investing and cash-movement
+            # evidence from the consolidated cash-flow statement, rather
+            # than accepting a single generic cash-flow phrase.
+            "cash_flow_operating": "Net Cash Flow from Operating Activities",
+            "cash_flow_investing": "Net Cash Used in Investing Activities",
+            "cash_flow_net_change": "Net Increase in Cash and Cash Equivalents",
         }
         combined_text = "\\n".join(extracted_text.values())
         missing_terms = [term for term in required_terms.values() if term.lower() not in combined_text.lower()]
