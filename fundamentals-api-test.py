@@ -242,6 +242,7 @@ def _governed_request(
     headers: dict | None = None,
     params: dict | None = None,
     ttl_seconds: int = 6 * 60 * 60,
+    priority: bool = False,
 ) -> tuple[int | None, dict | None, dict | None, dict]:
     """Use a fresh cache entry when available; otherwise reserve quota and call once."""
     cache_key = ledger.cache_key(provider, endpoint, cache_params)
@@ -249,7 +250,7 @@ def _governed_request(
     if cached is not None:
         return 200, cached, None, {"cache_hit": True, "quota_reserved": 0}
     try:
-        window = ledger.reserve(provider, 1)
+        window = ledger.reserve(provider, 1, priority=priority)
     except QuotaExceeded:
         return None, None, {
             "provider": provider, "status": "SKIPPED_QUOTA_EXHAUSTED",
@@ -298,6 +299,8 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
 
     ledger_path = os.getenv("PROVIDER_LEDGER_PATH", ".stock_intel_provider_quota.sqlite3")
     ledger = ProviderQuotaLedger(ledger_path)
+    priority_request = os.getenv("PROVIDER_PRIORITY_REQUEST", "false").strip().lower() in {"1", "true", "yes"}
+    report["priority_request"] = priority_request
 
     dalal_key = os.getenv("DALAL_API_KEY", "").strip()
     if not dalal_key:
@@ -309,6 +312,7 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
             endpoint=f"/stocks/{symbol}/financials",
             cache_params={"period_type": "quarterly", "limit": 4,
                           "statement_type": expected_basis.lower()},
+            priority=priority_request,
             headers={"Authorization": f"Bearer {dalal_key}", "Accept": "application/json",
                      "User-Agent": USER_AGENT},
             params={"period_type": "quarterly", "limit": 4,
@@ -331,6 +335,7 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
             f"{FINCRUX_BASE}/api/financials/{symbol}",
             endpoint=f"/api/financials/{symbol}",
             cache_params={"statement_type": expected_basis.lower()},
+            priority=priority_request,
             headers={"Accept": "application/json", "User-Agent": USER_AGENT},
             params={"api_key": fincrux_key, "statement_type": expected_basis.lower()},
         )
