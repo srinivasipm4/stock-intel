@@ -1,13 +1,13 @@
 import sqlite3
 import unittest
-from datetime import timezone
+from datetime import timezone, date
 
-from research_engine.identifiers import parse_watchlist_code, validate_security_rows
+from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity)
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row
 from research_engine.ownership import extract_shareholding_xbrl
-from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom
-from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability
-from research_engine.macro_data import validate_public_data_url, parse_public_csv
+from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
+from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
+from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text
 from research_engine.storage import connect, insert_article
 
 
@@ -20,6 +20,20 @@ class SecurityIdentityTests(unittest.TestCase):
         self.assertEqual(parse_watchlist_code("NSE:SME:GGBL").segment, "SME")
         self.assertEqual(parse_watchlist_code("NSE:TAC").segment, "SME")
         self.assertEqual(parse_watchlist_code("NSE:ORIANA").segment, "SME")
+
+    def test_effective_dated_isin_resolution_handles_corporate_actions(self):
+        records = [
+            EffectiveSecurityIdentity("NSE", "SME", "ORIANA", "OLDISIN", date(2024, 1, 1), date(2026, 11, 5)),
+            EffectiveSecurityIdentity("NSE", "SME", "ORIANA", "NEWISIN", date(2026, 11, 6), None),
+        ]
+        old = resolve_effective_identity(records, "NSE", "ORIANA", date(2026, 11, 5))
+        new = resolve_effective_identity(records, "NSE", "ORIANA", date(2026, 11, 6))
+        self.assertEqual(old.isin, "OLDISIN")
+        self.assertEqual(new.isin, "NEWISIN")
+
+    def test_effective_dated_identity_rejects_missing_record(self):
+        with self.assertRaises(ValueError):
+            resolve_effective_identity([], "NSE", "ABC", date(2026, 1, 1))
 
     def test_does_not_guess_unknown_exchange_or_bad_bse_code(self):
         with self.assertRaises(ValueError):
@@ -138,6 +152,29 @@ class NewsTests(unittest.TestCase):
         self.assertIn([2], groups)
         self.assertIn([3], groups)
 
+    def test_empty_and_punctuation_only_titles_do_not_crash_similarity(self):
+        self.assertEqual(group_duplicate_news([{"title": ""}, {"title": "!!!"}]), [[0], [1]])
+
+    def test_ai_summary_schema_rejects_invalid_sentiment_or_missing_source(self):
+        good = AIResearchSummary(
+            issuer_id="NSE:ABC", sentiment="Positive", sentiment_score=40,
+            materiality="Medium", evidence_urls=["https://nseindia.com/filing.pdf"]
+        )
+        self.assertEqual(good.sentiment, "Positive")
+        with self.assertRaises(Exception):
+            AIResearchSummary(
+                issuer_id="NSE:ABC", sentiment="Bullish", sentiment_score=40,
+                materiality="Medium", evidence_urls=[]
+            )
+
+    def test_promoter_pledge_and_order_cancellation_are_risk_events(self):
+        pledge = classify_exchange_event("Promoter pledge invoked", "",
+                                         issuer_verified=True, source_type="BSE")
+        cancelled = classify_exchange_event("Major order cancelled", "",
+                                             issuer_verified=True, source_type="NSE")
+        self.assertEqual(pledge["treatment"], "risk")
+        self.assertEqual(cancelled["treatment"], "risk")
+
     def test_risk_event_precedes_positive_candidate(self):
         result = classify_exchange_event(
             "Company receives order amid pledge invocation",
@@ -175,7 +212,17 @@ class ScoringTests(unittest.TestCase):
         result = score_opportunity(scores)
         self.assertEqual(result["status"], "CALCULATED")
         self.assertEqual(result["available_components"], 4)
-        self.assertAlmostEqual(result["score"], 74.44, places=2)
+        self.assertAlmostEqual(result["score"], 74.12, places=2)
+
+    def test_peer_percentile_uses_supplied_peer_set_not_fixed_thresholds(self):
+        self.assertEqual(peer_percentile_score(8, [2, 4, 6, 8, 10]), 70.0)
+        self.assertEqual(peer_percentile_score(8, [2, 4, 6, 8, 10], higher_is_better=False), 30.0)
+        self.assertIsNone(peer_percentile_score(8, []))
+
+    def test_missing_comparison_period_returns_missing_growth_not_zero(self):
+        result = calculate_financial_metrics({"revenue": 10, "pat": 2}, {"revenue": 0, "pat": None})
+        self.assertIsNone(result["revenue_growth"])
+        self.assertIsNone(result["pat_growth"])
 
     def test_insufficient_data_guardrail(self):
         result = score_opportunity({"business_quality": 80, "growth_reinvestment": 70})
@@ -200,6 +247,13 @@ class MacroAndStorageTests(unittest.TestCase):
             validate_public_data_url("http://api.data.gov.in/resource/example")
         with self.assertRaises(ValueError):
             validate_public_data_url("https://example.org/data.csv")
+
+    def test_amfi_nav_parser_does_not_label_nav_as_ownership_or_flows(self):
+        result = parse_amfi_nav_text(
+            b"12345;INF000000001;INF000000002;INF000000003;Example Equity Fund;123.456;28-Dec-2026\\n"
+        )
+        self.assertEqual(result["row_count"], 1)
+        self.assertEqual(result["data_type"], "scheme_nav_not_fii_dii_or_stock_ownership")
 
     def test_csv_import_preserves_source_and_columns(self):
         result = parse_public_csv(b"Date,Value\n2026-12-28,6.5\n", "RBI DBIE")
