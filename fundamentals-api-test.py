@@ -1,0 +1,294 @@
+"""One-shot, isolated DalalOS/Fincrux financials API validation.
+
+No retries are performed. In particular, HTTP 429 responses are recorded and
+never retried because provider quotas may be small. This script does not write
+to Google Sheets, Telegram, or production monitoring state.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import requests
+
+DALALOS_BASE = "https://mcp.dalalos.in/v1"
+FINCRUX_BASE = "https://api.fincrux.org"
+TIMEOUT_SECONDS = 25
+USER_AGENT = "StockIntel-Isolated-Fundamentals-Test/1.0"
+
+
+def _period_values(rows: Any) -> list[str]:
+    if not isinstance(rows, list):
+        return []
+    found: list[str] = []
+    date_keys = ("period_end", "period", "date", "quarter", "year", "as_of", "end_date", "period_end_date")
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for key in date_keys:
+            value = row.get(key)
+            if isinstance(value, (str, int, float)) and str(value).strip():
+                text = str(value).strip()
+                if text not in found:
+                    found.append(text)
+                break
+    return found[:12]
+
+
+def _http_failure(provider: str, status_code: int) -> dict:
+    if status_code == 429:
+        category = "RATE_LIMITED_NO_RETRY"
+    elif status_code in (401, 403):
+        category = "AUTHENTICATION_OR_PERMISSION_ERROR"
+    elif status_code == 402:
+        category = "PLAN_OR_CREDIT_LIMIT"
+    elif status_code == 404:
+        category = "NOT_FOUND_OR_CONSOLIDATED_DATA_UNAVAILABLE"
+    else:
+        category = "HTTP_ERROR"
+    return {
+        "provider": provider,
+        "status": "FAILED",
+        "http_status": status_code,
+        "error_category": category,
+        "retry_performed": False,
+    }
+
+
+def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "consolidated") -> dict:
+    if not isinstance(payload, dict):
+        return {"provider": "DalalOS", "status": "INVALID_RESPONSE", "reason": "JSON root is not an object"}
+    if payload.get("status") != "success" or not isinstance(payload.get("data"), dict):
+        return {
+            "provider": "DalalOS", "status": "API_ERROR",
+            "reason_code": payload.get("reason_code"),
+            "error_present": bool(payload.get("error")),
+        }
+    data = payload["data"]
+    actual_symbol = str(data.get("nse_symbol") or "").upper()
+    served_basis = str(
+        data.get("statement_type")
+        or (data.get("statement_scope") or {}).get("served")
+        or ""
+    ).lower()
+    periods = data.get("periods")
+    if not isinstance(periods, list):
+        periods = []
+    period_rows = [row for row in periods if isinstance(row, dict)]
+    latest = period_rows[0] if period_rows else {}
+    identity_ok = actual_symbol == symbol.upper()
+    basis_ok = served_basis == expected_basis.lower()
+    periods_ok = bool(period_rows)
+    return {
+        "provider": "DalalOS",
+        "status": "PASS" if identity_ok and basis_ok and periods_ok else "VALIDATION_FAILED",
+        "company": data.get("name"),
+        "requested_symbol": symbol.upper(),
+        "returned_symbol": actual_symbol,
+        "isin": data.get("isin"),
+        "bse_code": data.get("bse_code"),
+        "sector": data.get("sector"),
+        "industry": data.get("industry"),
+        "requested_basis": expected_basis.lower(),
+        "served_basis": served_basis,
+        "statement_scope": data.get("statement_scope"),
+        "period_type": data.get("period_type"),
+        "currency": data.get("currency"),
+        "period_count": len(period_rows),
+        "period_ends": [str(row.get("period_end")) for row in period_rows if row.get("period_end")],
+        "latest_period": latest.get("period_end"),
+        "latest_source": latest.get("source"),
+        "latest_data_basis": latest.get("data_basis"),
+        "latest_income_fields": sorted((latest.get("income") or {}).keys()) if isinstance(latest.get("income"), dict) else [],
+        "latest_balance_sheet_fields": sorted((latest.get("balance_sheet") or {}).keys()) if isinstance(latest.get("balance_sheet"), dict) else [],
+        "latest_cash_flow_available": latest.get("cash_flow_available"),
+        "cached_at": payload.get("cached_at"),
+        "stale": payload.get("stale"),
+        "data_age_seconds": payload.get("data_age_seconds"),
+        "identity_ok": identity_ok,
+        "basis_ok": basis_ok,
+        "periods_ok": periods_ok,
+    }
+
+
+def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "consolidated") -> dict:
+    if not isinstance(payload, dict):
+        return {"provider": "Fincrux", "status": "INVALID_RESPONSE", "reason": "JSON root is not an object"}
+    if str(payload.get("success", "")).lower() not in {"true", "1"}:
+        return {
+            "provider": "Fincrux", "status": "API_ERROR",
+            "message_present": bool(payload.get("message")),
+        }
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return {"provider": "Fincrux", "status": "SCHEMA_ERROR", "reason": "data object is missing"}
+    actual_symbol = str(payload.get("trading_symbol") or "").upper()
+    served_basis = str(data.get("statement_type") or "").lower()
+    # Fincrux documentation currently lists quarterly_results; its example
+    # response has also used the misspelling quaterly_results. Record either.
+    quarterly_key = "quarterly_results" if "quarterly_results" in data else (
+        "quaterly_results" if "quaterly_results" in data else None
+    )
+    sections = {
+        "quarterly_results": quarterly_key,
+        "profit_and_loss": "profit_and_loss",
+        "balance_sheet": "balance_sheet",
+        "cash_flows": "cash_flows",
+        "ratios": "ratios",
+        "shareholding_quarterly": "shareholding_quarterly",
+        "shareholding_yearly": "shareholding_yearly",
+    }
+    section_counts: dict[str, int | None] = {}
+    section_periods: dict[str, list[str]] = {}
+    missing_sections: list[str] = []
+    for logical_name, actual_key in sections.items():
+        if actual_key is None or actual_key not in data:
+            missing_sections.append(logical_name)
+            section_counts[logical_name] = None
+            section_periods[logical_name] = []
+            continue
+        value = data.get(actual_key)
+        if not isinstance(value, list):
+            missing_sections.append(logical_name)
+            section_counts[logical_name] = None
+            section_periods[logical_name] = []
+            continue
+        section_counts[logical_name] = len(value)
+        section_periods[logical_name] = _period_values(value)
+    identity_ok = actual_symbol == symbol.upper()
+    basis_ok = served_basis == expected_basis.lower()
+    schema_ok = not missing_sections
+    has_financial_rows = any(
+        (section_counts.get(key) or 0) > 0
+        for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows")
+    )
+    return {
+        "provider": "Fincrux",
+        "status": "PASS" if identity_ok and basis_ok and schema_ok and has_financial_rows else "VALIDATION_FAILED",
+        "company": payload.get("company") or payload.get("company_name"),
+        "requested_symbol": symbol.upper(),
+        "returned_symbol": actual_symbol,
+        "requested_basis": expected_basis.lower(),
+        "served_basis": served_basis,
+        "last_updated_at": data.get("last_updated_at") or payload.get("last_updated"),
+        "quarterly_section_key": quarterly_key,
+        "section_counts": section_counts,
+        "section_periods": section_periods,
+        "missing_or_invalid_sections": missing_sections,
+        "has_financial_rows": has_financial_rows,
+        "identity_ok": identity_ok,
+        "basis_ok": basis_ok,
+        "schema_ok": schema_ok,
+    }
+
+
+def _request_json(provider: str, url: str, *, headers: dict | None = None,
+                  params: dict | None = None) -> tuple[int | None, dict | None, dict | None]:
+    """Perform exactly one request; never retry or print request URLs/credentials."""
+    try:
+        response = requests.get(
+            url, headers=headers or {}, params=params or {},
+            timeout=TIMEOUT_SECONDS, allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        return None, None, {
+            "provider": provider, "status": "NETWORK_ERROR",
+            "error_type": type(exc).__name__, "retry_performed": False,
+        }
+    try:
+        status_code = int(response.status_code)
+        if status_code != 200:
+            return status_code, None, _http_failure(provider, status_code)
+        try:
+            payload = response.json()
+        except ValueError:
+            return status_code, None, {
+                "provider": provider, "status": "INVALID_JSON",
+                "retry_performed": False,
+            }
+        if not isinstance(payload, dict):
+            return status_code, None, {
+                "provider": provider, "status": "INVALID_RESPONSE",
+                "reason": "JSON root is not an object",
+            }
+        return status_code, payload, None
+    finally:
+        response.close()
+
+
+def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dict:
+    symbol = re.sub(r"[^A-Z0-9&._-]", "", str(symbol or "").upper())
+    if not symbol:
+        raise ValueError("A valid NSE trading symbol is required")
+    if expected_basis.lower() not in {"consolidated", "standalone"}:
+        raise ValueError("statement basis must be consolidated or standalone")
+
+    report: dict[str, Any] = {
+        "run_date_utc": date.today().isoformat(),
+        "symbol": symbol,
+        "expected_statement_basis": expected_basis.lower(),
+        "production_changes": False,
+        "retry_policy": "one request per provider; no automatic retries; HTTP 429 is not retried",
+        "providers": {},
+    }
+
+    dalal_key = os.getenv("DALAL_API_KEY", "").strip()
+    if not dalal_key:
+        report["providers"]["dalalos"] = {"provider": "DalalOS", "status": "SKIPPED_MISSING_SECRET"}
+    else:
+        status, payload, error = _request_json(
+            "DalalOS",
+            f"{DALALOS_BASE}/stocks/{symbol}/financials",
+            headers={"Authorization": f"Bearer {dalal_key}", "Accept": "application/json",
+                     "User-Agent": USER_AGENT},
+            params={"period_type": "quarterly", "limit": 4,
+                    "statement_type": expected_basis.lower()},
+        )
+        report["providers"]["dalalos"] = error or validate_dalalos_payload(payload or {}, symbol, expected_basis)
+        report["providers"]["dalalos"]["http_status"] = status
+
+    fincrux_key = os.getenv("FINCRUX_API_KEY", "").strip()
+    if not fincrux_key:
+        report["providers"]["fincrux"] = {"provider": "Fincrux", "status": "SKIPPED_MISSING_SECRET"}
+    else:
+        status, payload, error = _request_json(
+            "Fincrux",
+            f"{FINCRUX_BASE}/api/financials/{symbol}",
+            headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+            params={"api_key": fincrux_key, "statement_type": expected_basis.lower()},
+        )
+        report["providers"]["fincrux"] = error or validate_fincrux_payload(payload or {}, symbol, expected_basis)
+        report["providers"]["fincrux"]["http_status"] = status
+
+    dalal_periods = set(report["providers"]["dalalos"].get("period_ends", []))
+    fincrux_periods: set[str] = set()
+    fincrux_period_sections = report["providers"]["fincrux"].get("section_periods", {})
+    for values in fincrux_period_sections.values():
+        fincrux_periods.update(values)
+    report["period_alignment"] = {
+        "dalalos_periods": sorted(dalal_periods),
+        "fincrux_periods": sorted(fincrux_periods),
+        "overlap": sorted(dalal_periods & fincrux_periods),
+        "dalalos_only": sorted(dalal_periods - fincrux_periods),
+        "fincrux_only": sorted(fincrux_periods - dalal_periods),
+        "note": "Period alignment only. Numeric values are not compared until field names, units, and reporting bases are independently mapped.",
+    }
+
+    statuses = [item.get("status") for item in report["providers"].values()]
+    report["status"] = "PASS" if statuses and all(value == "PASS" for value in statuses) else "PARTIAL_OR_FAILED"
+    return report
+
+
+if __name__ == "__main__":
+    symbol = os.getenv("TEST_SYMBOL", "ADANIPORTS")
+    basis = os.getenv("TEST_STATEMENT_BASIS", "consolidated")
+    report = run(symbol, basis)
+    output_path = Path(os.getenv("REPORT_PATH", "fundamentals-api-report.json"))
+    output_path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    sys.exit(0 if report["status"] == "PASS" else 1)
