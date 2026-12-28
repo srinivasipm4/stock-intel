@@ -81,6 +81,7 @@ STATEMENT_EVIDENCE = {
     ),
     "consolidated_cash_flow": (
         "net cash from operating activities",
+        "net cash flow from operating activities",
         "net cash generated from operating activities",
         "net cash used in operating activities",
         "cash flows from operating activities",
