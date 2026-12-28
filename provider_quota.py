@@ -37,10 +37,16 @@ class ProviderQuotaLedger:
         *,
         dalalos_monthly_cap: int = 500,
         fincrux_daily_cap: int = 5,
+        dalalos_routine_target: int = 300,
+        fincrux_routine_target: int = 3,
     ) -> None:
         self.db_path = str(db_path)
         self.caps = {"dalalos": int(dalalos_monthly_cap), "fincrux": int(fincrux_daily_cap)}
-        if any(value < 0 for value in self.caps.values()):
+        self.targets = {
+            "dalalos": min(int(dalalos_routine_target), self.caps["dalalos"]),
+            "fincrux": min(int(fincrux_routine_target), self.caps["fincrux"]),
+        }
+        if any(value < 0 for value in self.caps.values()) or any(value < 0 for value in self.targets.values()):
             raise ValueError("quota caps must be non-negative")
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -123,8 +129,11 @@ class ProviderQuotaLedger:
             ).fetchone()
         return row is not None
 
-    def reserve(self, provider: str, units: int = 1, *, now: datetime | None = None) -> str:
-        """Reserve estimated quota atomically before making one network request."""
+    def reserve(
+        self, provider: str, units: int = 1, *, priority: bool = False,
+        now: datetime | None = None,
+    ) -> str:
+        """Reserve quota atomically; priority=True may use the protected reserve."""
         provider = self._provider(provider)
         if isinstance(units, bool) or int(units) != units or units <= 0:
             raise ValueError("units must be a positive integer")
@@ -143,8 +152,10 @@ class ProviderQuotaLedger:
                 (provider, window),
             ).fetchone()
             used = int(row["units"]) if row else 0
-            if used + int(units) > self.caps[provider]:
-                raise QuotaExceeded(f"{provider} quota exhausted for {window}")
+            limit = self.caps[provider] if priority else self.targets[provider]
+            if used + int(units) > limit:
+                label = "hard quota" if priority else "routine target"
+                raise QuotaExceeded(f"{provider} {label} exhausted for {window}")
             conn.execute(
                 """INSERT INTO provider_usage(provider,window_key,units,updated_at)
                    VALUES(?,?,?,?) ON CONFLICT(provider,window_key)
