@@ -10,7 +10,7 @@ from research_engine.scoring import calculate_financial_metrics, score_opportuni
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource
 from research_engine.storage import connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
-from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report)
+from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
 from research_engine.price_metrics import calculate_price_metrics
@@ -412,6 +412,57 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(audit["counts"]["matched"], 1)
         self.assertEqual(audit["counts"]["ambiguous"], 1)
 
+
+
+    def test_daily_reports_api_selects_sme_file_and_validates_payload(self):
+        from unittest.mock import patch
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {"CurrentDay": [{
+                    "displayName": "SME - Bhavcopy file (csv)",
+                    "fileKey": "SME-BHAVCOPY-CSV",
+                    "tradingDate": "24-Dec-2026",
+                    "filePath": "https://nsearchives.nseindia.com//content/sme/",
+                    "fileActlName": "sme24122026.csv",
+                }], "PreviousDay": []}
+        payload = b"SYMBOL,SERIES,DATE1\\nGGBL,SM,24-Dec-2026"
+        with patch("research_engine.source_catalog.requests.get", return_value=Response()) as request:
+            with patch("research_engine.source_catalog.download_official_file", return_value=payload):
+                result = download_nse_daily_report("sme_eod", date(2026, 12, 28), 10)
+        self.assertEqual(result["trade_date"], "2026-12-24")
+        self.assertEqual(result["file_key"], "SME-BHAVCOPY-CSV")
+        self.assertIn("sme24122026.csv", result["url"])
+        self.assertIn("key=sme", request.call_args.args[0])
+
+    def test_daily_reports_api_selects_nse_security_master_not_bse_exclusive(self):
+        from unittest.mock import patch
+        import gzip
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {"CurrentDay": [
+                    {"displayName": "CM - MII - Security File (.gz) (NSE Listed securities)",
+                     "fileKey": "CM-MII-SECURITY-FILE",
+                     "tradingDate": "28-Dec-2026",
+                     "filePath": "https://nsearchives.nseindia.com//content/cm/",
+                     "fileActlName": "NSE_CM_security_28122026.csv.gz"},
+                    {"displayName": "CM - MII - Security File (.gz) (NSE Listed and BSE Exclusive securities)",
+                     "fileKey": "CM-MII-SECURITY-FILE-INTEROP",
+                     "tradingDate": "28-Dec-2026",
+                     "filePath": "https://nsearchives.nseindia.com//content/cm/",
+                     "fileActlName": "NSE_CM_security_interop_28122026.csv.gz"},
+                ], "PreviousDay": []}
+        payload = gzip.compress(b"FinInstrmId,TckrSymb,SctySrs,ISIN\\n1,GGBL,SM,INE0R8C01018")
+        with patch("research_engine.source_catalog.requests.get", return_value=Response()):
+            with patch("research_engine.source_catalog.download_official_file", return_value=payload) as download:
+                result = download_nse_daily_report("security_master", date(2026, 12, 28), 10)
+        self.assertEqual(result["file_key"], "CM-MII-SECURITY-FILE")
+        self.assertNotIn("interop", result["url"])
+        self.assertEqual(result["validation"]["format"], "gzip_csv")
+        download.assert_called_once()
 
     def test_latest_catalogue_download_selects_dated_sme_report(self):
         from unittest.mock import patch
