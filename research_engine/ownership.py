@@ -99,5 +99,11 @@ def extract_shareholding_xbrl(payload: bytes, expected_entity_ids: set[str]) -> 
         "units": units,
         "facts": facts,
         "eligible_for_ownership_scoring": False,
+        "scoring_blockers": [
+            "percentage_scale_and_unit_semantics_not_independently_verified",
+            "shareholder_group_taxonomy_mapping_requires_review",
+            "reported_shareholding_totals_not_yet_reconciled",
+            "dated_cross_exchange_entity_crosswalk_required_for_each_issuer",
+        ],
         "note": "Raw XBRL facts only. Enable scoring only after taxonomy, unit, period and filing reconciliation.",
     }
