@@ -806,10 +806,12 @@ class MacroAndStorageTests(unittest.TestCase):
         self.assertEqual(loaded[0]["effective_from"], date(2024, 1, 1))
         self.assertEqual(loaded[0]["date_basis"], "official_exchange_effective_dates")
         history = build_effective_security_history(loaded)
-        # An undated identity transition must not be silently merged into an
-        # official effective-dated history; quarantine the conflict.
-        self.assertEqual(history["date_basis"], "none")
-        self.assertEqual(history["records"], [])
+        # Preserve the official interval, but close it before the first
+        # unverified transition and quarantine the new identity.
+        self.assertEqual(history["date_basis"], "official_start_inferred_end_due_unverified_transition")
+        self.assertEqual(len(history["records"]), 1)
+        self.assertEqual(history["records"][0].effective_from, date(2024, 1, 1))
+        self.assertEqual(history["records"][0].effective_to, date(2026, 11, 6))
         self.assertEqual(
             history["ambiguous_observations"][0]["reason"],
             "mixed_official_and_inferred_identities",
