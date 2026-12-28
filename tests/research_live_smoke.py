@@ -11,6 +11,12 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 
 
+def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
+    observed = {row.get("trade_date").isoformat() if row.get("trade_date") else None for row in rows}
+    if observed != {expected}:
+        raise RuntimeError(f"{dataset} trade-date mismatch: expected {expected}, observed {sorted(map(str, observed))[:5]}")
+
+
 def _download_latest(dataset: str, start: date, lookback: int) -> dict:
     failures = []
     for offset in range(lookback + 1):
@@ -35,6 +41,7 @@ def run(start: date, lookback: int) -> dict:
     try:
         udiff = _download_latest("udiff_eod", start, lookback)
         rows = parse_bhavcopy_zip(udiff["content"], "NSE", udiff["url"])
+        _assert_single_trade_date(rows, udiff["trade_date"], "UDiFF")
         symbols = {row["symbol"] for row in rows if row["symbol"]}
         report["results"]["udiff_eod"] = {
             "trade_date": udiff["trade_date"], "rows": len(rows),
@@ -49,7 +56,9 @@ def run(start: date, lookback: int) -> dict:
     try:
         sme = _download_latest("sme_eod", start, lookback)
         rows = parse_bhavcopy_csv(sme["content"], "NSE", sme["url"])
-        symbols = {row["symbol"] for row in rows if row["symbol"]}
+        _assert_single_trade_date(rows, sme["trade_date"], "SME")
+        symbols = {row["symbol"] for row in rows
+                   if row["symbol"] and row.get("segment") == "SME"}
         missing = sorted(target - symbols)
         report["results"]["sme_eod"] = {
             "trade_date": sme["trade_date"], "rows": len(rows),
@@ -66,38 +75,54 @@ def run(start: date, lookback: int) -> dict:
         rows = parse_security_master_csv(
             master["content"], "NSE", date.fromisoformat(master["trade_date"])
         )
+        as_of = date.fromisoformat(master["trade_date"])
         by_symbol = {}
         for row in rows:
-            if row["symbol"] in target:
+            if row["symbol"] not in target or row.get("segment") != "SME":
+                continue
+            start_date, end_date = row.get("effective_from"), row.get("effective_to")
+            if start_date is None or start_date > as_of:
+                continue
+            if end_date is not None and end_date < as_of:
+                continue
+            if row.get("isin"):
                 by_symbol.setdefault(row["symbol"], []).append({
                     "symbol": row["symbol"], "series": row["series"],
                     "segment": row["segment"], "isin": row["isin"],
-                    "effective_from": row["effective_from"],
-                    "effective_to": row["effective_to"],
+                    "effective_from": start_date,
+                    "effective_to": end_date,
                     "observed_on": row["observed_on"],
                 })
-        missing = sorted(symbol for symbol in target if not by_symbol.get(symbol))
+        invalid = {symbol: len(by_symbol.get(symbol, []))
+                   for symbol in sorted(target) if len(by_symbol.get(symbol, [])) != 1}
         report["results"]["security_master"] = {
             "trade_date": master["trade_date"], "rows": len(rows),
-            "target_security_records": by_symbol, "missing_symbols": missing,
+            "active_target_security_records": by_symbol,
+            "invalid_identity_counts": invalid,
         }
-        if missing:
-            raise RuntimeError("MII security master missing expected symbols: " + ", ".join(missing))
+        if invalid:
+            raise RuntimeError("MII security master did not yield exactly one effective-dated SME ISIN per target: " + str(invalid))
     except Exception as exc:
         report["errors"]["security_master"] = str(exc)[:1500]
 
     try:
         full = _download_latest("full_bhavcopy", start, lookback)
         rows = parse_bhavcopy_csv(full["content"], "NSE", full["url"])
+        _assert_single_trade_date(rows, full["trade_date"], "Full Bhavcopy")
         delivery_qty_rows = sum(row.get("delivery_qty") is not None for row in rows)
         delivery_pct_rows = sum(row.get("delivery_pct") is not None for row in rows)
+        invalid_delivery_pct_rows = sum(
+            row.get("delivery_pct") is not None
+            and not 0 <= row["delivery_pct"] <= 100 for row in rows
+        )
         report["results"]["full_bhavcopy"] = {
             "trade_date": full["trade_date"], "rows": len(rows),
             "delivery_qty_rows": delivery_qty_rows,
             "delivery_pct_rows": delivery_pct_rows,
+            "invalid_delivery_pct_rows": invalid_delivery_pct_rows,
         }
-        if not rows or not delivery_pct_rows:
-            raise RuntimeError("Full Bhavcopy did not expose expected delivery fields")
+        if not rows or not delivery_pct_rows or invalid_delivery_pct_rows:
+            raise RuntimeError("Full Bhavcopy did not expose valid delivery fields")
     except Exception as exc:
         report["errors"]["full_bhavcopy"] = str(exc)[:1500]
 
