@@ -1,0 +1,5 @@
+watchlist_code,exchange,segment,exchange_identifier,isin,effective_from,effective_to,identity_status,notes
+BOM:505685,BSE,EQUITY,505685,,,,"scrip_code_verified_isin_pending","Resolve ISIN from dated official security master; BSE downloads manual pending terms review"
+NSE:SME:GGBL,NSE,SME,GGBL,,,,"symbol_segment_verified_isin_pending","Resolve ISIN from dated official NSE security master"
+NSE:TAC,NSE,SME,TAC,,,,"symbol_segment_verified_isin_pending","Resolve ISIN from dated official NSE security master"
+NSE:ORIANA,NSE,SME,ORIANA,,,,"effective_dated_isin_required","Corporate action in Nov-2026; resolve old/new ISIN from dated exchange master and action record"
