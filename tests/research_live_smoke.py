@@ -12,7 +12,7 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
-from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
+from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text, parse_public_csv, parse_public_excel, fetch_data_gov_in_resource
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
@@ -224,6 +224,24 @@ def run(start: date, lookback: int) -> dict:
         }
     except Exception as exc:
         report["errors"]["amfi_nav"] = str(exc)[:1500]
+
+    rbi_url = os.getenv("RBI_DBIE_EXPORT_URL", "").strip()
+    if rbi_url:
+        try:
+            rbi_payload = fetch_public_csv(rbi_url)
+            if rbi_url.lower().split("?", 1)[0].endswith((".xls", ".xlsx")):
+                rbi = parse_public_excel(rbi_payload, "RBI DBIE")
+            else:
+                rbi = parse_public_csv(rbi_payload, "RBI DBIE")
+            report["results"]["rbi_dbie"] = {
+                "rows": rbi["row_count"],
+                "columns": rbi["columns"],
+                "sample_fields": sorted(rbi["rows"][0].keys()) if rbi.get("rows") else [],
+            }
+        except Exception as exc:
+            report["errors"]["rbi_dbie"] = str(exc)[:1500]
+    else:
+        report["skipped"]["rbi_dbie"] = "RBI_DBIE_EXPORT_URL is not configured"
 
     data_gov_url = os.getenv("DATA_GOV_IN_RESOURCE_URL", "").strip()
     data_gov_key = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
