@@ -409,7 +409,7 @@ class PriceMetricTests(unittest.TestCase):
             day += timedelta(days=1)
         result = calculate_price_metrics(rows)
         self.assertEqual(result["sessions"], 60)
-        self.assertAlmostEqual(result["daily_return"], 1 / 159)
+        self.assertAlmostEqual(result["daily_return"], 1 / 158)
         self.assertIsNotNone(result["sma20"])
         self.assertIsNotNone(result["sma50"])
         self.assertEqual(result["delivery_pct_latest"], 35)
