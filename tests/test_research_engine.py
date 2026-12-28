@@ -21,7 +21,7 @@ from research_engine.security_master import parse_security_master_csv, reconcile
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
 from research_engine.article_extract import extract_article_html, validate_public_article_url
-from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages, download_public_pdf
+from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages, download_public_pdf, score_statement_page_text
 from research_engine.price_metrics import calculate_price_metrics
 from research_engine.backtest import evaluate_point_in_time_signals
 from research_engine.pdf_extract import locate_statement_pages, extract_selected_pages
@@ -222,6 +222,12 @@ class MarketDataTests(unittest.TestCase):
 
 
 class PDFExtractionTests(unittest.TestCase):
+    def test_statement_page_evidence_rejects_contents_only_heading(self):
+        contents = "Contents: Consolidated Statement of Profit and Loss 145"
+        statement = "Consolidated Statement of Profit and Loss Revenue from operations 1000 Profit before tax 100"
+        self.assertEqual(score_statement_page_text("consolidated_profit_and_loss", contents), 0)
+        self.assertEqual(score_statement_page_text("consolidated_profit_and_loss", statement), 2)
+
     def test_locates_and_extracts_only_requested_statement_pages(self):
         import tempfile
         from pathlib import Path
@@ -232,7 +238,8 @@ class PDFExtractionTests(unittest.TestCase):
             pdf.drawString(72, 750, "Annual Report 2026")
             pdf.showPage()
             pdf.drawString(72, 750, "Consolidated Statement of Profit and Loss")
-            pdf.drawString(72, 720, "Revenue 1000")
+            pdf.drawString(72, 720, "Revenue from operations 1000")
+            pdf.drawString(72, 700, "Profit before tax 100")
             pdf.showPage()
             pdf.drawString(72, 750, "Consolidated Balance Sheet")
             pdf.save()
