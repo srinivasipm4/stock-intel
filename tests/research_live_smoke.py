@@ -161,7 +161,7 @@ def run(start: date, lookback: int) -> dict:
         }
         invalid = {symbol: len(by_symbol.get(symbol, {}))
                    for symbol in sorted(target) if len(by_symbol.get(symbol, {})) != 1}
-        first_row = rows[0] if rows else {}
+        first_row = next((row for row in rows if row.get("symbol") in target), rows[0] if rows else {})
         report["results"]["security_master"] = {
             "trade_date": master["trade_date"], "rows": len(rows),
             "header_fields": list(first_row.get("raw_fields", {}).keys()),
