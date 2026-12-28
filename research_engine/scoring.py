@@ -68,6 +68,23 @@ def calculate_financial_metrics(current: Mapping, previous: Mapping | None = Non
     }
 
 
+def validate_balance_sheet_equation(total_assets: float, total_equity: float,
+                                  total_liabilities: float, tolerance: float = 0.01) -> dict:
+    """Check assets = equity + liabilities after unit normalization."""
+    values = (float(total_assets), float(total_equity), float(total_liabilities), float(tolerance))
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Balance-sheet values and tolerance must be finite")
+    if any(value < 0 for value in values) or tolerance < 0:
+        raise ValueError("Balance-sheet values and tolerance must be non-negative")
+    difference = values[0] - (values[1] + values[2])
+    return {
+        "valid": abs(difference) <= tolerance,
+        "difference": difference,
+        "tolerance": tolerance,
+        "equation": "total_assets_equals_total_equity_plus_total_liabilities",
+    }
+
+
 def calculate_financial_metrics_from_facts(
     revenue: float,
     pat: float,
