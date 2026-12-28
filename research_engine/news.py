@@ -135,7 +135,7 @@ EVENT_RULES = [
     ("default_or_repayment_failure", "risk", re.compile(r"\b(default|failure to pay|repayment failure|loan recall|wilful defaulter|non[- ]payment of dues)\b", re.I)),
     ("order_cancellation_or_delay", "risk", re.compile(r"\b(order cancelled|contract terminated|order cancellation|project delayed|contract rescinded|work order withdrawn)\b", re.I)),
     ("litigation_or_regulatory", "risk", re.compile(r"\b(litigation|court order|show cause|penalty|regulatory action|insolvency|adjudication order)\b", re.I)),
-    ("promoter_stake_sale", "needs_review", re.compile(r"\b(promoter|promoter group).{0,60}\b(sold|disposed|stake sale|divested)\b|\b(sold|disposed|divested).{0,60}\b(promoter|promoter group)\b", re.I)),
+    ("promoter_stake_sale", "needs_review", re.compile(r"\b(promoter|promoter group).{0,60}\b(sell|sells|selling|sold|disposed|stake sale|divested|offloaded)\b|\b(sell|sells|selling|sold|disposed|divested|offloaded).{0,60}\b(promoter|promoter group)\b", re.I)),
     ("promoter_stake_increase", "ownership_event_candidate", re.compile(r"\b(promoter|promoter group).{0,60}\b(acquired|purchased|stake increase|bought)\b|\b(acquired|purchased|bought).{0,60}\b(promoter|promoter group)\b", re.I)),
     ("order_or_contract", "candidate_positive", re.compile(r"\b(order win|receives? (?:an? )?order|awarded? (?:a )?contract|work order|letter of award|purchase order)\b", re.I)),
     ("capacity_or_capex", "candidate_positive", re.compile(r"\b(capacity expansion|commissioning|capex|capital expenditure|new plant|commercial production commenced)\b", re.I)),
