@@ -1008,6 +1008,25 @@ class CorporateActionTests(unittest.TestCase):
                   "source_url": "https://example.com/filing.pdf"}]
             )
 
+    def test_reverse_split_can_raise_adjusted_historical_prices(self):
+        result = adjust_price_history_for_corporate_actions(
+            [{"trade_date": "2026-01-01", "close": 20}],
+            [{"action_type": "consolidation", "ex_date": "2026-01-02",
+              "old_shares": 5, "new_shares": 1,
+              "source_url": "https://www.nseindia.com/consolidation.pdf"}]
+        )
+        self.assertAlmostEqual(result["rows"][0]["adjusted_close"], 100)
+
+    def test_rights_issue_above_market_price_has_factor_above_one(self):
+        result = adjust_price_history_for_corporate_actions(
+            [{"trade_date": "2026-01-01", "close": 100}],
+            [{"action_type": "rights_issue", "ex_date": "2026-01-02",
+              "existing_shares": 1, "rights_shares": 1,
+              "previous_close": 100, "subscription_price": 120,
+              "source_url": "https://www.nseindia.com/rights.pdf"}]
+        )
+        self.assertAlmostEqual(result["rows"][0]["adjusted_close"], 110)
+
     def test_split_requires_source_ratio_and_ex_date(self):
         with self.assertRaises(ValueError):
             adjust_price_history_for_corporate_actions(
