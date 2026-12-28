@@ -11,7 +11,7 @@ from research_engine.ownership import (
 )
 from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii_dii_activity
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
-from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
+from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod, audit_watchlist_metadata
 from research_engine.bse_security_master import parse_bse_security_master_csv, build_exchange_identifier_crosswalk
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary, build_google_news_rss_url, fetch_rss_feed
 from research_engine.scoring import calculate_financial_metrics, calculate_financial_metrics_from_facts, validate_balance_sheet_equation, score_opportunity, validate_peer_comparability, peer_percentile_score
@@ -540,6 +540,31 @@ class WorkbookAuditTests(unittest.TestCase):
             workbook.save(path)
             rows = load_watchlist_xlsx(path)
         self.assertEqual([row["CODE"] for row in rows], ["NSE:ABC", "BOM:500001"])
+
+    def test_watchlist_metadata_audit_flags_missing_identity_and_unclassified_industry(self):
+        rows = [
+            {"_row_number": 2, "CODE": "INDEXNSE:NIFTY_50", "Sector": "Market Index"},
+            {"_row_number": 3, "CODE": "NSE:ETF", "STOCK": "Example ETF",
+             "Sector": "ETF - Equity", "Industry": "Equity ETF"},
+            {"_row_number": 4, "CODE": "NSE:SME:GGBL", "STOCK": "GGBL",
+             "COMPANY": "GGBL", "ALIASES": ["GGBL"],
+             "Sector": "Unclassified - SME; verify issuer",
+             "Industry": "Unclassified - SME; verify issuer"},
+            {"_row_number": 5, "CODE": "NSE:WAAREEENER", "STOCK": "Waaree Energies Ltd",
+             "COMPANY": "", "ALIASES": [], "Sector": "Industrials",
+             "Industry": "Solar Equipment"},
+            {"_row_number": 6, "CODE": "", "STOCK": ""},
+        ]
+        result = audit_watchlist_metadata(rows)
+        self.assertEqual(result["counts"]["index_rows"], 1)
+        self.assertEqual(result["counts"]["etf_rows"], 1)
+        self.assertEqual(result["counts"]["company_rows"], 2)
+        self.assertEqual(result["counts"]["blank_code"], 1)
+        self.assertEqual(result["counts"]["unclassified_sector_or_industry"], 1)
+        self.assertEqual(result["counts"]["missing_company"], 1)
+        self.assertEqual(result["counts"]["missing_aliases"], 1)
+        self.assertEqual(result["issues"][0]["code"], "NSE:SME:GGBL")
+        self.assertEqual(result["issues"][1]["code"], "NSE:WAAREEENER")
 
     def test_eod_audit_matches_nse_sme_and_bse_and_flags_duplicates(self):
         rows = [
