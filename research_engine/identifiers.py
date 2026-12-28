@@ -142,23 +142,14 @@ def build_effective_security_history(snapshot_rows: Iterable[dict]) -> dict:
         symbol = str(row.get("symbol_or_code") or row.get("symbol") or row.get("scrip_code") or "").upper()
         isin = str(row.get("isin") or "").upper() or None
         series = str(row.get("series") or "").upper()
-        code = str(row.get("scrip_code") or "")
         if not exchange or not segment or not symbol or not isin:
             continue
         key = (exchange, segment, symbol)
         effective_from = _coerce_identity_date(row.get("effective_from"))
         effective_to = _coerce_identity_date(row.get("effective_to"))
-        # Trading series (EQ/BE/SM/ST) is a market classification, not a
-        # distinct issuer/security identity. NSE can publish parallel SM/ST
-        # rows for one SME listing; only an ISIN or exchange-code transition
-        # should create a new effective identity.
-        # NSE can assign separate instrument IDs to SM/ST series variants
-        # for one ISIN. The ISIN is the security identity; the instrument ID
-        # and series remain source metadata. BSE watchlist identity is its
-        # numeric scrip code, so retain that code within the identity tuple.
-        # The history bucket already includes BSE scrip code in
-        # symbol_or_code, so ISIN alone is the security identity for both
-        # exchanges. NSE series/instrument-token variants share that ISIN.
+        # Trading series and NSE instrument IDs are metadata, not distinct
+        # issuer identities. The history bucket already includes the BSE
+        # numeric scrip code, so ISIN alone identifies the security here.
         identity = (isin,)
         grouped.setdefault(key, []).append({
             "observed_on": observed, "identity": identity,
