@@ -939,6 +939,24 @@ class CorporateActionTests(unittest.TestCase):
                   "cash_amount": 5, "source_url": "https://www.nseindia.com/dividend.pdf"}]
             )
 
+    def test_reverse_split_allows_adjustment_factor_above_one(self):
+        result = adjust_price_history_for_corporate_actions(
+            [{"trade_date": "2026-01-01", "close": 100}],
+            [{"action_type": "consolidation", "ex_date": "2026-01-02",
+              "old_shares": 10, "new_shares": 1,
+              "source_url": "https://www.nseindia.com/consolidation.pdf"}]
+        )
+        self.assertEqual(result["rows"][0]["adjusted_close"], 1000)
+
+    def test_corporate_action_rejects_non_official_source_url(self):
+        with self.assertRaises(ValueError):
+            adjust_price_history_for_corporate_actions(
+                [{"trade_date": "2026-01-01", "close": 100}],
+                [{"action_type": "split", "ex_date": "2026-01-02",
+                  "old_shares": 1, "new_shares": 5,
+                  "source_url": "https://example.com/filing.pdf"}]
+            )
+
     def test_split_requires_source_ratio_and_ex_date(self):
         with self.assertRaises(ValueError):
             adjust_price_history_for_corporate_actions(
