@@ -655,6 +655,9 @@ class ScoringTests(unittest.TestCase):
             current_liabilities=541254,
             finance_costs=27061,
             capital_expenditure=122916,
+            statement_basis="CONSOLIDATED",
+            currency_unit="INR_CRORE",
+            period_type="ANNUAL",
         )
         self.assertAlmostEqual(metrics["revenue_growth"], 0.0974752483, places=7)
         self.assertAlmostEqual(metrics["pat_growth"], 0.1776556101, places=7)
