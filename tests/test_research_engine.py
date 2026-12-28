@@ -805,6 +805,9 @@ class MacroAndStorageTests(unittest.TestCase):
         self.assertEqual(loaded[0]["raw_fields"]["token"], "1")
         self.assertEqual(loaded[0]["effective_from"], date(2024, 1, 1))
         self.assertEqual(loaded[0]["date_basis"], "official_exchange_effective_dates")
+        history = build_effective_security_history(loaded)
+        self.assertEqual(history["date_basis"], "official_exchange_effective_dates")
+        self.assertEqual(history["records"][0].effective_from, date(2024, 1, 1))
 
 
 
