@@ -12,7 +12,7 @@ from research_engine.bse_security_master import parse_bse_security_master_csv, b
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
 from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, parse_public_excel, fetch_data_gov_in_resource, fetch_public_csv
-from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots)
+from research_engine.storage import (connect, insert_article, insert_security_master_snapshots, load_security_master_snapshots, insert_institutional_flow_snapshots, load_institutional_flow_snapshots, load_security_master_universe)
 from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
 from research_engine.source_catalog import (discover_nse_report_links, validate_official_download_url, build_nse_report_url, validate_nse_report_payload, download_latest_nse_catalogue_report, download_nse_daily_report, download_official_file)
 from research_engine.issuer_matching import match_article_to_issuer
@@ -221,6 +221,26 @@ class BSESecurityMasterTests(unittest.TestCase):
         self.assertEqual(result["status"], "COMPLETE")
         self.assertEqual(result["matches"][0]["bse_entity_id_for_xbrl"], "500325")
         self.assertEqual(result["matches"][0]["identity_basis"], "exact_isin_cross_exchange")
+
+    def test_crosswalk_can_be_built_from_stored_dated_security_masters(self):
+        connection = connect(":memory:")
+        nse_rows = [{
+            "exchange": "NSE", "segment": "EQUITY", "symbol": "RELIANCE",
+            "series": "EQ", "scrip_code": "12345", "isin": "INE002A01018",
+            "observed_on": "2026-12-28", "raw_fields": {"FinInstrmNm": "Reliance Industries Limited"},
+        }]
+        bse_result = parse_bse_security_master_csv(
+            "Scrip Code,Instrument Code,Group Name,Scrip Name,ISIN CODE,Market Lot,Face Value,Security Type Flag\n"
+            "500325,RELIANCE,A,Reliance Industries Limited,INE002A01018,1,1000,EQ\n",
+            date(2026, 12, 28),
+        )
+        insert_security_master_snapshots(connection, nse_rows)
+        insert_security_master_snapshots(connection, bse_result["records"])
+        nse_snapshot = load_security_master_universe(connection, "NSE", "2026-12-28")
+        bse_snapshot = load_security_master_universe(connection, "BSE", "2026-12-28")
+        crosswalk = build_exchange_identifier_crosswalk(nse_snapshot, bse_snapshot)
+        self.assertEqual(crosswalk["status"], "COMPLETE")
+        self.assertEqual(crosswalk["matches"][0]["bse_scrip_code"], "500325")
 
     def test_crosswalk_quarantines_duplicate_bse_codes_for_same_isin(self):
         nse = [{"symbol": "RELIANCE", "isin": "INE002A01018"}]
