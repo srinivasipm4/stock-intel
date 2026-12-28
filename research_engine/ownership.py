@@ -117,7 +117,10 @@ def extract_shareholding_xbrl(payload: bytes, expected_entity_ids: set[str]) -> 
             "unit": units.get(node.get("unitRef", ""), []),
             "decimals": node.get("decimals", ""),
             "shareholder_group_candidate": shareholder_group(concept, dimensions),
-            "is_percentage_concept_candidate": "percent" in concept or "percentage" in concept,
+            "is_percentage_concept_candidate": (
+                ("percent" in concept or "percentage" in concept)
+                and any(term in concept for term in ("shareholding", "shares", "votingrights"))
+            ),
         })
     return {
         "identity_valid": identity_ok,
