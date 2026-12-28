@@ -234,10 +234,11 @@ def run(start: date, lookback: int) -> dict:
             raise RuntimeError("Official RELIANCE NSE/BSE ISIN crosswalk did not reconcile")
         expected_entity_id = crosswalk["matches"][0]["bse_entity_id_for_xbrl"]
         parsed = extract_shareholding_xbrl(xbrl_payload, {expected_entity_id})
+        target_period = str(latest["as_on_date"])
         shareholding_percentage_facts = [
             fact for fact in parsed["facts"]
             if fact.get("concept") == "shareholdingasapercentageoftotalnumberofshares"
-            and fact.get("period", {}).get("instant") == latest["as_on_date"]
+            and fact.get("period", {}).get("instant") == target_period
         ]
         report["results"]["ownership_xbrl"] = {
             "symbol": "RELIANCE",
