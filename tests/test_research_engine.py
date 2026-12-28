@@ -227,6 +227,8 @@ class PDFExtractionTests(unittest.TestCase):
         statement = "Consolidated Statement of Profit and Loss Revenue from operations 1000 Profit before tax 100"
         self.assertEqual(score_statement_page_text("consolidated_profit_and_loss", contents), 0)
         self.assertEqual(score_statement_page_text("consolidated_profit_and_loss", statement), 2)
+        cash_flow = "Consolidated Cash Flow Statement Net Cash Flow from Operating Activities 192113"
+        self.assertEqual(score_statement_page_text("consolidated_cash_flow", cash_flow), 1)
 
     def test_locates_and_extracts_only_requested_statement_pages(self):
         import tempfile
