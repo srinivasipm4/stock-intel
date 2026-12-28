@@ -495,7 +495,7 @@ class NSEReportResolverTests(unittest.TestCase):
         import io, zipfile
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("data.csv", "TradDt,TckrSymb,SctySrs,ISIN,ClsPric\\n2026-12-24,GGBL,SM,INE000A01000,10")
+            archive.writestr("data.csv", "TradDt,TckrSymb,SctySrs,ISIN,ClsPric\n2026-12-24,GGBL,SM,INE000A01000,10")
         result = validate_nse_report_payload("udiff_eod", buf.getvalue())
         self.assertEqual(result["format"], "zip_csv")
 
