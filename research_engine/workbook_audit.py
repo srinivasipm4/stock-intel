@@ -208,6 +208,17 @@ def audit_watchlist_eod(watchlist_rows: list[dict], eod_records: list[dict]) -> 
     }
 
 
+def audit_workbook_metadata_file(workbook_path: str | Path,
+                                sheet_name: str = "MainWatchlist") -> dict:
+    """Run identity/classification completeness checks without requiring EOD files."""
+    watchlist = load_watchlist_xlsx(workbook_path, sheet_name)
+    return {
+        "workbook": str(workbook_path),
+        "sheet": sheet_name,
+        "watchlist_metadata": audit_watchlist_metadata(watchlist),
+    }
+
+
 def audit_files(workbook_path: str | Path, *, nse_path: str | Path | None = None,
                 bse_path: str | Path | None = None,
                 sheet_name: str = "MainWatchlist") -> dict:
@@ -240,15 +251,25 @@ def main():
     parser.add_argument("--sheet", default="MainWatchlist")
     parser.add_argument("--nse", help="Dated NSE UDiFF or SME CSV/ZIP file")
     parser.add_argument("--bse", help="Dated BSE bhavcopy CSV file")
+    parser.add_argument("--metadata-only", action="store_true",
+                        help="Audit workbook identity/classification completeness without EOD files")
     parser.add_argument("--output", default="market_coverage_audit.json")
     args = parser.parse_args()
-    result = audit_files(args.workbook, nse_path=args.nse, bse_path=args.bse, sheet_name=args.sheet)
+    if args.metadata_only:
+        result = audit_workbook_metadata_file(args.workbook, args.sheet)
+        summary = {
+            "watchlist_metadata_counts": result["watchlist_metadata"]["counts"],
+            "issue_rows": len(result["watchlist_metadata"]["issues"]),
+        }
+    else:
+        result = audit_files(args.workbook, nse_path=args.nse, bse_path=args.bse, sheet_name=args.sheet)
+        summary = {
+            "status": result["status"], "counts": result["counts"],
+            "coverage_pct": result["coverage_pct"], "trade_dates": result["trade_dates"],
+            "watchlist_metadata_counts": result["watchlist_metadata"]["counts"],
+        }
     Path(args.output).write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
-    print(json.dumps({
-        "status": result["status"], "counts": result["counts"],
-        "coverage_pct": result["coverage_pct"], "trade_dates": result["trade_dates"],
-        "output": args.output,
-    }, indent=2))
+    print(json.dumps({**summary, "output": args.output}, indent=2))
     if result["status"] != "COMPLETE":
         raise SystemExit(2)
 
