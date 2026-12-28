@@ -128,6 +128,50 @@ def calculate_financial_metrics_from_facts(
         ),
     }
 
+
+SECTOR_METRIC_REQUIREMENTS = {
+    "banks": ("ROA", "NIM", "cost_to_income", "GNPA", "NNPA", "slippages", "credit_cost", "CET1", "CRAR", "deposit_growth", "advances_growth"),
+    "nbfcs": ("ROA", "ROE", "NIM_or_NTM", "GNPA_or_stage3", "credit_cost", "provision_coverage", "CRAR", "debt_equity", "gearing"),
+    "non_financial": ("revenue_growth", "EBITDA_margin", "ROCE", "operating_cash_flow", "cash_conversion", "debt_equity", "working_capital_days"),
+}
+
+
+def score_opportunity(component_scores: Mapping[str, float | None],
+                      weights: Mapping[str, float] | None = None) -> dict:
+    """Reweight available validated component scores only when coverage is adequate."""
+    weights = dict(weights or OPPORTUNITY_WEIGHTS)
+    if not weights or any(not math.isfinite(float(v)) or float(v) <= 0 for v in weights.values()):
+        raise ValueError("All opportunity weights must be finite and positive")
+    if set(component_scores) - set(weights):
+        raise ValueError("Unknown opportunity-score component supplied")
+    available = {}
+    for name, value in component_scores.items():
+        if value is None:
+            continue
+        score = float(value)
+        if not 0 <= score <= 100:
+            raise ValueError(f"{name} score must be between 0 and 100")
+        if weights.get(name, 0) <= 0:
+            raise ValueError(f"{name} weight must be positive")
+        available[name] = score
+    covered_weight = sum(weights[name] for name in available) / sum(weights.values())
+    if len(available) < MIN_COMPONENTS or covered_weight < MIN_WEIGHT_COVERAGE:
+        return {
+            "status": "INSUFFICIENT_DATA", "score": None,
+            "available_components": len(available),
+            "weight_coverage": covered_weight,
+            "available_weight": sum(weights[n] for n in available),
+        }
+    available_weight = sum(weights[name] for name in available)
+    score = sum(available[name] * weights[name] for name in available) / available_weight
+    return {
+        "status": "CALCULATED", "score": round(score, 2),
+        "available_components": len(available),
+        "weight_coverage": covered_weight,
+        "available_weight": available_weight,
+    }
+
+
 def validate_peer_comparability(company_type: str, metric_names: list[str]) -> dict:
     key = company_type.strip().lower().replace(" ", "_")
     if key not in SECTOR_METRIC_REQUIREMENTS:
