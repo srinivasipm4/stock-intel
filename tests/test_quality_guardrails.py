@@ -104,8 +104,10 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
         self.assertLess(body.index("has_new_weekly_decline_crossing("), body.index("select_mainwatchlist_batch("))
-        self.assertLess(body.index("select_mainwatchlist_batch("), body.index("analyze_weekly_stock_change("))
-        self.assertIn('not is_fresh_priority', body)
+        self.assertLess(body.index('if stock.get("_fresh_weekly_crossing", False)'), body.index("analyze_weekly_stock_change("))
+        self.assertNotIn("select_mainwatchlist_batch(", body)
+        self.assertIn("non-crossing stocks will not receive AI analysis", body)
+        self.assertIn("for archive_stock in all_stocks:", body)
 
     def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
@@ -121,6 +123,7 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         body = SOURCE[start:end]
         self.assertNotIn("analyze_news_sentiment(", body)
         self.assertIn("record_news_article(article)", body)
+        self.assertIn("matched_news_by_code = {}", body)
 
 class MainWatchlistPriorityRetryTests(unittest.TestCase):
     def test_ai_failure_retries_priority_event_within_seven_days(self):
