@@ -315,6 +315,17 @@ class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
         self.assertEqual(parsed[0]["segment"], "SME")
         self.assertEqual(parsed[0]["isin"], "INE0R8C01018")
 
+    def test_security_master_parser_detects_pipe_delimited_mii_file(self):
+        payload = (
+            "FinInstrmId|TckrSymb|SctySrs|FinInstrmNm|ISIN\\n"
+            "12345|GGBL|SM|GGBL LIMITED|INE0R8C01018"
+        ).encode()
+        parsed = parse_security_master_csv(payload, "NSE", date(2026, 12, 28))
+        self.assertEqual(parsed[0]["symbol"], "GGBL")
+        self.assertEqual(parsed[0]["segment"], "SME")
+        self.assertEqual(parsed[0]["isin"], "INE0R8C01018")
+        self.assertEqual(parsed[0]["observed_on"], date(2026, 12, 28))
+
     def test_watchlist_security_master_match_is_exact(self):
         master = [
             {"exchange": "NSE", "symbol": "GGBL", "segment": "SME", "scrip_code": "", "isin": "INE0R8C01018"}
