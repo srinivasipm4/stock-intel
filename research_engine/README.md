@@ -25,6 +25,7 @@ Telegram, GitHub Actions dispatch, or production mutation code.
 - NSE UDiFF Common Bhavcopy, NSE SME Bhavcopy, delivery files and BSE EOD are
   different datasets. Do not assume one file contains all instruments or fields.
 - BSE numeric scrip codes and NSE symbols are different identifier types.
+- NSE MII can publish multiple SM/ST series rows with different `FinInstrmId` values for the same ISIN. For NSE identity history, ISIN is canonical; series and instrument IDs are retained as metadata. BSE identity remains tied to its numeric scrip code.
 - SME segment must come from exchange security-master metadata; ticker spelling
   is not sufficient.
 - ISIN changes after corporate actions must be effective-dated.
