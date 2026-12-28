@@ -7,6 +7,9 @@ locator; pdfplumber remains the selected-page table/text extractor.
 from __future__ import annotations
 
 import re
+from urllib.parse import urljoin, urlsplit
+
+import requests
 
 
 STATEMENT_PATTERNS = {
@@ -15,6 +18,56 @@ STATEMENT_PATTERNS = {
     "consolidated_cash_flow": re.compile(r"consolidated\s+(?:statement\s+of\s+)?cash\s+flows?", re.I),
     "shareholding_pattern": re.compile(r"shareholding\s+pattern|statement\s+showing\s+shareholding", re.I),
 }
+
+
+def download_public_pdf(url: str, allowed_hosts: set[str], timeout: int = 45,
+                       max_bytes: int = 30_000_000) -> dict:
+    """Download a PDF from an explicitly allowlisted HTTPS host with bounded redirects."""
+    current = str(url or "").strip()
+    allowed = {str(host).lower() for host in allowed_hosts}
+    if not allowed:
+        raise ValueError("At least one allowed PDF host is required")
+    response = None
+    try:
+        for _ in range(6):
+            parts = urlsplit(current)
+            if (parts.scheme != "https" or parts.hostname not in allowed
+                    or parts.username or parts.password or parts.port not in (None, 443)):
+                raise ValueError("PDF URL host is not allowlisted")
+            response = requests.get(
+                current,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; StockIntelResearch/1.0)",
+                         "Accept": "application/pdf,application/octet-stream;q=0.9,*/*;q=0.5"},
+                timeout=timeout, allow_redirects=False, stream=True,
+            )
+            if response.status_code in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                response.close()
+                response = None
+                if not location:
+                    raise ValueError("PDF redirect omitted its Location header")
+                current = urljoin(current, location)
+                continue
+            response.raise_for_status()
+            final = urlsplit(response.url or current)
+            if final.scheme != "https" or final.hostname not in allowed:
+                raise ValueError("PDF response redirected outside the allowlist")
+            chunks, size = [], 0
+            for chunk in response.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ValueError("PDF response exceeds maximum size")
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+            if not payload.startswith(b"%PDF-"):
+                raise ValueError("Downloaded content is not a PDF")
+            return {"content": payload, "url": current, "byte_count": size}
+        raise ValueError("PDF download exceeded maximum redirect count")
+    finally:
+        if response is not None:
+            response.close()
 
 
 def locate_statement_pages(pdf_path: str, pages_to_scan: int = 500) -> dict:
