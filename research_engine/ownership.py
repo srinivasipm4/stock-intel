@@ -26,8 +26,12 @@ def shareholder_group(concept: str, dimensions: list[dict]) -> str:
         return "foreign_direct_investment_candidate"
     if "foreign national" in value:
         return "foreign_nationals_candidate"
-    if any(term in value for term in ("mutual fund", "uti")):
+    # UTI must be a complete token; substring matching mislabels "OtherNonInstitutions".
+    if ("mutual fund" in value or "unit trust of india" in value
+            or re.search(r"\\buti\\b", value)):
         return "mutual_funds"
+    if "other non institutions" in value or "other non institution" in value:
+        return "other_non_institutions_candidate"
     if any(term in value for term in ("domestic institutional", "domestic institution", "dii")):
         return "domestic_institutional"
     if any(term in value for term in ("alternative investment fund", "provident fund", "pension fund")):
