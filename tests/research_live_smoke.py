@@ -476,7 +476,7 @@ def run(start: date, lookback: int) -> dict:
         required_terms = {
             "profit_and_loss": "Revenue from operations",
             "balance_sheet": "Total Assets",
-            "cash_flow": "Net cash from operating activities",
+            "cash_flow": "Net Cash Flow from Operating Activities",
         }
         combined_text = "\\n".join(extracted_text.values())
         missing_terms = [term for term in required_terms.values() if term.lower() not in combined_text.lower()]
