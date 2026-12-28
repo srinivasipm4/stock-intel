@@ -888,6 +888,12 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(result["outcomes"][0]["entry_date"], "2026-01-02")
         self.assertEqual(result["outcomes"][0]["exit_date"], "2026-01-03")
         self.assertAlmostEqual(result["outcomes"][0]["forward_return"], 200 / 120 - 1)
+        self.assertEqual(result["adjustment_basis"], "unknown_from_price_history_input")
+        self.assertIsNone(result["cash_dividend_adjustment_included"])
+        self.assertEqual(
+            result["outcomes"][0]["return_type"],
+            "caller_supplied_adjusted_close_price_return_not_total_return",
+        )
 
     def test_rejects_lookahead_missing_and_naive_timestamps(self):
         history = {"NSE:ABC": [
