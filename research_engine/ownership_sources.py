@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from urllib.parse import urljoin
+import re
 import requests
 
 from dateutil import parser as date_parser
@@ -157,8 +158,8 @@ def download_shareholding_xbrl(filing: dict, *,
                         raise ValueError("Shareholding XBRL exceeds configured size limit")
                     parts.append(chunk)
                 payload = b"".join(parts)
-                if not payload.lstrip().startswith((b"<?xml", b"<")):
-                    raise ValueError("NSE XBRL download is not XML")
+                if not re.search(rb"<(?:[A-Za-z_][\\w.-]*:)?xbrl\\b", payload[:4096], re.I):
+                    raise ValueError("NSE shareholding response is not an XBRL document")
                 return payload
             finally:
                 response.close()
