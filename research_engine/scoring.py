@@ -56,6 +56,9 @@ def calculate_financial_metrics(current: Mapping, previous: Mapping | None = Non
         revenue_growth = _growth(current.get("revenue"), previous.get("revenue"))
         pat_growth = _growth(current.get("pat"), previous.get("pat"))
     return {
+        "statement_basis": statement_basis,
+        "currency_unit": currency_unit,
+        "period_type": period_type,
         "revenue_growth": revenue_growth,
         "pat_growth": pat_growth,
         "roe": safe_ratio(current.get("pat"), current.get("average_equity")),
@@ -88,15 +91,27 @@ def calculate_financial_metrics_from_facts(
     current_liabilities: float | None = None,
     finance_costs: float | None = None,
     capital_expenditure: float | None = None,
+    statement_basis: str,
+    currency_unit: str,
+    period_type: str,
 ) -> dict:
-    """Calculate deterministic ratios from same-basis, same-unit financial facts.
+    """Calculate deterministic ratios from explicitly normalized financial facts.
 
-    Monetary inputs must use one consistent unit (for example INR crore).
+    Monetary inputs must use one consistent unit (INR_CRORE).
     average_equity should be average equity attributable to owners when
     pat_attributable_to_owners is supplied; otherwise ROE is group PAT over
     average total equity. capital_employed is average capital employed.
     capital_expenditure is supplied as a positive magnitude.
     """
+    statement_basis = str(statement_basis).strip().upper()
+    currency_unit = str(currency_unit).strip().upper()
+    period_type = str(period_type).strip().upper()
+    if statement_basis not in {"CONSOLIDATED", "STANDALONE"}:
+        raise ValueError("statement_basis must be CONSOLIDATED or STANDALONE")
+    if currency_unit != "INR_CRORE":
+        raise ValueError("financial facts must be normalized to INR_CRORE")
+    if period_type not in {"ANNUAL", "QUARTERLY"}:
+        raise ValueError("period_type must be ANNUAL or QUARTERLY")
     roe_numerator = pat_attributable_to_owners if pat_attributable_to_owners is not None else pat
     revenue_growth = _growth(revenue, previous_revenue) if previous_revenue is not None else None
     pat_growth = _growth(pat, previous_pat) if previous_pat is not None else None
