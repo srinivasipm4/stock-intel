@@ -66,13 +66,28 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
             return datetime.strptime(text, fmt).date().isoformat()
         except ValueError:
             continue
-    match = re.fullmatch(r"(?:Q([1-4])\s*[- ]?\s*(?:FY)?\s*(\d{2,4})|(\d{4})\s*[-/]?\s*Q([1-4]))", text, re.I)
+    match = re.fullmatch(r"Q([1-4])\s*[- ]?\s*(FY)?\s*(\d{2,4})|(\d{4})\s*[-/]?\s*Q([1-4])", text, re.I)
     if match:
         if match.group(1):
-            year = int(match.group(2))
+            quarter = int(match.group(1))
+            year = int(match.group(3))
             year = year + 2000 if year < 100 else year
-            return f"{year:04d}-Q{match.group(1)}"
-        return f"{int(match.group(3)):04d}-Q{match.group(4)}"
+            if match.group(2):
+                # Indian fiscal years end in March: Q1 FY27 ends Jun 2026,
+                # Q2 FY27 Sep 2026, Q3 FY27 Dec 2026, Q4 FY27 Mar 2027.
+                end_year = year - 1 if quarter < 4 else year
+                month = {1: 6, 2: 9, 3: 12, 4: 3}[quarter]
+                return date(end_year, month, 1).replace(
+                    day=([31, 30, 31, 31][quarter - 1])
+                ).isoformat()
+            month = {1: 3, 2: 6, 3: 9, 4: 12}[quarter]
+            day = {1: 31, 2: 30, 3: 30, 4: 31}[quarter]
+            return date(year, month, day).isoformat()
+        year = int(match.group(4))
+        quarter = int(match.group(5))
+        month = {1: 3, 2: 6, 3: 9, 4: 12}[quarter]
+        day = {1: 31, 2: 30, 3: 30, 4: 31}[quarter]
+        return date(year, month, day).isoformat()"
     match = re.fullmatch(r"FY\s*[- ]?\s*(\d{2,4})", text, re.I)
     if match:
         if exclude_fiscal_year_labels:
