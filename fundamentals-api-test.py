@@ -63,6 +63,42 @@ def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> 
             "period_field_names": sorted(period_fields)}
 
 
+
+def _shape_metadata(value: Any, *, max_depth: int = 3) -> dict:
+    """Describe JSON structure without emitting financial values or secrets."""
+    type_counts: dict[str, int] = {}
+    object_keys: set[str] = set()
+    paths: set[str] = set()
+
+    def walk(node: Any, path: str, depth: int) -> None:
+        kind = (
+            "null" if node is None else "object" if isinstance(node, dict)
+            else "array" if isinstance(node, list) else "boolean" if isinstance(node, bool)
+            else "number" if isinstance(node, (int, float)) else "string"
+        )
+        type_counts[kind] = type_counts.get(kind, 0) + 1
+        if path:
+            paths.add(path)
+        if depth >= max_depth:
+            return
+        if isinstance(node, dict):
+            for key, child in node.items():
+                safe_key = str(key)[:100]
+                object_keys.add(safe_key)
+                walk(child, f"{path}.{safe_key}" if path else safe_key, depth + 1)
+        elif isinstance(node, list):
+            for child in node[:3]:
+                walk(child, f"{path}[]", depth + 1)
+
+    walk(value, "", 0)
+    return {
+        "root_type": "object" if isinstance(value, dict) else "array" if isinstance(value, list) else type(value).__name__,
+        "type_counts_sampled": type_counts,
+        "object_keys": sorted(object_keys)[:120],
+        "paths_sampled": sorted(paths)[:160],
+    }
+
+
 def _period_values(rows: Any) -> list[str]:
     return _period_metadata(rows)["periods"]
 
@@ -173,7 +209,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
     section_counts: dict[str, int | None] = {}
     section_periods: dict[str, list[str]] = {}
     section_row_fields: dict[str, list[str]] = {}
-    section_period_fields: dict[str, list[str]] = {}
+    section_period_fields: dict[str, list[str]] = {}\n    section_shapes: dict[str, dict] = {}
     missing_sections: list[str] = []
     for logical_name, actual_key in sections.items():
         if actual_key is None or actual_key not in data:
@@ -215,7 +251,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "section_counts": section_counts,
         "section_periods": section_periods,
         "section_row_fields": section_row_fields,
-        "section_period_fields": section_period_fields,
+        "section_period_fields": section_period_fields,\n        "section_shapes": section_shapes,
         "missing_or_invalid_sections": missing_sections,
         "has_financial_rows": has_financial_rows,
         "identity_ok": identity_ok,
