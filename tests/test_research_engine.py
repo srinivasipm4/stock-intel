@@ -6,7 +6,9 @@ from datetime import timezone, date
 
 from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity, build_effective_security_history)
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
-from research_engine.ownership import extract_shareholding_xbrl, shareholder_group
+from research_engine.ownership import (
+    extract_shareholding_xbrl, shareholder_group, reconcile_shareholding_summary,
+)
 from research_engine.institutional_data import parse_fii_dii_activity, fetch_fii_dii_activity
 from research_engine.ownership_sources import fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.workbook_audit import load_watchlist_xlsx, audit_watchlist_eod
@@ -365,6 +367,45 @@ class BSESecurityMasterTests(unittest.TestCase):
 
 
 class InstitutionalFlowTests(unittest.TestCase):
+    def test_shareholding_summary_reconciles_pure_fraction_xbrl_for_one_filing(self):
+        facts = [
+            {"concept": "shareholdingasapercentageoftotalnumberofshares",
+             "period": {"instant": "2026-09-30"}, "raw_value": "0.5044",
+             "unit_ref": "pure", "dimensions": [{"member": "in-bse-shp:ShareholdingOfPromoterAndPromoterGroupMember"}]},
+            {"concept": "shareholdingasapercentageoftotalnumberofshares",
+             "period": {"instant": "2026-09-30"}, "raw_value": "0.4956",
+             "unit_ref": "pure", "dimensions": [{"member": "in-bse-shp:PublicShareholdingMember"}]},
+            {"concept": "shareholdingasapercentageoftotalnumberofshares",
+             "period": {"instant": "2026-09-30"}, "raw_value": "1",
+             "unit_ref": "pure", "dimensions": [{"member": "in-bse-shp:ShareholdingPatternMember"}]},
+        ]
+        result = reconcile_shareholding_summary(
+            facts, {"pr_and_prgrp": "50.44", "public_val": "49.56"}, "2026-09-30"
+        )
+        self.assertEqual(result["status"], "RECONCILED")
+        self.assertEqual(result["scale_factor"], "100")
+        self.assertTrue(result["promoter_matches"])
+        self.assertTrue(result["public_matches"])
+        self.assertTrue(result["total_matches_100"])
+
+    def test_shareholding_summary_does_not_accept_mismatched_reported_total(self):
+        facts = [
+            {"concept": "shareholdingasapercentageoftotalnumberofshares",
+             "period": {"instant": "2026-09-30"}, "raw_value": "0.5044",
+             "unit_ref": "pure", "dimensions": [{"member": "in-bse-shp:ShareholdingOfPromoterAndPromoterGroupMember"}]},
+            {"concept": "shareholdingasapercentageoftotalnumberofshares",
+             "period": {"instant": "2026-09-30"}, "raw_value": "0.4956",
+             "unit_ref": "pure", "dimensions": [{"member": "in-bse-shp:PublicShareholdingMember"}]},
+            {"concept": "shareholdingasapercentageoftotalnumberofshares",
+             "period": {"instant": "2026-09-30"}, "raw_value": "1",
+             "unit_ref": "pure", "dimensions": [{"member": "in-bse-shp:ShareholdingPatternMember"}]},
+        ]
+        result = reconcile_shareholding_summary(
+            facts, {"pr_and_prgrp": "50.44", "public_val": "49.00"}, "2026-09-30"
+        )
+        self.assertEqual(result["status"], "MISMATCH")
+        self.assertFalse(result["public_matches"])
+
     SAMPLE = [
         {"category": "FII/FPI *", "date": "28-Dec-2026",
          "buyValue": "1000.00", "sellValue": "1200.00", "netValue": "-200.00"},
