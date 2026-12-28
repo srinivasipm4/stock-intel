@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from datetime import timezone, date
 
-from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity)
+from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity, build_effective_security_history)
 from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
@@ -37,6 +37,41 @@ class SecurityIdentityTests(unittest.TestCase):
         new = resolve_effective_identity(records, "NSE", "ORIANA", date(2026, 11, 6))
         self.assertEqual(old.isin, "OLDISIN")
         self.assertEqual(new.isin, "NEWISIN")
+
+
+    def test_daily_snapshots_build_inferred_effective_isin_history(self):
+        snapshots = [
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "series": "SM", "isin": "INEOLD000001", "observed_on": date(2026, 11, 4)},
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "series": "SM", "isin": "INEOLD000001", "observed_on": date(2026, 11, 5)},
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "series": "SM", "isin": "INENEW000001", "observed_on": date(2026, 11, 7)},
+        ]
+        history = build_effective_security_history(snapshots)
+        records = history["records"]
+        self.assertEqual(history["date_basis"], "observed_daily_snapshot_inference")
+        self.assertEqual(len(records), 2)
+        old = resolve_effective_identity(records, "NSE", "ORIANA", date(2026, 11, 5))
+        new = resolve_effective_identity(records, "NSE", "ORIANA", date(2026, 11, 7))
+        self.assertEqual(old.isin, "INEOLD000001")
+        self.assertEqual(old.effective_to, date(2026, 11, 6))
+        self.assertEqual(new.isin, "INENEW000001")
+        self.assertEqual(new.effective_from, date(2026, 11, 7))
+        self.assertEqual(new.date_basis, "observed_daily_snapshot_inference")
+
+    def test_conflicting_daily_snapshot_identities_are_quarantined(self):
+        snapshots = [
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "isin": "INEOLD000001", "observed_on": date(2026, 11, 4)},
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "isin": "INENEW000001", "observed_on": date(2026, 11, 5)},
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "isin": "INEOTHER0001", "observed_on": date(2026, 11, 5)},
+        ]
+        history = build_effective_security_history(snapshots)
+        self.assertEqual(history["records"], [])
+        self.assertEqual(len(history["ambiguous_observations"]), 1)
 
     def test_effective_dated_identity_rejects_missing_record(self):
         with self.assertRaises(ValueError):
