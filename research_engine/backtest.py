@@ -13,67 +13,116 @@ def _day(value):
     return date.fromisoformat(str(value)[:10])
 
 
+def _aware_timestamp(value, field_name: str) -> datetime:
+    if not value:
+        raise ValueError(f"missing_{field_name}")
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError(f"naive_{field_name}")
+    return dt
+
+
 def evaluate_point_in_time_signals(signals: list[dict], price_history: dict[str, list[dict]],
                                    holding_sessions: int = 252,
                                    historical_universe_includes_delisted: bool = False) -> dict:
-    """Evaluate forward returns only if data was available at signal time.
+    """Evaluate forward price returns without same-day-close lookahead.
 
-    Requires a point-in-time universe including delisted stocks and adjusted
-    prices. Incomplete outcomes are censored rather than counted as failures.
+    Signal and data-availability timestamps must be timezone-aware. Entry is
+    the first adjusted close strictly after the signal date. Returns include
+    verified split/bonus adjustments but exclude cash dividends.
     """
     if not historical_universe_includes_delisted:
-        return {"status": "BLOCKED_SURVIVORSHIP_BIAS",
-                "reason": "Point-in-time universe must include delisted and suspended securities"}
+        return {
+            "status": "BLOCKED_SURVIVORSHIP_BIAS",
+            "reason": "Point-in-time universe must include delisted and suspended securities",
+        }
     if holding_sessions < 1:
         raise ValueError("holding_sessions must be positive")
+
     results, rejected, censored = [], [], []
     for signal in signals or []:
         code = str(signal.get("stock_code") or "")
-        signal_day = _day(signal["signal_date"])
-        available_at = signal.get("data_available_at")
-        if not available_at:
-            rejected.append({"stock_code": code, "reason": "missing_data_availability_timestamp"})
+        try:
+            signal_ts = _aware_timestamp(signal.get("signal_timestamp_utc"), "signal_timestamp_utc")
+            available_ts = _aware_timestamp(signal.get("data_available_at_utc"), "data_available_at_utc")
+        except (ValueError, TypeError, OverflowError) as exc:
+            rejected.append({"stock_code": code, "reason": str(exc)})
             continue
-        if _day(available_at) > signal_day:
+        if available_ts > signal_ts:
             rejected.append({"stock_code": code, "reason": "lookahead_data"})
             continue
-        history = sorted(
-            [x for x in price_history.get(code, []) if x.get("adjusted_close") is not None],
-            key=lambda x: _day(x["trade_date"]),
-        )
-        history_days = [_day(x["trade_date"]) for x in history]
+
+        signal_day = signal_ts.date()
+        history = []
+        invalid_row = False
+        for row in price_history.get(code, []):
+            if row.get("adjusted_close") is None:
+                continue
+            try:
+                trade_day = _day(row["trade_date"])
+                adjusted_close = float(row["adjusted_close"])
+            except (KeyError, TypeError, ValueError):
+                rejected.append({"stock_code": code, "reason": "invalid_price_history_row"})
+                invalid_row = True
+                break
+            if adjusted_close <= 0:
+                rejected.append({"stock_code": code, "reason": "invalid_adjusted_price"})
+                invalid_row = True
+                break
+            history.append((trade_day, adjusted_close, row))
+        if invalid_row:
+            continue
+        if not history:
+            rejected.append({"stock_code": code, "reason": "no_adjusted_price_history"})
+            continue
+
+        history.sort(key=lambda item: item[0])
+        history_days = [item[0] for item in history]
         if len(history_days) != len(set(history_days)):
             rejected.append({"stock_code": code, "reason": "duplicate_price_sessions"})
             continue
-        prior = [x for x in history if _day(x["trade_date"]) <= signal_day]
-        if not prior:
-            rejected.append({"stock_code": code, "reason": "no_entry_price_on_or_before_signal"})
+
+        # Never enter at the signal-day close: that close may not have been
+        # available when the signal was generated.
+        forward_rows = [item for item in history if item[0] > signal_day]
+        if not forward_rows:
+            censored.append({"stock_code": code, "reason": "no_post_signal_entry_session"})
             continue
-        entry = prior[-1]
-        future = [x for x in history if _day(x["trade_date"]) > _day(entry["trade_date"])]
-        if len(future) < holding_sessions:
+        if len(forward_rows) < holding_sessions:
             censored.append({"stock_code": code, "reason": "insufficient_forward_history"})
             continue
-        exit_row = future[holding_sessions - 1]
-        entry_price, exit_price = float(entry["adjusted_close"]), float(exit_row["adjusted_close"])
-        if entry_price <= 0 or exit_price <= 0:
-            rejected.append({"stock_code": code, "reason": "invalid_adjusted_price"})
-            continue
+
+        entry = forward_rows[0]
+        exit_row = forward_rows[holding_sessions - 1]
+        entry_price, exit_price = entry[1], exit_row[1]
+        ratio = exit_price / entry_price
         results.append({
-            "stock_code": code, "signal_date": signal_day.isoformat(),
-            "entry_date": _day(entry["trade_date"]).isoformat(),
-            "exit_date": _day(exit_row["trade_date"]).isoformat(),
+            "stock_code": code,
+            "signal_timestamp_utc": signal_ts.isoformat(),
+            "data_available_at_utc": available_ts.isoformat(),
+            "entry_date": entry[0].isoformat(),
+            "exit_date": exit_row[0].isoformat(),
             "score": signal.get("score"),
-            "forward_return": exit_price / entry_price - 1,
-            "multibagger_2x": exit_price / entry_price >= 2.0,
+            "forward_return": ratio - 1,
+            "multibagger_2x": ratio >= 2.0,
+            "return_type": "split_bonus_adjusted_price_return_excludes_cash_dividends",
         })
-    returns = [x["forward_return"] for x in results]
+
+    returns = [item["forward_return"] for item in results]
     return {
         "status": "CALCULATED" if results else "INSUFFICIENT_COMPLETED_OUTCOMES",
-        "holding_sessions": holding_sessions, "signals_received": len(signals or []),
-        "evaluated": len(results), "censored": censored, "rejected": rejected,
-        "hit_rate_2x": sum(x["multibagger_2x"] for x in results) / len(results) if results else None,
+        "holding_sessions": holding_sessions,
+        "signals_received": len(signals or []),
+        "evaluated": len(results),
+        "censored": censored,
+        "rejected": rejected,
+        "hit_rate_2x": sum(item["multibagger_2x"] for item in results) / len(results) if results else None,
         "median_forward_return": median(returns) if returns else None,
-        "outcomes": results, "transaction_costs_included": False,
+        "outcomes": results,
+        "transaction_costs_included": False,
         "benchmark_adjustment_included": False,
+        "cash_dividend_adjustment_included": False,
     }
