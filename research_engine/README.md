@@ -35,8 +35,10 @@ Telegram, GitHub Actions dispatch, or production mutation code.
 - Direct NSE EOD, SME, MII, FII/DII and shareholding-index/XBRL downloads are
   blocked by default. Use manually downloaded official files for local parsing.
   Set `NSE_AUTOMATION_PERMISSION_REFERENCE` only after obtaining express
-  written permission for automated collection. Explicit RSS feeds are handled
-  separately; this does not authorize scraping other NSE endpoints.
+  written permission for automated collection. See the
+  [NSE Terms of Use](https://betanseapi.nseindia.com/static/nse-terms-of-use).
+  Explicit RSS feeds are handled separately; this does not authorize scraping
+  other NSE endpoints.
 - News similarity never overrides issuer identity.
 - AI output is supplemental. Deterministic source facts and calculations remain
   reproducible without AI.
