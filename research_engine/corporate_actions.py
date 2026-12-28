@@ -6,6 +6,8 @@ explicit numeric terms. Unsupported actions are reported and never guessed.
 from __future__ import annotations
 
 from datetime import date, datetime
+from math import isfinite
+from urllib.parse import urlsplit
 
 
 SUPPORTED = {"split", "subdivision", "stock_split", "bonus", "consolidation",
@@ -24,8 +26,17 @@ def _factor(action: dict) -> float:
     kind = str(action.get("action_type") or "").strip().lower().replace(" ", "_")
     if kind not in SUPPORTED:
         raise ValueError(f"Unsupported corporate action: {kind}")
-    if not action.get("source_url"):
-        raise ValueError("Corporate actions require a source URL")
+    source_url = str(action.get("source_url") or "").strip()
+    parts = urlsplit(source_url)
+    host = (parts.hostname or "").lower()
+    official_host = (
+        host in {"nseindia.com", "nseindia.in", "bseindia.com", "bseindia.in"}
+        or host.endswith(".nseindia.com") or host.endswith(".nseindia.in")
+        or host.endswith(".bseindia.com") or host.endswith(".bseindia.in")
+    )
+    if (parts.scheme != "https" or not official_host or parts.username
+            or parts.password or parts.port not in (None, 443)):
+        raise ValueError("Corporate actions require a verified official NSE/BSE HTTPS source URL")
     if not action.get("ex_date"):
         raise ValueError("Corporate actions require an ex-date")
 
@@ -85,8 +96,8 @@ def adjust_price_history_for_corporate_actions(records: list[dict],
             continue
         factor = _factor(action)
         ex_date = _day(action["ex_date"])
-        if not 0 < factor <= 1:
-            raise ValueError(f"Adjustment factor outside (0, 1]: {kind} / {factor}")
+        if not isfinite(factor) or factor <= 0:
+            raise ValueError(f"Adjustment factor must be finite and positive: {kind} / {factor}")
         normalized.append((ex_date, factor, action))
         applied_actions.append({
             "action_type": kind, "ex_date": ex_date.isoformat(),
