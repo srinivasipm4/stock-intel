@@ -134,15 +134,18 @@ def run(start: date, lookback: int) -> dict:
                     and row.get("isin") and row.get("observed_on") == as_of):
                 # Parallel SM/ST rows with the same exchange instrument ID
                 # and ISIN are series variants, not separate securities.
-                identity = (row["isin"], row.get("scrip_code") or "")
+                identity = row["isin"]
                 bucket = by_symbol.setdefault(row["symbol"], {})
                 if identity not in bucket:
                     bucket[identity] = {
-                        "symbol": row["symbol"], "scrip_code": row.get("scrip_code"),
+                        "symbol": row["symbol"], "instrument_id_variants": [],
                         "series_variants": [], "segment": row["segment"],
                         "isin": row["isin"], "effective_from": row["effective_from"],
                         "effective_to": row["effective_to"], "observed_on": row["observed_on"],
                     }
+                instrument_id = row.get("scrip_code")
+                if instrument_id and instrument_id not in bucket[identity]["instrument_id_variants"]:
+                    bucket[identity]["instrument_id_variants"].append(instrument_id)
                 series = row.get("series")
                 if series and series not in bucket[identity]["series_variants"]:
                     bucket[identity]["series_variants"].append(series)
