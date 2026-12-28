@@ -3,12 +3,14 @@ import unittest
 from datetime import timezone, date
 
 from research_engine.identifiers import (parse_watchlist_code, validate_security_rows, EffectiveSecurityIdentity, resolve_effective_identity)
-from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row
+from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip, select_security_records, validate_eod_row, enrich_with_delivery
 from research_engine.ownership import extract_shareholding_xbrl
 from research_engine.news import canonicalize_url, normalize_published, group_duplicate_news, classify_exchange_event, parse_rss_atom, AIResearchSummary
 from research_engine.scoring import calculate_financial_metrics, score_opportunity, validate_peer_comparability, peer_percentile_score
-from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text
+from research_engine.macro_data import validate_public_data_url, parse_public_csv, parse_amfi_nav_text, fetch_data_gov_in_resource
 from research_engine.storage import connect, insert_article
+from research_engine.security_master import parse_security_master_csv, reconcile_watchlist_security, audit_watchlist_against_master
+from research_engine.source_catalog import discover_nse_report_links, validate_official_download_url
 
 
 class SecurityIdentityTests(unittest.TestCase):
@@ -270,6 +272,86 @@ class MacroAndStorageTests(unittest.TestCase):
         self.assertFalse(second[1])
         self.assertEqual(first[0], second[0])
         self.assertEqual(connection.execute("SELECT COUNT(*) FROM articles").fetchone()[0], 1)
+
+
+
+class SecurityMasterAndSourceCatalogueTests(unittest.TestCase):
+    def test_security_master_csv_gzip_and_effective_date_parsing(self):
+        import gzip
+        csv_payload = b"TradgStartDt,TckrSymb,SctySrs,ISIN,FinInstrmId\\n2026-01-01,GGBL,SM,INE0R8C01018,\\n"
+        parsed = parse_security_master_csv(gzip.compress(csv_payload), "NSE")
+        self.assertEqual(parsed[0]["symbol"], "GGBL")
+        self.assertEqual(parsed[0]["segment"], "SME")
+        self.assertEqual(parsed[0]["isin"], "INE0R8C01018")
+
+    def test_watchlist_security_master_match_is_exact(self):
+        master = [
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME", "scrip_code": "", "isin": "INE0R8C01018"}
+        ]
+        result = reconcile_watchlist_security({"CODE": "NSE:SME:GGBL"}, master)
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["security"]["isin"], "INE0R8C01018")
+        wrong = reconcile_watchlist_security({"CODE": "NSE:SME:AGI"}, master)
+        self.assertEqual(wrong["status"], "not_found")
+
+    def test_master_audit_reports_coverage_and_ambiguity(self):
+        rows = [{"CODE": "NSE:SME:GGBL"}, {"CODE": "NSE:TAC"}]
+        master = [
+            {"exchange": "NSE", "symbol": "GGBL", "segment": "SME", "scrip_code": ""},
+            {"exchange": "NSE", "symbol": "TAC", "segment": "SME", "scrip_code": ""},
+            {"exchange": "NSE", "symbol": "TAC", "segment": "SME", "scrip_code": ""},
+        ]
+        audit = audit_watchlist_against_master(rows, master)
+        self.assertEqual(audit["counts"]["matched"], 1)
+        self.assertEqual(audit["counts"]["ambiguous"], 1)
+
+    def test_nse_catalogue_discovery_uses_explicit_links_only(self):
+        html = b"""<html><body>
+        <a href="https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM.zip">CM-UDiFF Common Bhavcopy Final (zip)</a>
+        <a href="https://nsearchives.nseindia.com/content/sme/sme28122026.csv">SME - Bhavcopy file (csv)</a>
+        <a href="https://www.bseindia.com/download/file.zip">BSE Equity Bhavcopy</a>
+        <a href="https://nsearchives.nseindia.com/security.csv.gz">CM - MII - Security File (.gz)</a>
+        </body></html>"""
+        links = discover_nse_report_links(html)
+        datasets = {item["dataset"] for item in links}
+        self.assertEqual(datasets, {"regular_eod", "sme_eod", "security_master"})
+
+    def test_bse_automation_is_disabled_pending_terms_or_licence(self):
+        with self.assertRaises(ValueError):
+            validate_official_download_url("https://www.bseindia.com/download/BhavCopy/file.zip")
+        validate_official_download_url("https://nsearchives.nseindia.com/content/cm/file.zip")
+
+
+class DeliveryDataTests(unittest.TestCase):
+    def test_delivery_file_join_uses_security_and_date(self):
+        bhav = parse_bhavcopy_csv(
+            "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,TtlTradgVol\\n2026-12-24,GGBL,SM,INE0R8C01018,120,140,118,135,1000",
+            "NSE"
+        )
+        delivery = parse_bhavcopy_csv(
+            "TradDt,TckrSymb,SctySrs,ISIN,DlvryQty\\n2026-12-24,GGBL,SM,INE0R8C01018,400",
+            "NSE"
+        )
+        result = enrich_with_delivery(bhav, delivery)
+        self.assertEqual(result["rows"][0]["delivery_status"], "matched")
+        self.assertEqual(result["rows"][0]["delivery_pct"], 40.0)
+        self.assertEqual(result["missing"], [])
+
+
+class MacroApiTests(unittest.TestCase):
+    def test_data_gov_in_resource_uses_operator_supplied_key_and_validates_schema(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        response = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"total": 1, "count": 1, "records": [{"Date": "2026-12-28"}]}
+        )
+        with patch("research_engine.macro_data.requests.get", return_value=response) as get:
+            result = fetch_data_gov_in_resource(
+                "https://api.data.gov.in/resource/test-resource", "test-api-key-1234"
+            )
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(get.call_args.kwargs["params"]["api-key"], "test-api-key-1234")
 
 
 if __name__ == "__main__":
