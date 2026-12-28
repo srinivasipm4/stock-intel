@@ -111,7 +111,8 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertIn("array[].financials.revenue", shape["paths_sampled"])
         self.assertNotIn("123", str(shape))
 
-\n    def test_fincrux_rejects_empty_financial_sections(self):
+
+    def test_fincrux_rejects_empty_financial_sections(self):
         payload = fincrux_payload()
         for key in ("quarterly_results", "profit_and_loss", "balance_sheet", "cash_flows"):
             payload["data"][key] = []
