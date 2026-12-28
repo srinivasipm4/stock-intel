@@ -66,6 +66,36 @@ class SecurityIdentityTests(unittest.TestCase):
         self.assertEqual(new.effective_from, date(2026, 11, 7))
         self.assertEqual(new.date_basis, "observed_daily_snapshot_inference")
 
+    def test_official_exchange_effective_dates_override_snapshot_inference(self):
+        snapshots = [
+            {"exchange": "NSE", "segment": "EQUITY", "symbol": "RELIANCE",
+             "series": "EQ", "scrip_code": "12345", "isin": "INE002A01018",
+             "observed_on": date(2026, 12, 28),
+             "effective_from": date(2000, 1, 1), "effective_to": None},
+        ]
+        history = build_effective_security_history(snapshots)
+        self.assertEqual(history["date_basis"], "official_exchange_effective_dates")
+        identity = resolve_effective_identity(history["records"], "NSE", "RELIANCE", date(2020, 1, 1))
+        self.assertEqual(identity.isin, "INE002A01018")
+        self.assertEqual(identity.effective_from, date(2000, 1, 1))
+        self.assertEqual(identity.date_basis, "official_exchange_effective_dates")
+
+    def test_official_effective_date_transition_resolves_old_and_new_isin(self):
+        snapshots = [
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "series": "SM", "isin": "INEOLD000001", "observed_on": date(2026, 12, 28),
+             "effective_from": date(2024, 1, 1), "effective_to": date(2026, 11, 5)},
+            {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
+             "series": "SM", "isin": "INENEW000001", "observed_on": date(2026, 12, 28),
+             "effective_from": date(2026, 11, 6), "effective_to": None},
+        ]
+        history = build_effective_security_history(snapshots)
+        old = resolve_effective_identity(history["records"], "NSE", "ORIANA", date(2026, 11, 5))
+        new = resolve_effective_identity(history["records"], "NSE", "ORIANA", date(2026, 11, 6))
+        self.assertEqual(old.isin, "INEOLD000001")
+        self.assertEqual(new.isin, "INENEW000001")
+        self.assertEqual(history["date_basis"], "official_exchange_effective_dates")
+
     def test_conflicting_daily_snapshot_identities_are_quarantined(self):
         snapshots = [
             {"exchange": "NSE", "segment": "SME", "symbol": "ORIANA",
