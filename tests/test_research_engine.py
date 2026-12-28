@@ -495,6 +495,9 @@ class MacroAndStorageTests(unittest.TestCase):
     def test_public_data_url_rejects_nonstandard_port(self):
         with self.assertRaises(ValueError):
             validate_public_data_url("https://api.data.gov.in:8443/resource/example")
+
+    def test_current_amfi_portal_host_is_allowlisted(self):
+        validate_public_data_url("https://portal.amfiindia.com/spages/NAVAll.txt")
     def test_only_official_https_hosts_allowed(self):
         validate_public_data_url("https://api.data.gov.in/resource/example")
         with self.assertRaises(ValueError):
