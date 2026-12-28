@@ -11,6 +11,7 @@ from research_engine.market_data import parse_bhavcopy_csv, parse_bhavcopy_zip
 from research_engine.security_master import parse_security_master_csv
 from research_engine.ownership_sources import make_nse_session, fetch_shareholding_filing_index, download_shareholding_xbrl
 from research_engine.ownership import extract_shareholding_xbrl
+from research_engine.macro_data import fetch_public_csv, parse_amfi_nav_text
 
 
 def _assert_single_trade_date(rows: list[dict], expected: str, dataset: str) -> None:
@@ -200,6 +201,20 @@ def run(start: date, lookback: int) -> dict:
     finally:
         if session is not None:
             session.close()
+
+    try:
+        nav_payload = fetch_public_csv("https://www.amfiindia.com/spages/NAVAll.txt")
+        nav = parse_amfi_nav_text(nav_payload)
+        if nav["row_count"] == 0:
+            raise RuntimeError("AMFI NAV export contained no parseable scheme rows")
+        report["results"]["amfi_nav"] = {
+            "rows": nav["row_count"],
+            "data_type": nav["data_type"],
+            "sample_scheme": nav["rows"][0]["scheme_name"],
+            "sample_date": nav["rows"][0]["date"],
+        }
+    except Exception as exc:
+        report["errors"]["amfi_nav"] = str(exc)[:1500]
 
     report.pop("_udiff_sme_verified", None)
     report["status"] = "PASS" if not report["errors"] else "PARTIAL_OR_FAILED"
