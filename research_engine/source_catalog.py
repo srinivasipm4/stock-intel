@@ -7,6 +7,7 @@ from io import BytesIO
 from urllib.parse import urlsplit
 import zipfile
 import gzip
+import re
 import requests
 
 
@@ -194,6 +195,67 @@ def validate_nse_report_payload(dataset: str, payload: bytes) -> dict:
             raise ValueError("NSE CSV is missing expected security identity columns")
         return {"format": "csv", "headers": sorted(headers)}
     raise ValueError(f"No payload validator for dataset: {dataset}")
+
+
+
+def download_latest_nse_catalogue_report(dataset: str, as_of_date: date,
+                                         lookback_days: int = 10,
+                                         timeout: int = 30) -> dict:
+    """Discover dated SME/security-master links from NSE's live All Reports page.
+
+    This avoids relying on undocumented archive-directory guesses for these
+    reports. The report date is parsed from the discovered filename.
+    """
+    if dataset not in {"sme_eod", "security_master"}:
+        raise ValueError("Catalogue discovery supports SME EOD and security master only")
+    if lookback_days < 0:
+        raise ValueError("lookback_days must not be negative")
+    landing_url = "https://nseindia.in/all-reports?type=-"
+    response = requests.get(
+        landing_url, timeout=timeout,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "en-IN,en;q=0.9",
+        },
+    )
+    response.raise_for_status()
+    links = discover_nse_report_links(response.content)
+    earliest = as_of_date.fromordinal(as_of_date.toordinal() - lookback_days)
+    candidates = []
+    for item in links:
+        if item.get("dataset") != dataset:
+            continue
+        if dataset == "security_master" and "nse listed securities" not in item.get("label", "").lower():
+            continue
+        for token in re.findall(r"(?<!\\d)(?:19|20)\\d{6}(?!\\d)", item.get("url", "")):
+            parsed = None
+            for fmt in ("%d%m%Y", "%Y%m%d"):
+                try:
+                    parsed = date.strptime(token, fmt)
+                    break
+                except ValueError:
+                    continue
+            if parsed and earliest <= parsed <= as_of_date:
+                candidates.append((parsed, item))
+    if not candidates:
+        raise FileNotFoundError(
+            f"No dated {dataset} link found on NSE All Reports page "
+            f"between {earliest.isoformat()} and {as_of_date.isoformat()}; "
+            f"discovered {len(links)} report links"
+        )
+    report_date, selected = max(candidates, key=lambda pair: pair[0])
+    payload = download_official_file(selected["url"], timeout=timeout)
+    validation = validate_nse_report_payload(dataset, payload)
+    return {
+        "dataset": dataset, "trade_date": report_date.isoformat(),
+        "url": selected["url"], "label": selected["label"],
+        "byte_count": len(payload), "validation": validation, "content": payload,
+    }
 
 
 def download_nse_report(dataset: str, trade_date: date, *,
