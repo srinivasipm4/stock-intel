@@ -192,6 +192,12 @@ class BSESecurityMasterTests(unittest.TestCase):
         self.assertEqual(result["records"][0]["scrip_code"], "500325")
         self.assertEqual(result["records"][0]["isin"], "INE002A01018")
         self.assertEqual(result["non_equity_rows_skipped"], 1)
+        connection = connect(":memory:")
+        stored = insert_security_master_snapshots(connection, result["records"])
+        self.assertEqual(stored["inserted"], 1)
+        loaded = load_security_master_snapshots(connection, "BSE", "RELIANCE")
+        self.assertEqual(loaded[0]["scrip_code"], "500325")
+        self.assertEqual(loaded[0]["isin"], "INE002A01018")
 
     def test_parses_bse_positional_file_and_flags_invalid_isin(self):
         payload = (
