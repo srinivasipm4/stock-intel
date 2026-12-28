@@ -508,14 +508,17 @@ def run(start: date, lookback: int) -> dict:
             },
         )
         expected_cash_flow_values = {
-            "operating_cash_flow": 192113.0,
-            "investing_cash_flow": -101089.0,
-            "financing_cash_flow": -51549.0,
-            "net_increase_cash": 39475.0,
+            "operating_cash_flow": (192113.0, 178703.0),
+            "investing_cash_flow": (-101089.0, -137535.0),
+            "financing_cash_flow": (-51549.0, -31891.0),
+            "net_increase_cash": (39475.0, 9277.0),
         }
         mismatched_cash_flow_values = [
             key for key, expected in expected_cash_flow_values.items()
-            if cash_flow_line_items["items"].get(key, {}).get("current_value") != expected
+            if (
+                cash_flow_line_items["items"].get(key, {}).get("current_value") != expected[0]
+                or cash_flow_line_items["items"].get(key, {}).get("comparative_value") != expected[1]
+            )
         ]
         cash_flow_unit_found = bool(re.search(r"\bin crore\b", cash_flow_page_text, re.I))
         report["results"]["pdf_financial_statement"] = {
