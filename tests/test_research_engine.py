@@ -761,6 +761,7 @@ class MacroApiTests(unittest.TestCase):
         from unittest.mock import patch
         from types import SimpleNamespace
         response = SimpleNamespace(
+            status_code=200, headers={}, close=lambda: None,
             raise_for_status=lambda: None,
             url="https://api.data.gov.in/resource/test-resource",
             json=lambda: {"total": 1, "count": 1, "records": [{"Date": "2026-12-28"}]}
@@ -771,6 +772,20 @@ class MacroApiTests(unittest.TestCase):
             )
         self.assertEqual(result["count"], 1)
         self.assertEqual(get.call_args.kwargs["params"]["api-key"], "test-api-key-1234")
+
+    def test_data_gov_in_redirects_are_rejected_without_following(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        response = SimpleNamespace(
+            status_code=302, headers={"Location": "https://evil.example/resource"},
+            close=lambda: None,
+        )
+        with patch("research_engine.macro_data.requests.get", return_value=response) as get:
+            with self.assertRaises(ValueError):
+                fetch_data_gov_in_resource(
+                    "https://api.data.gov.in/resource/test-resource", "test-api-key-1234"
+                )
+        self.assertEqual(get.call_count, 1)
 
 
 class IssuerMatchingTests(unittest.TestCase):
