@@ -68,7 +68,7 @@ def normalize_bhavcopy_row(row: dict, exchange: str, source_name: str = "") -> d
         symbol, scrip_code, segment = raw_symbol, raw_scrip or raw_symbol, "EQUITY"
     else:
         symbol, scrip_code = raw_symbol.upper(), ""
-        segment = "SME" if raw_series == "SM" else "EQUITY"
+        segment = "SME" if raw_series in {"SM", "ST"} else "EQUITY"
     return {
         "exchange": ex,
         "segment": segment,
