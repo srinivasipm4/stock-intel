@@ -18,6 +18,8 @@ import gspread
 import requests
 from google.oauth2.service_account import Credentials
 
+from financial_facts import extract_xbrl_facts
+
 SHEET_ID = "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
 MAIN_WATCHLIST_TAB = "MainWatchlist"
 FINANCIAL_SOURCES_TAB = "Financial_Sources"
@@ -399,6 +401,13 @@ def inspect_xbrl_source(url):
         response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
         response.raise_for_status()
         root = ET.fromstring(response.content)
+        extracted_facts = extract_xbrl_facts(response.content)
+        logging.info(
+            "Validated-parser XBRL diagnostic: entities=%s contexts=%d numeric_facts=%d",
+            extracted_facts.get("entity_ids", []),
+            len(extracted_facts.get("contexts", {})),
+            len(extracted_facts.get("facts", []))
+        )
 
         def child_text(node, wanted):
             for child in node.iter():

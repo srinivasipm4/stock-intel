@@ -1,0 +1,25 @@
+import unittest
+from pathlib import Path
+
+SOURCE = Path("stock-intel.py").read_text(encoding="utf-8")
+
+
+class PriorityAlertMessageTests(unittest.TestCase):
+    def test_alert_distinguishes_original_crossing_from_current_reading(self):
+        self.assertIn('Original -20% crossing:', SOURCE)
+        self.assertIn('Current weekly % change:', SOURCE)
+        self.assertIn('stock.get("_priority_crossing_value")', SOURCE)
+        self.assertIn('stock.get("_priority_crossing_date")', SOURCE)
+
+    def test_retry_preserves_prior_event_value_and_date(self):
+        self.assertIn('retry_priority = (', SOURCE)
+        self.assertIn('parse_percentage(previous.get("weeklyChange"))', SOURCE)
+        self.assertIn('_normalise_daily_log_date(previous.get("runDate"))', SOURCE)
+
+    def test_alert_log_no_longer_labels_recovered_current_value_as_threshold_crossing(self):
+        self.assertIn('original crossing=%s%% on %s; current weekly change=%.2f%%', SOURCE)
+        self.assertNotIn('threshold crossed: -20% (weekly)', SOURCE.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

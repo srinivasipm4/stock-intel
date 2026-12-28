@@ -14,12 +14,13 @@ on:
           - ai_provider_test
           - nvidia_lightning_test
           - financial_intel
+          - sheet_audit
           - finstack_test
           - upstox_test
           - dalal_fincrux_test
   schedule:
     # Watchlist monitoring only during 09:03-15:23 IST (03:33-09:53 UTC), Monday-Friday.
-    # Python also enforces the exchange holiday calendar as a second safeguard.
+    # Python enforces weekday and market-hour guards; no exchange holiday lookup.
     - cron: "33,43,53 3 * * 1-5"
     - cron: "3,13,23,33,43,53 4-9 * * 1-5"
     # Daily MainWatchlist news and AI analysis at 17:01 IST (11:31 UTC).
@@ -29,7 +30,12 @@ on:
 
 jobs:
   monitor:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
+    # Serialize monitor executions so scheduled/manual batches cannot race
+    # while selecting stocks or updating Daily_Batch_Log and alert state.
+    concurrency:
+      group: stock-intel-monitor-${{ github.event_name == 'schedule' && github.event.schedule == '31 11 * * *' && 'mainwatchlist' || github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist' && 'mainwatchlist' || github.run_id }}
+      cancel-in-progress: false
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test' || github.event.inputs.run_mode == 'sheet_audit')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -65,6 +71,36 @@ jobs:
           DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '31 11 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
 
+
+  sheet-audit:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'sheet_audit' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install read-only audit dependencies
+        run: pip install gspread google-auth
+
+      - name: Audit MainWatchlist output sheets (read-only)
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python audit-mainwatchlist-sheets.py
+
+      - name: Upload read-only sheet audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mainwatchlist-sheet-audit
+          path: mainwatchlist-sheet-audit.json
+          if-no-files-found: error
+          retention-days: 14
 
   ai-provider-diagnostic:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'ai_provider_test' }}
