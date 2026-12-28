@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
+from io import BytesIO
 from urllib.parse import urlsplit
+import zipfile
+import gzip
 import requests
 
 
@@ -20,26 +24,26 @@ OFFICIAL_SOURCES = (
     SourceDescriptor(
         "NSE UDiFF Common Bhavcopy Final", "NSE", "regular_equity_eod",
         "https://www.nseindia.in/all-reports",
-        "dynamic_exchange_download",
-        "Resolve the dated download link from the official reports catalogue; do not hard-code legacy CSV URLs.",
+        "dated_official_report_pattern",
+        "Use the UDiFF final ZIP naming convention; validate the ZIP and CSV headers before use.",
     ),
     SourceDescriptor(
         "NSE SME Bhavcopy", "NSE", "sme_eod",
         "https://www.nseindia.in/all-reports",
-        "dynamic_exchange_download",
-        "Check series SM and retain ISIN and trade date from the dated official file.",
+        "dated_official_report_pattern",
+        "Use the SME report route; verify the file date and SME series in the returned CSV.",
     ),
     SourceDescriptor(
         "NSE MII Security Master", "NSE", "security_master",
         "https://www.nseindia.in/all-reports",
-        "dynamic_exchange_download",
-        "Use dated securities file to map symbols, series and ISIN; store effective dates for corporate actions.",
+        "dated_official_report_pattern",
+        "Daily MII security master; preserve active dates, segment, symbol and ISIN.",
     ),
     SourceDescriptor(
         "NSE Security Deliverable Data", "NSE", "delivery",
         "https://www.nseindia.in/all-reports",
-        "dynamic_exchange_download",
-        "Delivery fields may be a separate report; join by symbol, series, ISIN and trade date.",
+        "dated_official_report_pattern",
+        "Full Bhavcopy includes delivery quantity and delivery percentage; join by symbol, series, ISIN and trade date.",
     ),
     SourceDescriptor(
         "BSE Equity EOD", "BSE", "regular_and_sme_eod",
@@ -113,7 +117,16 @@ def download_official_file(url: str, *, timeout: int = 30,
     validate_official_download_url(url)
     response = requests.get(
         url, timeout=timeout,
-        headers={"User-Agent": "Mozilla/5.0 StockIntelResearch/0.1"},
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/csv, application/zip, application/gzip, */*",
+            "Accept-Language": "en-IN,en;q=0.9",
+            "Referer": "https://www.nseindia.in/all-reports",
+        },
         allow_redirects=True,
     )
     response.raise_for_status()
@@ -125,3 +138,71 @@ def download_official_file(url: str, *, timeout: int = 30,
     if not content:
         raise ValueError("Official download returned an empty response")
     return content
+
+
+NSE_REPORT_PATTERNS = {
+    # UDiFF common bhavcopy final. Filename pattern corroborated by NSE's
+    # current All Reports catalogue and NSE's dated daily report listing.
+    "udiff_eod": "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{yyyymmdd}_F_0000.csv.zip",
+    # Current SME report pattern as exposed by the NSE All Reports catalogue.
+    "sme_eod": "https://nsearchives.nseindia.com/archives/sme/sme{ddmmyyyy}.csv",
+    # Daily MII security master filename published by NSE circular MSD60315.
+    "security_master": "https://nsearchives.nseindia.com/content/cm/NSE_CM_security_{ddmmyyyy}.csv.gz",
+    # NSE catalogue entry "Full Bhavcopy and Security Deliverable data".
+    "full_bhavcopy": "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv",
+}
+
+
+def build_nse_report_url(dataset: str, trade_date: date) -> str:
+    """Build a dated URL only for a known official NSE report convention."""
+    if dataset not in NSE_REPORT_PATTERNS:
+        raise ValueError(f"Unsupported NSE report dataset: {dataset}")
+    if not isinstance(trade_date, date):
+        raise TypeError("trade_date must be a datetime.date")
+    return NSE_REPORT_PATTERNS[dataset].format(
+        yyyymmdd=trade_date.strftime("%Y%m%d"),
+        ddmmyyyy=trade_date.strftime("%d%m%Y"),
+    )
+
+
+def validate_nse_report_payload(dataset: str, payload: bytes) -> dict:
+    """Reject HTML/error pages and wrong file types before parsing."""
+    if not payload:
+        raise ValueError("Empty NSE report response")
+    if payload.lstrip().startswith((b"<html", b"<!DOCTYPE", b"<?xml")):
+        raise ValueError("NSE returned HTML/XML instead of the requested report")
+    if dataset == "udiff_eod":
+        with zipfile.ZipFile(BytesIO(payload)) as archive:
+            csv_members = [n for n in archive.namelist() if n.lower().endswith(".csv")]
+            if not csv_members:
+                raise ValueError("UDiFF ZIP contains no CSV member")
+            first = archive.read(csv_members[0])[:8192].decode("utf-8-sig", errors="replace")
+            required = {"TradDt", "TckrSymb", "SctySrs", "ISIN", "ClsPric"}
+            headers = set(first.splitlines()[0].split(",")) if first.splitlines() else set()
+            if not required.issubset(headers):
+                raise ValueError("UDiFF CSV does not contain the expected identity and price columns")
+            return {"format": "zip_csv", "members": csv_members, "headers": sorted(headers)}
+    if dataset == "security_master":
+        if payload[:2] != b"\\x1f\\x8b":
+            raise ValueError("Security master response is not gzip")
+        return {"format": "gzip_csv"}
+    if dataset in {"sme_eod", "full_bhavcopy"}:
+        sample = payload[:8192].decode("utf-8-sig", errors="replace")
+        first_line = sample.splitlines()[0] if sample.splitlines() else ""
+        headers = {x.strip().strip('"').lower() for x in first_line.split(",")}
+        if not headers or not ({"symbol", "tckrsymb", "sc_code"} & headers):
+            raise ValueError("NSE CSV is missing expected security identity columns")
+        return {"format": "csv", "headers": sorted(headers)}
+    raise ValueError(f"No payload validator for dataset: {dataset}")
+
+
+def download_nse_report(dataset: str, trade_date: date, *,
+                        timeout: int = 30,
+                        max_bytes: int = 100 * 1024 * 1024) -> dict:
+    """Download and validate one official dated NSE report."""
+    url = build_nse_report_url(dataset, trade_date)
+    payload = download_official_file(url, timeout=timeout, max_bytes=max_bytes)
+    validation = validate_nse_report_payload(dataset, payload)
+    return {"dataset": dataset, "trade_date": trade_date.isoformat(),
+            "url": url, "byte_count": len(payload),
+            "validation": validation, "content": payload}
