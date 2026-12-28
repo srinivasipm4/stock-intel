@@ -63,7 +63,7 @@ def normalize_bhavcopy_row(row: dict, exchange: str, source_name: str = "") -> d
     ex = exchange.upper()
     raw_symbol = _field(row, ALIASES["symbol"])
     raw_series = _field(row, ALIASES["series"]).upper()
-    raw_scrip = _field(row, ("SC_CODE", "SCRIP_CD", "scrip_code"))
+    raw_scrip = _field(row, ("FinInstrmId", "SC_CODE", "SCRIP_CD", "scrip_code", "SecurityCode"))
     if ex == "BSE":
         symbol, scrip_code, segment = raw_symbol, raw_scrip or raw_symbol, "EQUITY"
     else:
