@@ -28,20 +28,22 @@ def safe_ratio(numerator, denominator):
     return value if value == value and abs(value) != float("inf") else None
 
 
+def _growth(current_value, previous_value):
+    try:
+        current_number, previous_number = float(current_value), float(previous_value)
+    except (TypeError, ValueError):
+        return None
+    return safe_ratio(current_number - previous_number, previous_number)
+
+
 def calculate_financial_metrics(current: Mapping, previous: Mapping | None = None) -> dict:
     """Calculate only ratios whose inputs and reporting periods are supplied."""
     previous = previous or {}
     revenue_growth = None
     pat_growth = None
     if previous:
-        revenue_growth = safe_ratio(
-            float(current.get("revenue", 0)) - float(previous.get("revenue", 0)),
-            previous.get("revenue"),
-        )
-        pat_growth = safe_ratio(
-            float(current.get("pat", 0)) - float(previous.get("pat", 0)),
-            previous.get("pat"),
-        )
+        revenue_growth = _growth(current.get("revenue"), previous.get("revenue"))
+        pat_growth = _growth(current.get("pat"), previous.get("pat"))
     return {
         "revenue_growth": revenue_growth,
         "pat_growth": pat_growth,
@@ -103,3 +105,25 @@ def validate_peer_comparability(company_type: str, metric_names: list[str]) -> d
     return {"company_type": key, "required_metrics": sorted(required),
             "missing_metrics": sorted(required - present),
             "comparable": required.issubset(present)}
+
+
+
+def peer_percentile_score(value, peer_values, *, higher_is_better: bool = True) -> float | None:
+    """Map a metric to an empirical 0-100 peer percentile.
+
+    Requires a like-for-like peer set supplied by the caller. Ties use the
+    midpoint rank. The function never invents an industry benchmark.
+    """
+    try:
+        target = float(value)
+        peers = sorted(float(x) for x in peer_values
+                       if x is not None and float(x) == float(x)
+                       and abs(float(x)) != float("inf"))
+    except (TypeError, ValueError):
+        return None
+    if not peers or target != target or abs(target) == float("inf"):
+        return None
+    less = sum(x < target for x in peers)
+    equal = sum(x == target for x in peers)
+    percentile = 100.0 * (less + 0.5 * equal) / len(peers)
+    return round(percentile if higher_is_better else 100.0 - percentile, 2)
