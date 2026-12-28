@@ -229,6 +229,12 @@ def run(start: date, lookback: int) -> dict:
             "identity_valid": parsed["identity_valid"],
             "fact_count": len(parsed["facts"]),
             "context_count": len(parsed["contexts"]),
+            "percentage_fact_count": sum(bool(fact.get("is_percentage_concept_candidate")) for fact in parsed["facts"]),
+            "grouped_shareholder_fact_count": sum(bool(fact.get("shareholder_group_candidate")) for fact in parsed["facts"]),
+            "sample_percentage_facts": [
+                {key: fact.get(key) for key in ("concept", "value", "context_ref", "unit_ref", "shareholder_group_candidate")}
+                for fact in parsed["facts"] if fact.get("is_percentage_concept_candidate")
+            ][:5],
             "eligible_for_ownership_scoring": parsed["eligible_for_ownership_scoring"],
             "xml_preview": xbrl_payload[:500].decode("utf-8", errors="replace"),
         }
