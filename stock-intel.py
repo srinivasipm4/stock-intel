@@ -290,6 +290,11 @@ def select_mainwatchlist_batch(stocks, run_date, progress_records,
             continue
 
         status = prior["status"]
+        # Telegram delivery uncertainty requires manual reconciliation; do not
+        # let the ordinary rotation overwrite this safety state.
+        if status == "ALERT_PENDING":
+            continue
+
         if status in MAINWATCHLIST_COMPLETED_STATUSES:
             if age_days >= MAINWATCHLIST_ROTATION_DAYS:
                 normal_due.append((2, last_attempt, original_index, stock))
