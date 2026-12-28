@@ -181,6 +181,22 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(pledge["treatment"], "risk")
         self.assertEqual(cancelled["treatment"], "risk")
 
+    def test_pledge_release_is_not_misclassified_as_pledge_creation_risk(self):
+        result = classify_exchange_event(
+            "Promoter pledge released after repayment",
+            "", issuer_verified=True, source_type="NSE"
+        )
+        self.assertEqual(result["event_type"], "promoter_pledge_release")
+        self.assertEqual(result["treatment"], "risk_reduction_candidate")
+
+    def test_promoter_sale_requires_review_not_automatic_negative_score(self):
+        result = classify_exchange_event(
+            "Promoter group sells 2 percent stake",
+            "", issuer_verified=True, source_type="BSE"
+        )
+        self.assertEqual(result["event_type"], "promoter_stake_sale")
+        self.assertEqual(result["treatment"], "needs_review")
+
     def test_risk_event_precedes_positive_candidate(self):
         result = classify_exchange_event(
             "Company receives order amid pledge invocation",
