@@ -114,7 +114,7 @@ def discover_nse_report_links(html_payload: bytes) -> list[dict]:
 
 def download_official_file(url: str, *, timeout: int = 30,
                            max_bytes: int = 100 * 1024 * 1024) -> bytes:
-    """Download a user/discovery-supplied official URL; no endpoint guessing."""
+    """Download an official NSE file with redirect and response-size checks."""
     validate_official_download_url(url)
     response = requests.get(
         url, timeout=timeout,
@@ -129,16 +129,33 @@ def download_official_file(url: str, *, timeout: int = 30,
             "Referer": "https://www.nseindia.in/all-reports",
         },
         allow_redirects=True,
+        stream=True,
     )
-    response.raise_for_status()
-    final_url = response.url
-    validate_official_download_url(final_url)
-    content = response.content
-    if len(content) > max_bytes:
-        raise ValueError("Official download exceeds configured maximum size")
-    if not content:
-        raise ValueError("Official download returned an empty response")
-    return content
+    try:
+        response.raise_for_status()
+        validate_official_download_url(response.url)
+        length = response.headers.get("Content-Length")
+        if length:
+            try:
+                if int(length) > max_bytes:
+                    raise ValueError("Official download exceeds configured maximum size")
+            except ValueError as exc:
+                if "exceeds" in str(exc):
+                    raise
+        chunks, total = [], 0
+        for chunk in response.iter_content(chunk_size=1024 * 256):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("Official download exceeds configured maximum size")
+            chunks.append(chunk)
+        content = b"".join(chunks)
+        if not content:
+            raise ValueError("Official download returned an empty response")
+        return content
+    finally:
+        response.close()
 
 
 NSE_REPORT_PATTERNS = {
