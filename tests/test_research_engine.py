@@ -466,6 +466,7 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(result["entity_ids"], ["500325"])
         self.assertEqual(len(result["facts"]), 1)
         self.assertTrue(result["facts"][0]["is_percentage_concept_candidate"])
+        self.assertFalse(result["eligible_for_ownership_scoring"])
         wrong = extract_shareholding_xbrl(sample, {"INE002A01018"})
         self.assertFalse(wrong["identity_valid"])
 
