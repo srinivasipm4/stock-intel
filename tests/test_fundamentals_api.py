@@ -473,5 +473,139 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(result["freshness_reason_codes"], [])
 
 
+    def test_numeric_reconciliation_converts_declared_inr_crore_to_rupees(self):
+        dalal = {
+            "period_values": [{
+                "period_end": "2026-09-30",
+                "income": {
+                    "revenue_from_operations": 3_306_010_000_000,
+                    "total_expenses": 3_000_410_000_000,
+                    "pretax_income": 386_130_000_000,
+                    "net_income": 295_500_000_000,
+                },
+                "balance_sheet": {"total_assets": 22_750_330_000_000},
+                "cash_flow": {},
+            }]
+        }
+        fincrux = {
+            "unit_metadata": api_test._fincrux_unit_metadata(
+                {"unit": "INR Crore", "statement_type": "consolidated"}, {}
+            ),
+            "section_matrix_metric_records": {
+                "quarterly_results": [
+                    {"metric": "Sales", "period": "2026-09-30", "value": 330601},
+                    {"metric": "Expenses", "period": "2026-09-30", "value": 273985},
+                    {"metric": "Profit before tax", "period": "2026-09-30", "value": 38613},
+                    {"metric": "Net Profit", "period": "2026-09-30", "value": 29550},
+                ],
+                "balance_sheet": [
+                    {"metric": "Total Assets", "period": "2026-09-30", "value": 2275033},
+                    {"metric": "Total Liabilities", "period": "2026-09-30", "value": 2275033},
+                ],
+            },
+        }
+        result = api_test.reconcile_financial_values(dalal, fincrux)
+        rows = {
+            (row["metric"], row["period"]): row
+            for row in result["comparisons"] if row.get("period")
+        }
+        self.assertEqual(rows[("sales", "2026-09-30")]["status"], "NUMERIC_EQUAL")
+        self.assertEqual(rows[("profit_before_tax", "2026-09-30")]["status"], "NUMERIC_EQUAL")
+        self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_EQUAL")
+        self.assertEqual(
+            rows[("expenses", "2026-09-30")]["status"],
+            "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
+        )
+        self.assertEqual(
+            rows[("net_profit", "2026-09-30")]["status"],
+            "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
+        )
+        self.assertTrue(any(
+            row["metric"] == "total_liabilities"
+            and row["status"] == "NOT_COMPARABLE_DEFINITION"
+            for row in result["non_comparable_metrics"]
+        ))
+        self.assertTrue(any(
+            row["metric"] == "cash_flows"
+            and row["status"] == "NOT_AVAILABLE_IN_DALALOS_QUARTERLY_RESPONSE"
+            for row in result["non_comparable_metrics"]
+        ))
+
+    def test_numeric_reconciliation_refuses_implicit_scale_assumptions(self):
+        dalal = {
+            "period_values": [{
+                "period_end": "2026-09-30",
+                "income": {"revenue_from_operations": 1_000_000},
+                "balance_sheet": {},
+            }]
+        }
+        fincrux = {
+            "unit_metadata": api_test._fincrux_unit_metadata({}, {}),
+            "section_matrix_metric_records": {
+                "quarterly_results": [{
+                    "metric": "Sales", "period": "2026-09-30", "value": 1
+                }]
+            },
+        }
+        result = api_test.reconcile_financial_values(dalal, fincrux)
+        row = next(row for row in result["comparisons"] if row["metric"] == "sales")
+        self.assertEqual(row["status"], "NOT_COMPARABLE_UNIT_UNKNOWN")
+        self.assertEqual(result["overall_status"], "NO_SAFE_NUMERIC_COMPARISONS")
+
+    def test_numeric_reconciliation_does_not_align_annual_cash_flow_to_quarter(self):
+        dalal = {
+            "period_values": [{
+                "period_end": "2026-09-30",
+                "income": {},
+                "balance_sheet": {},
+                "cash_flow": {},
+            }]
+        }
+        fincrux = {
+            "unit_metadata": api_test._fincrux_unit_metadata(
+                {"unit": "INR crore"}, {}
+            ),
+            "section_matrix_metric_records": {
+                "cash_flows": [{
+                    "metric": "Cash from Operating Activity",
+                    "period": "2026-09-30",
+                    "value": 100,
+                }]
+            },
+        }
+        result = api_test.reconcile_financial_values(dalal, fincrux)
+        self.assertTrue(any(
+            row["status"] == "NOT_AVAILABLE_IN_DALALOS_QUARTERLY_RESPONSE"
+            for row in result["non_comparable_metrics"]
+        ))
+        self.assertFalse(any(
+            row["metric"] == "cash_flows" and row.get("status") == "NUMERIC_EQUAL"
+            for row in result["comparisons"]
+        ))
+
+    def test_numeric_matrix_parser_preserves_large_integer_precision(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            ["Category", "Sep 2026"],
+            ["Sales", "123,456,789,012,345"],
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        record = result["section_matrix_metric_records"]["quarterly_results"][0]
+        self.assertEqual(record["value"], 123456789012345)
+        self.assertIsInstance(record["value"], int)
+
+    def test_fincrux_rejects_matrix_with_invalid_reporting_header(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            ["Category", "Period A", "Period B"],
+            ["Sales", 100, 110],
+            ["Expenses", 80],
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["schema_status"], "PASS")
+        self.assertEqual(result["financial_data_status"], "FINANCIAL_DATA_FAILED")
+        self.assertEqual(result["quarterly_results_period_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
