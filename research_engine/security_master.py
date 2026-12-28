@@ -13,7 +13,20 @@ ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 
 
 def is_valid_isin(value: str) -> bool:
-    return bool(ISIN_RE.fullmatch(str(value or "").strip().upper()))
+    """Validate ISIN shape and ISO 6166 Luhn check digit."""
+    isin = str(value or "").strip().upper()
+    if not ISIN_RE.fullmatch(isin):
+        return False
+    expanded = "".join(str(ord(char) - 55) if char.isalpha() else char for char in isin)
+    checksum = 0
+    for index, char in enumerate(reversed(expanded)):
+        digit = int(char)
+        if index % 2 == 1:
+            digit *= 2
+            if digit > 9:
+                digit -= 9
+        checksum += digit
+    return checksum % 10 == 0
 
 
 def _first(row, names):
