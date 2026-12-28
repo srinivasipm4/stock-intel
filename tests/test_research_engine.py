@@ -519,6 +519,11 @@ class MacroAndStorageTests(unittest.TestCase):
         )
         self.assertEqual(result["row_count"], 1)
         self.assertEqual(result["data_type"], "scheme_nav_not_fii_dii_or_stock_ownership")
+        self.assertEqual(result["rows"][0]["scheme_name"], "Example Equity Fund")
+        self.assertEqual(result["rows"][0]["plan"], "Direct Plan")
+        self.assertEqual(result["rows"][0]["option"], "Growth Option")
+        self.assertEqual(result["rows"][0]["nav"], 123.456)
+        self.assertEqual(result["rows"][0]["date"], "28-Dec-2026")
 
     def test_csv_import_preserves_source_and_columns(self):
         result = parse_public_csv(b"Date,Value\n2026-12-28,6.5\n", "RBI DBIE")
