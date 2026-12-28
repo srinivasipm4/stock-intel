@@ -337,6 +337,24 @@ def run(start: date, lookback: int) -> dict:
                 "sample_headline": feed["entries"][0]["title"] if feed["entries"] else None,
                 "feed_url": feed.get("feed_url"),
             }
+            if key == "google_news_rss":
+                issuer = {
+                    "CODE": "NSE:RELIANCE",
+                    "COMPANY": "Reliance Industries Limited",
+                    "ALIASES": ["Reliance Industries", "RIL"],
+                    "ISIN": "INE002A01018",
+                }
+                match_results = [
+                    match_article_to_issuer(article, [issuer]) for article in feed["entries"]
+                ]
+                report["results"][key]["issuer_match_status_counts"] = dict(
+                    Counter(result["status"] for result in match_results)
+                )
+                report["results"][key]["sample_match_statuses"] = [
+                    {"headline": article.get("title"), "status": result["status"],
+                     "method": result["method"]}
+                    for article, result in zip(feed["entries"][:5], match_results[:5])
+                ]
             if feed["bozo"] or not feed["entries"]:
                 raise RuntimeError(f"{key} returned no valid RSS/Atom entries")
         except Exception as exc:
