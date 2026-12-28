@@ -548,13 +548,16 @@ class OwnershipTests(unittest.TestCase):
             <xbrli:entity><xbrli:identifier scheme="http://www.bseindia.com">500325</xbrli:identifier></xbrli:entity>
             <xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period>
           </xbrli:context>
-          <in-bse-shp:PromoterShareholdingPercentage contextRef="c1" decimals="2">42.50</in-bse-shp:PromoterShareholdingPercentage>
+          <xbrli:unit id="pure"><xbrli:measure>xbrli:pure</xbrli:measure></xbrli:unit>
+          <in-bse-shp:PromoterShareholdingPercentage contextRef="c1" unitRef="pure" decimals="2">42.50</in-bse-shp:PromoterShareholdingPercentage>
         </xbrli:xbrl>"""
         result = extract_shareholding_xbrl(sample, {"500325"})
         self.assertTrue(result["identity_valid"])
         self.assertEqual(result["entity_ids"], ["500325"])
         self.assertEqual(len(result["facts"]), 1)
         self.assertTrue(result["facts"][0]["is_percentage_concept_candidate"])
+        self.assertEqual(result["facts"][0]["raw_value"], "42.50")
+        self.assertEqual(result["facts"][0]["unit"], ["xbrli:pure"])
         self.assertFalse(result["eligible_for_ownership_scoring"])
         wrong = extract_shareholding_xbrl(sample, {"INE002A01018"})
         self.assertFalse(wrong["identity_valid"])
