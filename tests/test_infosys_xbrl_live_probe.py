@@ -3,6 +3,12 @@ import unittest
 from infosys_xbrl_live_probe import run_probe
 
 
+EXPECTED_RAW_URL = (
+    "https://nsearchives.nseindia.com/corporate/xbrl/"
+    "INTEGRATED_FILING_INDAS_TEST_INFOSYS_WEB.xml"
+)
+
+
 def _infosys_xml():
     facts = {
         "RevenueFromOperations": "482110000000",
@@ -49,39 +55,98 @@ def _infosys_xml():
 
 
 class _Response:
-    def __init__(self, status_code, content=b""):
+    def __init__(self, status_code, content=b"", json_payload=None, headers=None):
         self.status_code = status_code
         self.content = content
-        self.headers = {"Content-Type": "application/xml"}
+        self._json_payload = json_payload
+        self.headers = headers or {"Content-Type": "application/xml"}
+
+    def json(self):
+        if self._json_payload is None:
+            raise ValueError("No JSON payload")
+        return self._json_payload
 
 
 class _Session:
-    def __init__(self, response):
-        self.response = response
-        self.calls = 0
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.calls = []
 
-    def get(self, *args, **kwargs):
-        self.calls += 1
-        return self.response
+    def get(self, url, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        if not self.responses:
+            raise AssertionError("Unexpected extra HTTP request")
+        return self.responses.pop(0)
+
+
+def _metadata_response(xbrl_url=EXPECTED_RAW_URL, extra_rows=None):
+    row = {
+        "symbol": "INFY",
+        "cmName": "INFOSYS LIMITED",
+        "qe_Date": "30-Jun-2026",
+        "consolidated": "true",
+        "xbrl": xbrl_url,
+    }
+    rows = [row, *(extra_rows or [])]
+    return _Response(200, json_payload={"data": rows}, headers={"Content-Type": "application/json"})
 
 
 class InfosysXbrlProbeTests(unittest.TestCase):
     def test_parses_identity_period_taxonomy_and_reconciles_against_nse_viewer(self):
-        session = _Session(_Response(200, _infosys_xml()))
+        session = _Session(
+            _metadata_response(),
+            _Response(200, content=_infosys_xml()),
+        )
         report = run_probe(session=session)
-        self.assertEqual(session.calls, 1)
+        self.assertEqual(len(session.calls), 2)
+        self.assertEqual(session.calls[0]["allow_redirects"], False)
+        self.assertEqual(session.calls[1]["allow_redirects"], False)
+        self.assertEqual(report["metadata_status"], "passed", report)
+        self.assertEqual(report["source_url"], EXPECTED_RAW_URL)
         self.assertEqual(report["transport_status"], "passed")
         self.assertEqual(report["parser_status"], "passed")
         self.assertEqual(report["issuer_and_period_status"], "passed", report)
         self.assertEqual(report["reconciliation_status"], "passed", report)
+        self.assertEqual(report["retry_count"], 0)
 
-    def test_unavailable_source_is_not_retried(self):
+    def test_unavailable_metadata_source_is_not_retried(self):
         session = _Session(_Response(404))
         report = run_probe(session=session)
-        self.assertEqual(session.calls, 1)
-        self.assertEqual(report["transport_status"], "unavailable")
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(report["metadata_status"], "unavailable")
+        self.assertEqual(report["transport_status"], "not_run")
         self.assertEqual(report["retry_count"], 0)
         self.assertEqual(report["parser_status"], "not_run")
+
+    def test_ambiguous_consolidated_filings_fail_closed(self):
+        duplicate = {
+            "symbol": "INFY",
+            "cmName": "INFOSYS LIMITED",
+            "qe_Date": "30-Jun-2026",
+            "consolidated": "Y",
+            "xbrl": EXPECTED_RAW_URL,
+        }
+        session = _Session(_metadata_response(extra_rows=[duplicate]))
+        report = run_probe(session=session)
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(report["metadata_status"], "not_unique")
+        self.assertEqual(report["transport_status"], "not_run")
+        self.assertEqual(report["reconciliation_status"], "not_run")
+
+    def test_external_archive_redirect_is_not_followed(self):
+        session = _Session(
+            _metadata_response(),
+            _Response(
+                302,
+                headers={"Location": "https://example.org/redirect.xml"},
+            ),
+        )
+        report = run_probe(session=session)
+        self.assertEqual(len(session.calls), 2)
+        self.assertFalse(session.calls[1]["allow_redirects"])
+        self.assertEqual(report["transport_status"], "redirect_blocked")
+        self.assertEqual(report["parser_status"], "not_run")
+        self.assertEqual(report["retry_count"], 0)
 
 
 if __name__ == "__main__":
