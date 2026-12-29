@@ -445,7 +445,7 @@ GOVERNMENT_SECTOR_KEYWORDS = {
     "NBFC": ("nbfc", "non-banking financial company", "housing finance", "microfinance"),
     "Capital Markets": ("securities market", "mutual fund", "stock exchange", "broker", "ipo", "listed company"),
     "Insurance": ("insurance", "insurer", "insurance regulator"),
-    "Power": ("power sector", "electricity", "discom", "transmission line", "power generation"),
+    "Power": ("power sector", "solar power", "electricity", "discom", "transmission line", "power generation"),
     "Renewable Energy": ("renewable energy", "solar power", "wind power", "green hydrogen"),
     "Oil & Gas": ("petroleum", "crude oil", "natural gas", "refinery", "lng terminal"),
     "Railways": ("railway", "rail corridor", "locomotive", "rail coach", "railway wagon"),
