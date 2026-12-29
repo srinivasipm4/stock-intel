@@ -79,5 +79,48 @@ class NewsDataFreeTests(unittest.TestCase):
             normalize_newsdata_payload({"status": "error", "results": []}, ["Reliance Industries"])
 
 
+    def test_free_request_omits_paid_timeframe_and_uses_one_credit(self):
+        from newsdata_free import search_newsdata_once
+
+        class FakeResponse:
+            status_code = 200
+            headers = {"X-API-Limit-Remaining": "199"}
+
+            def json(self):
+                return {
+                    "status": "success",
+                    "totalResults": 1,
+                    "results": [{
+                        "article_id": "sample-1",
+                        "title": "Reliance Industries updates its expansion plan",
+                        "link": "https://publisher.example/reliance",
+                        "source_name": "Publisher",
+                        "pubDate": "2026-12-29 10:00:00",
+                    }],
+                }
+
+        class FakeSession:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, url, **kwargs):
+                self.calls.append((url, kwargs))
+                return FakeResponse()
+
+        session = FakeSession()
+        report = search_newsdata_once(
+            ["Reliance Industries"],
+            session=session,
+            api_key="test-only-placeholder",
+        )
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["request_count"], 1)
+        self.assertEqual(len(session.calls), 1)
+        params = session.calls[0][1]["params"]
+        self.assertNotIn("timeframe", params)
+        self.assertEqual(params["size"], MAX_RESULTS)
+        self.assertEqual(params["country"], "in")
+
+
 if __name__ == "__main__":
     unittest.main()
