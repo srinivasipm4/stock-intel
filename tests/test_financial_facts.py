@@ -211,10 +211,22 @@ class FinancialFactsTests(unittest.TestCase):
           <in-capmkt:ProfitLossForPeriod contextRef="FourD" decimals="-7" unitRef="INR">527460000000</in-capmkt:ProfitLossForPeriod>
           <in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations contextRef="FourD" decimals="INF" unitRef="INRPerShare">34.36</in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations>
           <in-capmkt:CashFlowsFromUsedInOperatingActivities contextRef="FourD" decimals="-7" unitRef="INR">930550000000</in-capmkt:CashFlowsFromUsedInOperatingActivities>
+
+          <in-capmkt:CurrentTax contextRef="OneD" decimals="-7" unitRef="INR">52500000000</in-capmkt:CurrentTax>
+          <in-capmkt:DeferredTax contextRef="OneD" decimals="-7" unitRef="INR">41130000000</in-capmkt:DeferredTax>
+          <in-capmkt:ProfitLossForPeriodFromContinuingOperations contextRef="OneD" decimals="-7" unitRef="INR">292500000000</in-capmkt:ProfitLossForPeriodFromContinuingOperations>
+          <in-capmkt:ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod contextRef="OneD" decimals="-7" unitRef="INR">3000000000</in-capmkt:ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod>
+          <in-capmkt:CurrentTax contextRef="FourD" decimals="-7" unitRef="INR">99210000000</in-capmkt:CurrentTax>
+          <in-capmkt:DeferredTax contextRef="FourD" decimals="-7" unitRef="INR">70710000000</in-capmkt:DeferredTax>
+          <in-capmkt:ProfitLossForPeriodFromContinuingOperations contextRef="FourD" decimals="-7" unitRef="INR">522510000000</in-capmkt:ProfitLossForPeriodFromContinuingOperations>
+          <in-capmkt:ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod contextRef="FourD" decimals="-7" unitRef="INR">4950000000</in-capmkt:ShareOfProfitLossOfAssociatesAndJointVenturesAccountedForUsingEquityMethod>
+          <in-capmkt:CashFlowsFromUsedInInvestingActivities contextRef="FourD" decimals="-7" unitRef="INR">-312020000000</in-capmkt:CashFlowsFromUsedInInvestingActivities>
+          <in-capmkt:CashFlowsFromUsedInFinancingActivities contextRef="FourD" decimals="-7" unitRef="INR">-261070000000</in-capmkt:CashFlowsFromUsedInFinancingActivities>
+          <in-capmkt:IncreaseDecreaseInCashAndCashEquivalents contextRef="FourD" decimals="-7" unitRef="INR">357460000000</in-capmkt:IncreaseDecreaseInCashAndCashEquivalents>
         </xbrli:xbrl>"""
         result = extract_xbrl_facts(xml)
         self.assertEqual(result["entity_ids"], ["500325"])
-        self.assertEqual(len(result["facts"]), 12)
+        self.assertEqual(len(result["facts"]), 23)
         self.assertEqual(result["text_facts"][0]["concept"], "scripcode")
         self.assertEqual(result["text_facts"][0]["value"], "500325")
         self.assertEqual(result["schema_refs"], ["in-capmkt-ent-2026-01-31.xsd"])
@@ -244,6 +256,13 @@ class FinancialFactsTests(unittest.TestCase):
         self.assertEqual(quarter_revenue["normalized_value"], "3328610000000")
         self.assertEqual(quarter_revenue["decimals"], "-7")
         self.assertEqual(quarter_revenue["unit"], ["iso4217:INR"])
+
+        from reliance_xbrl_live_probe import _reconcile
+        reconciliation = _reconcile(result)
+        self.assertEqual(
+            {key: value["status"] for key, value in reconciliation.items()},
+            {"OneD": "passed", "FourD": "passed", "FourD_cash_flow": "passed"},
+        )
 
 
 if __name__ == "__main__":
