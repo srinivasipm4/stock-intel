@@ -131,7 +131,7 @@ class FinancialFactsTests(unittest.TestCase):
             <xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>
             <ix:nonFraction xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
               name="in-gaap:Revenue" contextRef="c1" unitRef="INR">123</ix:nonFraction>
-            <p>Notes include &mdash; and &nbsp; characters.</p>
+            <p>Notes include &mdash; and &nbsp; characters; RF & Microwave Products.</p>
           </xbrli:xbrl>
         </html>"""
         result = extract_xbrl_facts(xml)
