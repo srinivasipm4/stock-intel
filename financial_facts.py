@@ -395,6 +395,11 @@ def validate_xbrl_result(
             for value in expected_entity_schemes
             if str(value).strip()
         }
+        facts_for_identity_check = result.get("facts", [])
+        if any(not str(fact.get("entity") or "").strip() for fact in facts_for_identity_check):
+            return False, "At least one financial fact context has no reporting entity identifier."
+        if any(not str(fact.get("entity_scheme") or "").strip() for fact in facts_for_identity_check):
+            return False, "At least one financial fact context has no entity identifier scheme."
         actual_schemes = {
             str(record.get("scheme") or "").strip()
             for record in result.get("entity_records", [])
