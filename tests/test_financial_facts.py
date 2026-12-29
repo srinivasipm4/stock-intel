@@ -166,5 +166,85 @@ class FinancialFactsTests(unittest.TestCase):
         self.assertFalse(validate_xbrl_result(result, {"L12345"})[0])
 
 
+    def test_sebi_reliance_fixture_extracts_without_treating_scrip_code_as_money(self):
+        xml = b"""<?xml version="1.0"?>
+        <xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+          xmlns:link="http://www.xbrl.org/2003/linkbase"
+          xmlns:xlink="http://www.w3.org/1999/xlink"
+          xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+          xmlns:in-capmkt="http://www.sebi.gov.in/xbrl/2026-01-31/in-capmkt"
+          xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+          <link:schemaRef xlink:href="in-capmkt-ent-2026-01-31.xsd" xlink:type="simple"/>
+          <xbrli:context id="OneD">
+            <xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500325</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period>
+          </xbrli:context>
+          <xbrli:context id="FourD">
+            <xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500325</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2026-04-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period>
+          </xbrli:context>
+          <xbrli:context id="OneI">
+            <xbrli:entity><xbrli:identifier scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500325</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period>
+          </xbrli:context>
+          <xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>
+          <xbrli:unit id="pure"><xbrli:measure>xbrli:pure</xbrli:measure></xbrli:unit>
+          <xbrli:unit id="INRPerShare"><xbrli:divide>
+            <xbrli:unitNumerator><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unitNumerator>
+            <xbrli:unitDenominator><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unitDenominator>
+          </xbrli:divide></xbrli:unit>
+          <in-capmkt:ScripCode contextRef="OneD">500325</in-capmkt:ScripCode>
+          <in-capmkt:Symbol contextRef="OneD">RELIANCE</in-capmkt:Symbol>
+          <in-capmkt:ISIN contextRef="OneD">INE002A01018</in-capmkt:ISIN>
+          <in-capmkt:NameOfTheCompany contextRef="OneD">RELIANCE INDUSTRIES LIMITED</in-capmkt:NameOfTheCompany>
+          <in-capmkt:LevelOfRounding contextRef="OneD">Crores</in-capmkt:LevelOfRounding>
+          <in-capmkt:NatureOfReportStandaloneConsolidated contextRef="OneD">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>
+          <in-capmkt:RevenueFromOperations contextRef="OneD" decimals="-7" unitRef="INR">3328610000000</in-capmkt:RevenueFromOperations>
+          <in-capmkt:OtherIncome contextRef="OneD" decimals="-7" unitRef="INR">57930000000</in-capmkt:OtherIncome>
+          <in-capmkt:Income contextRef="OneD" decimals="-7" unitRef="INR">3386540000000</in-capmkt:Income>
+          <in-capmkt:Expenses contextRef="OneD" decimals="-7" unitRef="INR">3000410000000</in-capmkt:Expenses>
+          <in-capmkt:ProfitBeforeTax contextRef="OneD" decimals="-7" unitRef="INR">386130000000</in-capmkt:ProfitBeforeTax>
+          <in-capmkt:TaxExpense contextRef="OneD" decimals="-7" unitRef="INR">93630000000</in-capmkt:TaxExpense>
+          <in-capmkt:ProfitLossForPeriod contextRef="OneD" decimals="-7" unitRef="INR">295500000000</in-capmkt:ProfitLossForPeriod>
+          <in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations contextRef="OneD" decimals="INF" unitRef="INRPerShare">18.88</in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations>
+          <in-capmkt:RevenueFromOperations contextRef="FourD" decimals="-7" unitRef="INR">6447110000000</in-capmkt:RevenueFromOperations>
+          <in-capmkt:ProfitLossForPeriod contextRef="FourD" decimals="-7" unitRef="INR">527460000000</in-capmkt:ProfitLossForPeriod>
+          <in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations contextRef="FourD" decimals="INF" unitRef="INRPerShare">34.36</in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations>
+          <in-capmkt:CashFlowsFromUsedInOperatingActivities contextRef="FourD" decimals="-7" unitRef="INR">930550000000</in-capmkt:CashFlowsFromUsedInOperatingActivities>
+        </xbrli:xbrl>"""
+        result = extract_xbrl_facts(xml)
+        self.assertEqual(result["entity_ids"], ["500325"])
+        self.assertEqual(len(result["facts"]), 12)
+        self.assertEqual(result["text_facts"][0]["concept"], "scripcode")
+        self.assertEqual(result["text_facts"][0]["value"], "500325")
+        self.assertEqual(result["schema_refs"], ["in-capmkt-ent-2026-01-31.xsd"])
+        self.assertEqual(result["contexts"]["OneD"]["period_class"], "THREE_MONTH_DURATION")
+        self.assertEqual(result["contexts"]["FourD"]["period_class"], "SIX_MONTH_DURATION")
+        self.assertEqual(result["contexts"]["OneI"]["period_class"], "INSTANT")
+
+        metadata = {
+            "symbol": "RELIANCE",
+            "isin": "INE002A01018",
+            "nameofcompany": "RELIANCE INDUSTRIES LIMITED",
+            "levelofrounding": "Crores",
+            "natureofreportstandaloneconsolidated": "Consolidated",
+        }
+        valid, reason = validate_xbrl_result(
+            result,
+            {"500325"},
+            expected_entity_schemes={"http://www.sebi.gov.in/in-capmkt/ScripCode"},
+            expected_metadata=metadata,
+            expected_period={"startdate": "2026-07-01", "enddate": "2026-09-30"},
+        )
+        self.assertTrue(valid, reason)
+        quarter_revenue = next(
+            fact for fact in result["facts"]
+            if fact["concept"] == "revenuefromoperations" and fact["context_ref"] == "OneD"
+        )
+        self.assertEqual(quarter_revenue["normalized_value"], "3328610000000")
+        self.assertEqual(quarter_revenue["decimals"], "-7")
+        self.assertEqual(quarter_revenue["unit"], ["iso4217:INR"])
+
+
 if __name__ == "__main__":
     unittest.main()
