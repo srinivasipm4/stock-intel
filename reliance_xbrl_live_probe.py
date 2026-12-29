@@ -11,7 +11,7 @@ import requests
 from financial_facts import extract_xbrl_facts, validate_xbrl_result
 
 URL = (
-    "https://nsearchives.nseindia.com/corporate/ixbrl/"
+    "https://nsearchives.nseindia.com/corporate/xbrl/"
     "INTEGRATED_FILING_INDAS_1750537_30102026093254_WEB.xml"
 )
 EXPECTED_ENTITY_ID = "500325"
@@ -196,6 +196,7 @@ def run_probe(session=None) -> dict:
         expected_entity_schemes={EXPECTED_ENTITY_SCHEME},
         expected_metadata=EXPECTED_METADATA,
         expected_period={"startdate": "2026-07-01", "enddate": "2026-09-30"},
+        expected_schema_refs={"in-capmkt-ent-2026-01-31.xsd"},
     )
     report["issuer_and_period_status"] = "passed" if valid else "failed"
     report["issuer_and_period_message"] = reason
