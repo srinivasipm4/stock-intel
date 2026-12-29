@@ -270,5 +270,116 @@ class FinancialFactsTests(unittest.TestCase):
         )
 
 
+
+    def test_typed_dimension_dates_do_not_overwrite_reporting_period(self):
+        xml = b"""<xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+            xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
+            xmlns:custom="urn:custom">
+          <xbrli:context id="c1">
+            <xbrli:entity>
+              <xbrli:identifier scheme="test">L12345</xbrli:identifier>
+              <xbrli:segment>
+                <xbrldi:typedMember dimension="custom:PeriodAxis">
+                  <custom:StartDate>1999-01-01</custom:StartDate>
+                </xbrldi:typedMember>
+              </xbrli:segment>
+            </xbrli:entity>
+            <xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period>
+          </xbrli:context>
+          <xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>
+          <custom:Revenue contextRef="c1" unitRef="INR">100</custom:Revenue>
+        </xbrl>"""
+        result = extract_xbrl_facts(xml)
+        self.assertEqual(result["contexts"]["c1"]["period"], {"instant": "2026-09-30"})
+        self.assertEqual(result["facts"][0]["period_class"], "INSTANT")
+        self.assertEqual(result["facts"][0]["dimensions"][0]["kind"], "typed")
+
+    def test_rejects_fact_context_without_issuer_identity_or_scheme(self):
+        xml = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
+          <context id="valid">
+            <entity><identifier scheme="test">L12345</identifier></entity>
+            <period><instant>2026-09-30</instant></period>
+          </context>
+          <context id="missing">
+            <entity/><period><instant>2026-09-30</instant></period>
+          </context>
+          <unit id="INR"><measure>INR</measure></unit>
+          <Revenue contextRef="valid" unitRef="INR">10</Revenue>
+          <Expenses contextRef="missing" unitRef="INR">2</Expenses>
+        </xbrl>"""
+        result = extract_xbrl_facts(xml)
+        valid, reason = validate_xbrl_result(
+            result, {"L12345"}, expected_entity_schemes={"test"}
+        )
+        self.assertFalse(valid)
+        self.assertIn("no reporting entity identifier", reason)
+
+        missing_scheme = extract_xbrl_facts(
+            b'<xbrl><context id="c1"><entity><identifier>L12345</identifier></entity>'
+            b'<period><instant>2026-09-30</instant></period></context>'
+            b'<unit id="INR"><measure>INR</measure></unit>'
+            b'<Revenue contextRef="c1" unitRef="INR">10</Revenue></xbrl>'
+        )
+        valid, reason = validate_xbrl_result(
+            missing_scheme, {"L12345"}, expected_entity_schemes={"test"}
+        )
+        self.assertFalse(valid)
+        self.assertIn("no entity identifier scheme", reason)
+
+    def test_fraction_facts_are_divided_not_concatenated(self):
+        xml = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
+          <context id="c1"><entity><identifier scheme="test">L12345</identifier></entity>
+            <period><instant>2026-09-30</instant></period></context>
+          <unit id="pure"><measure>pure</measure></unit>
+          <fraction contextRef="c1" unitRef="pure">
+            <numerator>3</numerator><denominator>2</denominator>
+          </fraction>
+        </xbrl>"""
+        result = extract_xbrl_facts(xml)
+        fact = result["facts"][0]
+        self.assertEqual(fact["normalized_value"], "1.5")
+        self.assertEqual(fact["value"], "3/2")
+        self.assertEqual(fact["fraction_numerator"], "3")
+        self.assertEqual(fact["fraction_denominator"], "2")
+        self.assertTrue(validate_xbrl_result(result, {"L12345"})[0])
+
+        zero_denominator = xml.replace(b"<denominator>2</denominator>", b"<denominator>0</denominator>")
+        invalid = extract_xbrl_facts(zero_denominator)
+        self.assertFalse(validate_xbrl_result(invalid, {"L12345"})[0])
+
+    def test_rejects_nonfinite_numeric_and_wrong_schema_reference(self):
+        xml = b"""<xbrl xmlns:link="http://www.xbrl.org/2003/linkbase"
+            xmlns:xlink="http://www.w3.org/1999/xlink">
+          <link:schemaRef xlink:href="taxonomy-v1.xsd"/>
+          <context id="c1"><entity><identifier scheme="test">L12345</identifier></entity>
+            <period><instant>2026-09-30</instant></period></context>
+          <unit id="pure"><measure>pure</measure></unit>
+          <Metric contextRef="c1" unitRef="pure">NaN</Metric>
+        </xbrl>"""
+        result = extract_xbrl_facts(xml)
+        valid, reason = validate_xbrl_result(
+            result, {"L12345"}, expected_schema_refs={"taxonomy-v1.xsd"}
+        )
+        self.assertFalse(valid)
+        self.assertIn("No numeric facts", reason)
+
+        valid_result = extract_xbrl_facts(
+            xml.replace(b">NaN</Metric>", b">10</Metric>")
+        )
+        self.assertTrue(
+            validate_xbrl_result(
+                valid_result,
+                {"L12345"},
+                expected_schema_refs={"taxonomy-v1.xsd"},
+            )[0]
+        )
+        self.assertFalse(
+            validate_xbrl_result(
+                valid_result,
+                {"L12345"},
+                expected_schema_refs={"taxonomy-v2.xsd"},
+            )[0]
+        )
+
 if __name__ == "__main__":
     unittest.main()
