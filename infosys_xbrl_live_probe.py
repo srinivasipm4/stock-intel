@@ -135,6 +135,8 @@ def _resolve_xbrl_url(session) -> tuple[str, dict]:
     meta["matched_period_end"] = str(row.get("qe_Date") or "")
     meta["matched_consolidated_flag"] = str(row.get("consolidated") or "")
     meta["xbrl_field_present"] = bool(row.get("xbrl"))
+    # This is a public NSE filing URL, retained in the artifact for diagnosis.
+    meta["xbrl_field_value"] = str(row.get("xbrl") or "")
     url = _trusted_xbrl_url(row.get("xbrl"))
     if not url:
         return "", {**meta, "status": "untrusted_or_missing_xbrl_url"}
