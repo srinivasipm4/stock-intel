@@ -812,6 +812,12 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
             "dalal_section": "balance_sheet", "dalal_field": "total_assets",
             "section": "balance_sheet", "definition_status": "MAPPED_TOTAL_ASSETS",
         },
+        "borrowings": {
+            "labels": {"borrowings", "total borrowings"},
+            "dalal_section": "balance_sheet", "dalal_field": "total_debt",
+            "section": "balance_sheet",
+            "definition_status": "REVIEW_CURRENT_AND_NONCURRENT_BORROWINGS",
+        },
     }
     for metric_name, spec in metric_specs.items():
         records = quarterly_records if spec["section"] == "quarterly_results" else balance_records
