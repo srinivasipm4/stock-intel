@@ -103,6 +103,8 @@ def _parse_numeric_value(raw_value, scale="", sign=""):
             return None, "scale attribute outside supported safety range"
 
     value = value.scaleb(scale_value)
+    if not value.is_finite():
+        return None, "numeric fact is not finite"
     if negative_parentheses:
         value = -abs(value)
     if sign == "-":
@@ -112,6 +114,24 @@ def _parse_numeric_value(raw_value, scale="", sign=""):
     elif sign:
         return None, "unsupported Inline XBRL sign attribute"
     return value, ""
+
+
+def _parse_fraction_value(node):
+    """Normalize an XBRL fraction without concatenating numerator and denominator."""
+    numerators = [child for child in node.iter() if _local_name(child.tag) == "numerator"]
+    denominators = [child for child in node.iter() if _local_name(child.tag) == "denominator"]
+    if len(numerators) != 1 or len(denominators) != 1:
+        return None, "", "", "fraction must contain exactly one numerator and denominator"
+    numerator, numerator_error = _parse_numeric_value(_text(numerators[0]))
+    denominator, denominator_error = _parse_numeric_value(_text(denominators[0]))
+    if numerator_error or denominator_error or numerator is None or denominator is None:
+        return None, "", "", "fraction numerator or denominator is invalid"
+    if denominator == 0:
+        return None, format(numerator, "f"), "0", "fraction denominator cannot be zero"
+    value = numerator / denominator
+    if not value.is_finite():
+        return None, format(numerator, "f"), format(denominator, "f"), "fraction result is not finite"
+    return value, format(numerator, "f"), format(denominator, "f"), ""
 
 
 def _unit_details(unit_node):
@@ -183,8 +203,6 @@ def extract_xbrl_facts(xml_bytes):
                 if child_name == "identifier":
                     identifier = _text(child)
                     identifier_scheme = _attribute_by_local_name(child, "scheme")
-                elif child_name in {"startdate", "enddate", "instant"}:
-                    period[child_name] = _text(child)
                 elif child_name == "explicitmember":
                     dimensions.append({
                         "dimension": _attribute_by_local_name(child, "dimension"),
@@ -199,6 +217,17 @@ def extract_xbrl_facts(xml_bytes):
                         "member_qname": str(child.tag),
                         "kind": "typed",
                     })
+            # Only direct children of xbrli:period define the reporting period.
+            # Typed dimensions may contain fields named startDate/endDate.
+            period_node = next(
+                (child for child in node if _local_name(child.tag) == "period"),
+                None,
+            )
+            if period_node is not None:
+                for period_child in period_node:
+                    period_name = _local_name(period_child.tag)
+                    if period_name in {"startdate", "enddate", "instant"}:
+                        period[period_name] = _text(period_child)
             if identifier:
                 entity_ids.add(identifier)
                 entity_records.append({
@@ -252,11 +281,20 @@ def extract_xbrl_facts(xml_bytes):
             })
             continue
 
-        numeric, normalization_error = _parse_numeric_value(
-            raw,
-            scale=_attribute_by_local_name(node, "scale"),
-            sign=_attribute_by_local_name(node, "sign"),
-        )
+        fraction_numerator = ""
+        fraction_denominator = ""
+        if concept_local_name == "fraction":
+            numeric, fraction_numerator, fraction_denominator, normalization_error = (
+                _parse_fraction_value(node)
+            )
+            if fraction_numerator and fraction_denominator:
+                raw = f"{fraction_numerator}/{fraction_denominator}"
+        else:
+            numeric, normalization_error = _parse_numeric_value(
+                raw,
+                scale=_attribute_by_local_name(node, "scale"),
+                sign=_attribute_by_local_name(node, "sign"),
+            )
         if numeric is None:
             # Preserve bounded nonnumeric metadata for issuer, basis and
             # presentation checks. Do not retain long explanatory text blocks.
@@ -314,6 +352,8 @@ def extract_xbrl_facts(xml_bytes):
             "sign": _attribute_by_local_name(node, "sign"),
             "decimals": _attribute_by_local_name(node, "decimals"),
             "precision": _attribute_by_local_name(node, "precision"),
+            "fraction_numerator": fraction_numerator,
+            "fraction_denominator": fraction_denominator,
         })
 
     return {
@@ -333,6 +373,7 @@ def validate_xbrl_result(
     expected_entity_schemes=None,
     expected_metadata=None,
     expected_period=None,
+    expected_schema_refs=None,
 ):
     """Require one exact expected issuer identity and valid reporting contexts."""
     expected = {
@@ -359,8 +400,30 @@ def validate_xbrl_result(
             for record in result.get("entity_records", [])
             if str(record.get("scheme") or "").strip()
         }
-        if len(actual_schemes) != 1 or not actual_schemes.issubset(allowed_schemes):
+        fact_schemes = {
+            str(fact.get("entity_scheme") or "").strip()
+            for fact in result.get("facts", [])
+        }
+        if (
+            len(actual_schemes) != 1
+            or not actual_schemes.issubset(allowed_schemes)
+            or not fact_schemes.issubset(allowed_schemes)
+        ):
             return False, "XBRL entity identifier scheme does not match the verified issuer master."
+
+    if expected_schema_refs:
+        allowed_schema_refs = {
+            str(value).strip()
+            for value in expected_schema_refs
+            if str(value).strip()
+        }
+        actual_schema_refs = {
+            str(value).strip()
+            for value in result.get("schema_refs", [])
+            if str(value).strip()
+        }
+        if not actual_schema_refs or not actual_schema_refs.issubset(allowed_schema_refs):
+            return False, "XBRL schema reference does not match the verified taxonomy."
 
     if expected_metadata:
         text_facts = result.get("text_facts", [])
@@ -377,6 +440,11 @@ def validate_xbrl_result(
     facts = result.get("facts", [])
     if not facts:
         return False, "No numeric facts with valid contexts were extracted."
+    for fact in facts:
+        if not str(fact.get("entity") or "").strip():
+            return False, "At least one financial fact context has no reporting entity identifier."
+        if expected_entity_schemes and not str(fact.get("entity_scheme") or "").strip():
+            return False, "At least one financial fact context has no entity identifier scheme."
     if expected_period:
         expected_period_lower = {
             str(key).lower(): str(value)
