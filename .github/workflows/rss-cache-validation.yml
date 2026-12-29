@@ -32,3 +32,30 @@ jobs:
         run: python -m unittest discover -s tests -p "test_exchange_news_parser.py" -v
       - name: Run Mint RSS endpoint regression tests
         run: python -m unittest discover -s tests -p "test_mint_rss_endpoints.py" -v
+      - name: Live conditional-request smoke test (RBI RSS, two requests, no retries)
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          import requests
+          from rss_cache import fetch_feed, cache_stats
+
+          with tempfile.TemporaryDirectory(prefix="rss-live-cache-") as directory:
+              db = Path(directory) / "rss.sqlite3"
+              session = requests.Session()
+              url = "https://www.rbi.org.in/pressreleases_rss.xml"
+              first = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
+              first.raise_for_status()
+              second = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
+              second.raise_for_status()
+              stats = cache_stats(db)
+              print("first_status=", first.status_code)
+              print("first_bytes=", len(first.content))
+              print("second_status=", second.status_code)
+              print("second_from_cache=", bool(getattr(second, "from_cache", False)))
+              print("second_not_modified=", bool(getattr(second, "not_modified", False)))
+              print("cached_feeds=", stats["feeds"])
+              assert first.content, "First live feed response was empty"
+              assert second.content, "Second live feed response was empty"
+              assert stats["feeds"] == 1, "Live feed body was not stored in SQLite cache"
+          PY
