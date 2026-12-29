@@ -223,7 +223,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install only the Finstack components used by the permitted-source pilot
-        run: python -m pip install --disable-pip-version-check "finstack==0.8.0" feedparser gdeltdoc
+        run: python -m pip install --disable-pip-version-check "finstack==0.8.0" wbgapi feedparser gdeltdoc
 
       - name: Compile isolated Finstack pilot
         run: python -m py_compile finstack_validation.py
