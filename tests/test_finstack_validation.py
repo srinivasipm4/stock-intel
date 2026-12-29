@@ -21,11 +21,11 @@ class FinstackValidationTests(unittest.TestCase):
     def test_allowlist_contains_only_reviewed_permitted_sources(self):
         self.assertEqual(
             ALLOWED_SOURCE_KEYS,
-            {"builtin:worldbank", "feedparser", "gdeltdoc"},
+            {"wbgapi", "feedparser", "gdeltdoc"},
         )
 
     def test_allowlist_accepts_permitted_sources(self):
-        enforce_source_allowlist(["builtin:worldbank", "feedparser", "gdeltdoc"])
+        enforce_source_allowlist(["wbgapi", "feedparser", "gdeltdoc"])
 
     def test_allowlist_rejects_restricted_or_unreviewed_sources(self):
         for source in (
