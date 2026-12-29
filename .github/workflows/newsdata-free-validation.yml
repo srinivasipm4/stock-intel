@@ -1,0 +1,41 @@
+name: Isolated NewsData.io Free Source Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "newsdata_free.py"
+      - "newsdata_live_probe.py"
+      - "tests/test_newsdata_free.py"
+      - ".github/workflows/newsdata-free-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  newsdata-free-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEWS_DATA_API_KEY: ${{ secrets.NEWS_DATA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile adapter and tests
+        run: python -m py_compile newsdata_free.py newsdata_live_probe.py tests/test_newsdata_free.py
+      - name: Run offline adapter tests
+        run: python -m unittest discover -s tests -p "test_newsdata_free.py" -v
+      - name: Probe NewsData.io once if NEWS_DATA_API_KEY is configured
+        run: python newsdata_live_probe.py
+      - name: Upload sanitized NewsData report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newsdata-live-validation
+          path: newsdata-live-validation.json
+          if-no-files-found: ignore
+          retention-days: 14
