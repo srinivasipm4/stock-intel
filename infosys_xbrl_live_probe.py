@@ -21,7 +21,7 @@ EXPECTED_ENTITY_SCHEME = "http://www.sebi.gov.in/in-capmkt/ScripCode"
 EXPECTED_METADATA = {
     "symbol": "INFY",
     "isin": "INE009A01021",
-    "nameof thecompany": "INFOSYS LIMITED",
+    "nameofthecompany": "INFOSYS LIMITED",
     "levelofrounding": "Lakhs",
     "natureofreportstandaloneconsolidated": "Consolidated",
 }
@@ -62,7 +62,11 @@ def _fact_value(result: dict, concept: str, period: dict, ratio_unit=False):
         and _period_matches(fact, period)
         and not fact.get("is_dimensioned")
         and (
-            fact.get("unit_is_divide") is True
+            (
+                fact.get("unit_is_divide") is True
+                and "iso4217:INR" in fact.get("unit_numerator", [])
+                and "xbrli:shares" in fact.get("unit_denominator", [])
+            )
             if ratio_unit
             else fact.get("unit_is_divide") is False
             and "iso4217:INR" in fact.get("unit", [])
