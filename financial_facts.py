@@ -7,6 +7,7 @@ period, unit, basis, taxonomy concept and reconciliation checks pass.
 from __future__ import annotations
 
 import re
+from io import BytesIO
 import xml.etree.ElementTree as ET
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -121,6 +122,11 @@ def _unit_details(unit_node):
 
 def extract_xbrl_facts(xml_bytes):
     """Return numeric XBRL facts with QName, entity, context, dimensions and units."""
+    namespace_map = {}
+    for _event, namespace in ET.iterparse(BytesIO(xml_bytes), events=("start-ns",)):
+        prefix, uri = namespace
+        namespace_map[prefix or ""] = uri
+
     root = ET.fromstring(xml_bytes)
     contexts = {}
     entity_ids = set()
@@ -207,10 +213,19 @@ def extract_xbrl_facts(xml_bytes):
 
         unit_ref = node.attrib.get("unitRef", "").strip()
         unit = units.get(unit_ref, {"measures": [], "is_divide": False})
+        concept_qname = node.attrib.get("name", "") or str(node.tag)
+        if ":" in concept_qname and not concept_qname.startswith("{"):
+            concept_prefix, concept_local = concept_qname.split(":", 1)
+            concept_namespace = namespace_map.get(concept_prefix, "")
+            concept = concept_local.lower()
+        else:
+            concept_namespace = _namespace(concept_qname) or _namespace(node.tag)
+            concept = _local_name(concept_qname)
         facts.append({
-            "concept": _local_name(node.tag),
-            "concept_qname": str(node.tag),
-            "namespace": _namespace(node.tag),
+            "concept": concept,
+            "concept_qname": concept_qname,
+            "namespace": concept_namespace,
+            "is_inline_fact": _local_name(node.tag) in {"nonfraction", "fraction"},
             "value": raw,
             "normalized_value": format(numeric, "f"),
             "normalization_error": normalization_error,
