@@ -590,6 +590,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             "Interest": [980, 1605, 1087, 1006],
             "Depreciation": [1384, 1615, 1711, 1713],
             "Profit before tax": [3611, 3700, 4307, 4466],
+            "Net Profit": [3043, 3308, 3650, 3682],
             "Expenses": [3919, 4718, 4568, 4534],
         }
         dalal_period_values = []
@@ -638,13 +639,15 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertLessEqual(
             result["unit_metadata"]["evidence"]["max_relative_difference"], 0.001
         )
-        # The 20 quarterly anchors infer scale; point-in-time balance-sheet
-        # checks then use that inferred multiplier on the same 2026-09-30 date.
-        self.assertEqual(result["comparison_count"], 16)
+        # Only the four quarterly income-statement anchors establish the
+        # inferred scale. Net profit is shown as a definition-review metric,
+        # but balance-sheet values remain unscaled until that section is
+        # independently declared or corroborated.
+        self.assertEqual(result["comparison_count"], 20)
         assets = next(row for row in result["comparisons"] if row["metric"] == "total_assets")
-        self.assertEqual(assets["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
+        self.assertEqual(assets["status"], "NOT_COMPARABLE_SECTION_SCALE_UNVERIFIED")
         borrowings = next(row for row in result["comparisons"] if row["metric"] == "borrowings")
-        self.assertEqual(borrowings["status"], "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE")
+        self.assertEqual(borrowings["status"], "NOT_COMPARABLE_SECTION_SCALE_UNVERIFIED")
         net_profit = next(
             row for row in result["comparisons"]
             if row["metric"] == "net_profit" and row["period"] == "2026-09-30"

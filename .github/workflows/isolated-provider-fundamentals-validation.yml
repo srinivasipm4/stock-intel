@@ -16,8 +16,6 @@ on:
         options:
           - consolidated
           - standalone
-      priority_request:
-        description: Use protected quota reserve if routine target is exhausted
 
 permissions:
   contents: read

@@ -1055,6 +1055,20 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
             })
     else:
         for metric_name, spec in metric_specs.items():
+            if (
+                spec["section"] == "balance_sheet"
+                and unit.get("status") == "INFERRED_BY_CROSS_PROVIDER"
+            ):
+                results.append({
+                    "metric": metric_name,
+                    "status": "NOT_COMPARABLE_SECTION_SCALE_UNVERIFIED",
+                    "reason": (
+                        "The scale was inferred from quarterly income-statement anchors. "
+                        "Fincrux did not declare or independently corroborate the balance-sheet section's unit."
+                    ),
+                    "fincrux_section": "balance_sheet",
+                })
+                continue
             records = quarterly_records if spec["section"] == "quarterly_results" else balance_records
             target_periods = dalal_balance_periods if spec["section"] == "balance_sheet" else dalal_periods
             candidates = [
