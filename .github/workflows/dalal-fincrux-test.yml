@@ -1,9 +1,13 @@
 name: Isolated DalalOS and Fincrux Fundamentals Test
 
 on:
-  push:
+  pull_request:
     branches:
-      - feature/fundamentals-api-validation
+      - main
+    types:
+      - synchronize
+    paths:
+      - ".github/workflows/run-one-shot-fundamentals-validation.trigger"
   workflow_dispatch:
     inputs:
       symbol:
@@ -29,11 +33,11 @@ concurrency:
 
 jobs:
   validate:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'RUN ONE-SHOT FUNDAMENTALS VALIDATION')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 34)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout isolated feature branch
+      - name: Checkout isolated PR head
         uses: actions/checkout@v4
         with:
           ref: feature/fundamentals-api-validation
