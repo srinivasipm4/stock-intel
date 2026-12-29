@@ -123,6 +123,21 @@ class FinancialFactsTests(unittest.TestCase):
         self.assertEqual(classify_period({"startdate": "2026-04-01", "enddate": "2026-12-31"}), "NINE_MONTH_DURATION")
         self.assertEqual(classify_period({"startdate": "2025-04-01", "enddate": "2026-03-31"}), "TWELVE_MONTH_DURATION")
 
+    def test_inline_xbrl_html_named_entities_are_xml_safe(self):
+        xml = b"""<html xmlns:xbrli="http://www.xbrl.org/2003/instance">
+          <xbrli:xbrl>
+            <xbrli:context id="c1"><xbrli:entity><xbrli:identifier>L12345</xbrli:identifier></xbrli:entity>
+              <xbrli:period><xbrli:instant>2026-06-30</xbrli:instant></xbrli:period></xbrli:context>
+            <xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>
+            <ix:nonFraction xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+              name="in-gaap:Revenue" contextRef="c1" unitRef="INR">123</ix:nonFraction>
+            <p>Notes include &mdash; and &nbsp; characters.</p>
+          </xbrli:xbrl>
+        </html>"""
+        result = extract_xbrl_facts(xml)
+        self.assertEqual(len(result["facts"]), 1)
+        self.assertEqual(result["facts"][0]["normalized_value"], "123")
+
     def test_rejects_numeric_facts_without_a_known_unit(self):
         xml = b'<xbrl><context id="c1"><entity><identifier>L12345</identifier></entity><period><instant>2026-06-30</instant></period></context><Revenue contextRef="c1">100</Revenue></xbrl>'
         result = extract_xbrl_facts(xml)
