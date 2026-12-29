@@ -940,7 +940,7 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
             "labels": {"net profit", "net profit after tax", "profit after tax"},
             "dalal_section": "income", "dalal_field": "net_income",
             "section": "quarterly_results",
-            "definition_status": "MAPPED_GROUP_NET_INCOME_NOT_OWNERS_ONLY",
+            "definition_status": "REVIEW_GROUP_NET_INCOME_VS_OWNERS_ONLY",
         },
         "total_assets": {
             "labels": {"total assets"},
@@ -1011,8 +1011,15 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
                     numeric_status = "NUMERIC_DIFFERENCE_REVIEW"
 
                 status = numeric_status
-                if spec["definition_status"] == "REVIEW_BORROWINGS_VS_TOTAL_DEBT":
-                    status = "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE"
+                if spec["definition_status"] in {
+                    "REVIEW_BORROWINGS_VS_TOTAL_DEBT",
+                    "REVIEW_GROUP_NET_INCOME_VS_OWNERS_ONLY",
+                }:
+                    status = (
+                        "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE"
+                        if numeric_status == "NUMERIC_DIFFERENCE_REVIEW"
+                        else "DEFINITION_REVIEW_WITH_NUMERIC_MATCH"
+                    )
                 results.append({
                     "metric": metric_name,
                     "period": period,
@@ -1065,7 +1072,7 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
     ]
     comparable = [row for row in results if row.get("status") in {
         "NUMERIC_EQUAL", "NUMERIC_MATCH_WITHIN_ROUNDING", "NUMERIC_DIFFERENCE_REVIEW",
-        "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
+        "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE", "DEFINITION_REVIEW_WITH_NUMERIC_MATCH",
     }]
     return {
         "unit_metadata": unit,

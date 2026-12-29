@@ -524,7 +524,14 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(rows[("interest", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
         self.assertEqual(rows[("depreciation", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
         self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_EQUAL")
-        self.assertEqual(rows[("borrowings", "2026-09-30")]["status"], "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE")
+        self.assertEqual(
+            rows[("net_profit", "2026-09-30")]["status"],
+            "DEFINITION_REVIEW_WITH_NUMERIC_MATCH",
+        )
+        self.assertEqual(
+            rows[("borrowings", "2026-09-30")]["status"],
+            "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
+        )
         self.assertTrue(any(
             row["metric"] == "expenses" and row["status"] == "NOT_COMPARABLE_DEFINITION"
             for row in result["non_comparable_metrics"]
@@ -568,7 +575,13 @@ class FundamentalsApiValidationTests(unittest.TestCase):
                     field: values[index]
                     for field, values in dalal_values.items()
                 },
-                "balance_sheet": {},
+                "balance_sheet": (
+                    {
+                        "total_assets": 1_969_205_200_000,
+                        "total_debt": 577_165_100_000,
+                    }
+                    if period == "2026-09-30" else {}
+                ),
             })
         records = []
         for metric, values in fincrux_values.items():
@@ -579,7 +592,16 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             "unit_metadata": api_test._fincrux_unit_metadata({}, {}),
             "section_matrix_metric_records": {
                 "quarterly_results": records,
-                "balance_sheet": [],
+                "balance_sheet": [
+                    {
+                        "metric": "Total Assets", "period": "2026-09-30",
+                        "value": 196921,
+                    },
+                    {
+                        "metric": "Borrowings", "period": "2026-09-30",
+                        "value": 65998,
+                    },
+                ],
             },
         }
         result = api_test.reconcile_financial_values(dalal, fincrux)
@@ -591,7 +613,18 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertLessEqual(
             result["unit_metadata"]["evidence"]["max_relative_difference"], 0.001
         )
-        self.assertEqual(result["comparison_count"], 20)
+        # The 20 quarterly anchors infer scale; point-in-time balance-sheet
+        # checks then use that inferred multiplier on the same 2026-09-30 date.
+        self.assertEqual(result["comparison_count"], 22)
+        assets = next(row for row in result["comparisons"] if row["metric"] == "total_assets")
+        self.assertEqual(assets["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
+        borrowings = next(row for row in result["comparisons"] if row["metric"] == "borrowings")
+        self.assertEqual(borrowings["status"], "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE")
+        net_profit = next(
+            row for row in result["comparisons"]
+            if row["metric"] == "net_profit" and row["period"] == "2026-09-30"
+        )
+        self.assertEqual(net_profit["status"], "DEFINITION_REVIEW_WITH_NUMERIC_MATCH")
         pbt = next(row for row in result["comparisons"] if row["metric"] == "profit_before_tax")
         self.assertEqual(pbt["definition_status"], "MAPPED_PBT_AFTER_ASSOCIATES")
         self.assertEqual(pbt["numeric_status"], "NUMERIC_MATCH_WITHIN_ROUNDING")

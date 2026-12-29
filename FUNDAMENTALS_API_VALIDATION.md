@@ -30,12 +30,12 @@ To support a cautious cross-provider comparison when Fincrux omits unit metadata
 
 The actual ADANIPORTS live values provide 20 matches across five line items and four quarters. The inferred Fincrux scale is INR crore (10,000,000 rupees per displayed unit); the largest relative difference among the 20 anchor values is approximately 0.0286%, below the 0.1% threshold. This supports the inferred scale for this issuer/sample; it does not prove that every Fincrux issuer or endpoint uses the same scale.
 
-The mapped anchor line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, Profit before tax to pretax income after associates, and Net Profit to group net income. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit still carries an attribution caveat; inference and numerical agreement do not erase accounting-definition differences.
+The mapped anchor line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, Profit before tax to pretax income after associates, and Net Profit to group net income. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit is numerically aligned but remains tagged as definition-review because the group-versus-owners attribution must be confirmed; inference and numerical agreement do not erase accounting-definition differences.
 
 ### Comparisons that remain restricted
 
 - Total assets at 2026-09-30: Fincrux 196,921 crore versus DalalOS 196,920.52 crore; the 0.48 crore difference is within the half-crore display-rounding tolerance.
-- Borrowings versus DalalOS total debt are shown as a definition-review item, not an accuracy pass. The live sample differs materially and the line-item definitions may not be identical.
+- Borrowings versus DalalOS total debt are shown as a definition-review item, not an accuracy pass. At 2026-09-30, Fincrux reports 65,998 crore versus DalalOS total debt of 57,716.51 crore (about 14.35% higher); the line-item definitions may not be identical.
 - Fincrux's simplified quarterly Expenses line is not mapped to DalalOS total expenses.
 - Fincrux Operating Profit and Other Income are not directly mapped because their definitions did not consistently reconcile across the four quarters.
 - Fincrux Total Liabilities includes equity in its displayed presentation and equals its Total Assets; it is not compared with DalalOS liabilities-only.
