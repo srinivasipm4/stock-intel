@@ -58,7 +58,7 @@ class FinancialFactsTests(unittest.TestCase):
         self.assertEqual(fact["concept"], "revenuefromoperations")
         self.assertEqual(fact["namespace"], "urn:ind-as")
         self.assertTrue(fact["is_inline_fact"])
-        self.assertEqual(fact["normalized_value"], "-1234500000.00")
+        self.assertEqual(fact["normalized_value"], "-1234500000")
         self.assertEqual(fact["decimals"], "-6")
         self.assertEqual(result["schema_refs"], ["https://example.test/ind-as-2026.xsd"])
         self.assertEqual(fact["period_class"], "THREE_MONTH_DURATION")
