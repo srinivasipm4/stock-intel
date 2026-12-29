@@ -3636,7 +3636,7 @@ def _daily_has_sector_match(stock_row, article):
             "banks": "banking", "bank": "banking",
             "nbfcs": "nbfc", "non banking financial companies": "nbfc",
             "mutual fund": "capital markets", "securities market": "capital markets",
-            "renewables": "renewable energy", "pharma": "pharmaceuticals",
+            "renewable": "renewable energy", "renewables": "renewable energy", "pharma": "pharmaceuticals",
             "auto": "automobiles", "it services": "information technology",
         }
         return aliases.get(term, term)
