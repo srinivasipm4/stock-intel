@@ -46,19 +46,19 @@ def build_query_groups(companies: list[str], *, max_chars: int = MAX_QUERY_CHARS
     for raw in companies or []:
         phrase = _safe_phrase(raw)
         candidate = phrases + [phrase]
-        query = "(" + " OR ".join(f'"{item}"' for item in candidate) + ")"
+        query = f'"{phrase}"' if len(candidate) == 1 else "(" + " OR ".join(f'"{item}"' for item in candidate) + ")"
         if len(query) <= max_chars:
             phrases = candidate
             continue
         if not phrases:
             raise ValueError(f"Company phrase cannot fit free-plan query limit: {phrase}")
-        groups.append("(" + " OR ".join(f'"{item}"' for item in phrases) + ")")
+        groups.append(f'"{phrases[0]}"' if len(phrases) == 1 else "(" + " OR ".join(f'"{item}"' for item in phrases) + ")")
         phrases = [phrase]
-        single = f'("{phrase}")'
+        single = f'"{phrase}"'
         if len(single) > max_chars:
             raise ValueError(f"Company phrase cannot fit free-plan query limit: {phrase}")
     if phrases:
-        groups.append("(" + " OR ".join(f'"{item}"' for item in phrases) + ")")
+        groups.append(f'"{phrases[0]}"' if len(phrases) == 1 else "(" + " OR ".join(f'"{item}"' for item in phrases) + ")")
     return groups
 
 
@@ -185,6 +185,8 @@ def search_newsdata_once(
         return report
 
     articles = normalize_newsdata_payload(payload, phrases)
+    report["total_results"] = int(payload.get("totalResults") or 0)
+    report["next_page_available"] = bool(payload.get("nextPage"))
     report["status"] = "passed"
     report["article_count"] = len(articles)
     report["direct_candidate_count"] = sum(
