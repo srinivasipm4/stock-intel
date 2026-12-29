@@ -14,7 +14,8 @@ from financial_facts import extract_xbrl_facts, validate_xbrl_result
 
 LISTING_API_URL = "https://www.nseindia.in/api/integrated-filing-results"
 LISTING_PAGE_URL = "https://www.nseindia.in/companies-listing/corporate-integrated-filing"
-ARCHIVE_BASE_URL = "https://nsearchives.nseindia.com"
+ARCHIVE_BASE_URL = "https://nsearchives.nseindia.in"
+ALLOWED_ARCHIVE_HOSTS = {"nsearchives.nseindia.in", "nsearchives.nseindia.com"}
 EXPECTED_SYMBOL = "INFY"
 EXPECTED_COMPANY = "INFOSYS LIMITED"
 EXPECTED_ENTITY_ID = "500209"
@@ -79,7 +80,7 @@ def _trusted_xbrl_url(value) -> str:
     parsed = urlparse(candidate)
     if (
         parsed.scheme != "https"
-        or parsed.hostname != "nsearchives.nseindia.com"
+        or parsed.hostname not in ALLOWED_ARCHIVE_HOSTS
         or not parsed.path.lower().endswith((".xml", ".xbrl"))
         or parsed.username
         or parsed.password
