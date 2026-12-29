@@ -163,22 +163,20 @@ def search_newsdata_once(
             error_payload = response.json()
         except ValueError:
             error_payload = {}
-        if isinstance(error_payload, dict):
-            report["error_code"] = (
-                error_payload.get("code")
-                or error_payload.get("results", {}).get("code")
-                if isinstance(error_payload.get("results"), dict)
-                else error_payload.get("code")
-            )
-            report["error_message"] = str(
-                error_payload.get("message")
-                or error_payload.get("results", {}).get("message")
-                if isinstance(error_payload.get("results"), dict)
-                else error_payload.get("message")
-                or response.text[:240]
-            )[:240]
-        else:
-            report["error_message"] = response.text[:240]
+        details = error_payload.get("results") if isinstance(error_payload, dict) else {}
+        if isinstance(details, list):
+            details = next((item for item in details if isinstance(item, dict)), {})
+        if not isinstance(details, dict):
+            details = {}
+        report["error_code"] = (
+            (error_payload.get("code") if isinstance(error_payload, dict) else None)
+            or details.get("code")
+        )
+        report["error_message"] = str(
+            (error_payload.get("message") if isinstance(error_payload, dict) else None)
+            or details.get("message")
+            or response.text[:240]
+        )[:240]
         report["status"] = "request_failed_no_retry"
         return report
     try:
