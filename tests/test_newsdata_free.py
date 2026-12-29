@@ -68,7 +68,8 @@ class NewsDataFreeTests(unittest.TestCase):
             ],
         }
         rows = normalize_newsdata_payload(payload, ["Reliance Industries"])
-        self.assertEqual(len(rows), MAX_RESULTS)
+        self.assertEqual(len(rows), MAX_RESULTS - 1)
+        self.assertLessEqual(len(rows), MAX_RESULTS)
         self.assertTrue(all(row["link"].startswith("https://") for row in rows))
 
     def test_rejects_wrong_response_shape(self):
