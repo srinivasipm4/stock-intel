@@ -523,7 +523,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(rows[("profit_before_tax", "2026-09-30")]["status"], "NUMERIC_EQUAL")
         self.assertEqual(rows[("interest", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
         self.assertEqual(rows[("depreciation", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
-        self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
+        self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_EQUAL")
         self.assertEqual(rows[("borrowings", "2026-09-30")]["status"], "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE")
         self.assertTrue(any(
             row["metric"] == "expenses" and row["status"] == "NOT_COMPARABLE_DEFINITION"
