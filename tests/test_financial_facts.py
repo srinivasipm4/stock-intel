@@ -381,5 +381,58 @@ class FinancialFactsTests(unittest.TestCase):
             )[0]
         )
 
+
+    def test_standalone_reporting_basis_is_validated_separately(self):
+        xml = b"""<?xml version="1.0"?>
+        <xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
+          xmlns:link="http://www.xbrl.org/2003/linkbase"
+          xmlns:xlink="http://www.w3.org/1999/xlink"
+          xmlns:in-capmkt="http://www.sebi.gov.in/xbrl/2026-01-31/in-capmkt"
+          xmlns:iso4217="http://www.xbrl.org/2003/iso4217">
+          <link:schemaRef xlink:href="in-capmkt-ent-2026-01-31.xsd"/>
+          <xbrli:context id="Q1">
+            <xbrli:entity><xbrli:identifier
+              scheme="http://www.sebi.gov.in/in-capmkt/ScripCode">500209</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2026-04-01</xbrli:startDate>
+              <xbrli:endDate>2026-06-30</xbrli:endDate></xbrli:period>
+          </xbrli:context>
+          <xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>
+          <in-capmkt:Symbol contextRef="Q1">INFY</in-capmkt:Symbol>
+          <in-capmkt:NatureOfReportStandaloneConsolidated contextRef="Q1">Standalone</in-capmkt:NatureOfReportStandaloneConsolidated>
+          <in-capmkt:RevenueFromOperations contextRef="Q1" unitRef="INR">482110000000</in-capmkt:RevenueFromOperations>
+        </xbrli:xbrl>"""
+        result = extract_xbrl_facts(xml)
+        common = {
+            "expected_entity_schemes": {
+                "http://www.sebi.gov.in/in-capmkt/ScripCode"
+            },
+            "expected_period": {
+                "startdate": "2026-04-01",
+                "enddate": "2026-06-30",
+            },
+            "expected_schema_refs": {"in-capmkt-ent-2026-01-31.xsd"},
+        }
+        valid, reason = validate_xbrl_result(
+            result,
+            {"500209"},
+            expected_metadata={
+                "symbol": "INFY",
+                "natureofreportstandaloneconsolidated": "Standalone",
+            },
+            **common,
+        )
+        self.assertTrue(valid, reason)
+        valid, reason = validate_xbrl_result(
+            result,
+            {"500209"},
+            expected_metadata={
+                "symbol": "INFY",
+                "natureofreportstandaloneconsolidated": "Consolidated",
+            },
+            **common,
+        )
+        self.assertFalse(valid)
+        self.assertIn("natureofreportstandaloneconsolidated", reason)
+
 if __name__ == "__main__":
     unittest.main()
