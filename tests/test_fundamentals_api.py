@@ -483,7 +483,10 @@ class FundamentalsApiValidationTests(unittest.TestCase):
                     "pretax_income": 386_130_000_000,
                     "net_income": 295_500_000_000,
                 },
-                "balance_sheet": {"total_assets": 22_750_330_000_000},
+                "balance_sheet": {
+                    "total_assets": 22_750_330_000_000,
+                    "total_debt": 4_053_220_000_000,
+                },
                 "cash_flow": {},
             }]
         }
@@ -500,6 +503,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
                 ],
                 "balance_sheet": [
                     {"metric": "Total Assets", "period": "2026-09-30", "value": 2275033},
+                    {"metric": "Borrowings", "period": "2026-09-30", "value": 405322},
                     {"metric": "Total Liabilities", "period": "2026-09-30", "value": 2275033},
                 ],
             },
@@ -512,6 +516,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(rows[("sales", "2026-09-30")]["status"], "NUMERIC_EQUAL")
         self.assertEqual(rows[("profit_before_tax", "2026-09-30")]["status"], "NUMERIC_EQUAL")
         self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_EQUAL")
+        self.assertEqual(rows[("borrowings", "2026-09-30")]["status"], "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE")
         self.assertEqual(
             rows[("expenses", "2026-09-30")]["status"],
             "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
