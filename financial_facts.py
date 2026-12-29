@@ -7,6 +7,7 @@ period, unit, basis, taxonomy concept and reconciliation checks pass.
 from __future__ import annotations
 
 import re
+from html.entities import html5
 from io import BytesIO
 import xml.etree.ElementTree as ET
 from datetime import date
@@ -143,8 +144,30 @@ def _unit_details(unit_node):
     }
 
 
+def _normalise_html_named_entities(xml_bytes):
+    """Convert HTML5 named entities to XML numeric references, preserving XML's five built-ins."""
+    if isinstance(xml_bytes, str):
+        xml_bytes = xml_bytes.encode("utf-8")
+    xml_builtins = {"amp", "lt", "gt", "quot", "apos"}
+
+    def replace_entity(match):
+        name = match.group(1).decode("ascii")
+        if name in xml_builtins:
+            return match.group(0)
+        value = html5.get(name + ";")
+        if value is None:
+            return match.group(0)
+        return "".join(
+            ("&#" + str(ord(character)) + ";").encode("ascii")
+            for character in value
+        )
+
+    return re.sub(rb"&([A-Za-z][A-Za-z0-9]+);", replace_entity, xml_bytes)
+
+
 def extract_xbrl_facts(xml_bytes):
     """Return numeric XBRL facts with QName, entity, context, dimensions and units."""
+    xml_bytes = _normalise_html_named_entities(xml_bytes)
     namespace_map = {}
     for _event, namespace in ET.iterparse(BytesIO(xml_bytes), events=("start-ns",)):
         prefix, uri = namespace
