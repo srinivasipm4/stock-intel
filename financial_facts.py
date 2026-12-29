@@ -60,14 +60,16 @@ def classify_period(period):
     end_date = date.fromisoformat(end)
     if start_date > end_date:
         return "INVALID"
-    months = (end_date.year - start_date.year) * 12 + end_date.month - start_date.month + 1
-    if months == 3:
+    # Month-number differences alone misclassify partial periods (for example,
+    # 15 April to 30 June). Classify by inclusive elapsed days instead.
+    days = (end_date - start_date).days + 1
+    if 80 <= days <= 100:
         return "THREE_MONTH_DURATION"
-    if months == 6:
+    if 160 <= days <= 200:
         return "SIX_MONTH_DURATION"
-    if months == 9:
+    if 250 <= days <= 290:
         return "NINE_MONTH_DURATION"
-    if months == 12:
+    if 330 <= days <= 380:
         return "TWELVE_MONTH_DURATION"
     return "OTHER_DURATION"
 
@@ -114,9 +116,30 @@ def _unit_details(unit_node):
         if _local_name(child.tag) == "measure"
     ]
     measures = [measure for measure in measures if measure]
+    divide = next(
+        (child for child in unit_node.iter() if _local_name(child.tag) == "divide"),
+        None,
+    )
+    numerator = []
+    denominator = []
+    if divide is not None:
+        for child in divide.iter():
+            name = _local_name(child.tag)
+            if name == "unitnumerator":
+                numerator = [
+                    _text(node) for node in child.iter()
+                    if _local_name(node.tag) == "measure" and _text(node)
+                ]
+            elif name == "unitdenominator":
+                denominator = [
+                    _text(node) for node in child.iter()
+                    if _local_name(node.tag) == "measure" and _text(node)
+                ]
     return {
         "measures": measures,
-        "is_divide": any(_local_name(child.tag) == "divide" for child in unit_node.iter()),
+        "is_divide": divide is not None,
+        "numerator_measures": numerator,
+        "denominator_measures": denominator,
     }
 
 
@@ -212,7 +235,14 @@ def extract_xbrl_facts(xml_bytes):
             continue
 
         unit_ref = node.attrib.get("unitRef", "").strip()
-        unit = units.get(unit_ref, {"measures": [], "is_divide": False})
+        unit = units.get(unit_ref, {
+            "measures": [],
+            "is_divide": False,
+            "numerator_measures": [],
+            "denominator_measures": [],
+        })
+        if not unit_ref or not unit.get("measures"):
+            normalization_error = "missing or unknown XBRL unitRef"
         concept_qname = node.attrib.get("name", "") or str(node.tag)
         if ":" in concept_qname and not concept_qname.startswith("{"):
             concept_prefix, concept_local = concept_qname.split(":", 1)
@@ -240,6 +270,8 @@ def extract_xbrl_facts(xml_bytes):
             "unit_ref": unit_ref,
             "unit": list(unit.get("measures", [])),
             "unit_is_divide": bool(unit.get("is_divide", False)),
+            "unit_numerator": list(unit.get("numerator_measures", [])),
+            "unit_denominator": list(unit.get("denominator_measures", [])),
             "scale": node.attrib.get("scale", ""),
             "sign": node.attrib.get("sign", ""),
             "decimals": node.attrib.get("decimals", ""),
