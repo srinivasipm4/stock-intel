@@ -42,7 +42,7 @@ jobs:
           print("download_bytes=", len(response.content))
           response.raise_for_status()
           source_lines = response.content.decode("utf-8", errors="replace").splitlines()
-          for line_number in range(433, min(440, len(source_lines) + 1)):
+          for line_number in range(954, min(961, len(source_lines) + 1)):
               print("raw_line_" + str(line_number) + "=", repr(source_lines[line_number - 1][:500]))
           result = extract_xbrl_facts(response.content)
           valid, reasons = validate_xbrl_result(
