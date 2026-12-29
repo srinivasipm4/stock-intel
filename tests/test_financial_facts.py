@@ -130,8 +130,10 @@ class FinancialFactsTests(unittest.TestCase):
               <xbrli:period><xbrli:instant>2026-06-30</xbrli:instant></xbrli:period></xbrli:context>
             <xbrli:unit id="INR"><xbrli:measure>iso4217:INR</xbrli:measure></xbrli:unit>
             <ix:nonFraction xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
-              name="in-gaap:Revenue" contextRef="c1" unitRef="INR">123</ix:nonFraction>
+              name="in-gaap:Revenue" contextRef="c1" unitRef="INR"><span>123</span></ix:nonFraction>
             <p>Notes include &mdash; and &nbsp; characters; RF & Microwave Products.</p>
+            <table><tbody><tr><th background-color:lightgray;>A</th></tr></tbody></table>
+            <table><tbody><tr><td>Malformed table</tbody></table>
           </xbrli:xbrl>
         </html>"""
         result = extract_xbrl_facts(xml)
