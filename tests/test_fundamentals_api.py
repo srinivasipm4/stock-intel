@@ -480,7 +480,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
                 "period_end": "2026-09-30",
                 "income": {
                     "revenue_from_operations": 3_306_010_000_000,
-                    "interest_expense": 100_605_000_000,
+                    "interest_expense": 10_060_500_000,
                     "depreciation": 17_129_600_000,
                     "pretax_income": 386_130_000_000,
                     "pretax_income_after_associates": 386_130_000_000,
