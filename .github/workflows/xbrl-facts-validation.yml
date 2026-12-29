@@ -24,3 +24,31 @@ jobs:
         run: python -m py_compile financial_facts.py tests/test_financial_facts.py
       - name: Run XBRL fact regression tests
         run: python -m unittest discover -s tests -p "test_financial_facts.py" -v
+      - name: One-request official NSE iXBRL live validation (read-only)
+        run: |
+          python - <<'PY'
+          import requests
+          from financial_facts import extract_xbrl_facts, validate_xbrl_result
+
+          url = "https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_212897_12112026181111_iXBRL_WEB.html"
+          response = requests.get(
+              url,
+              headers={"User-Agent": "IndianStockIntelligence/1.0 (read-only filing validation)"},
+              timeout=25,
+          )
+          print("http_status=", response.status_code)
+          print("download_bytes=", len(response.content))
+          response.raise_for_status()
+          result = extract_xbrl_facts(response.content)
+          valid, reasons = validate_xbrl_result(
+              result,
+              {"L29309TG1991PLC013203", "INE386C01029"},
+          )
+          print("entity_ids=", result.get("entity_ids", []))
+          print("contexts=", len(result.get("contexts", [])))
+          print("numeric_facts=", len(result.get("facts", [])))
+          print("validation_pass=", valid)
+          print("validation_reasons=", reasons)
+          if not valid:
+              raise SystemExit("Official NSE iXBRL filing failed issuer/period/unit validation")
+          PY
