@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from html.entities import html5
+from html.parser import HTMLParser
 from io import BytesIO
 import xml.etree.ElementTree as ET
 from datetime import date
@@ -16,7 +17,7 @@ from pathlib import Path
 
 
 def _local_name(tag):
-    return str(tag).split("}")[-1].lower()
+    return str(tag).split("}")[-1].split(":")[-1].lower()
 
 
 def _namespace(tag):
@@ -182,15 +183,93 @@ def _normalise_html_named_entities(xml_bytes):
     )
 
 
+class _InlineHTMLTreeBuilder(HTMLParser):
+    """Small stdlib HTML-to-ElementTree adapter for malformed exchange iXBRL pages."""
+
+    _VOID_ELEMENTS = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = ET.Element("html_document")
+        self.stack = [self.root]
+        self.namespace_map = {}
+
+    def _append(self, element):
+        self.stack[-1].append(element)
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        attributes = {
+            str(key).lower(): (value or "")
+            for key, value in attrs
+            if key
+        }
+        for key, value in attributes.items():
+            if key.startswith("xmlns:") and value:
+                self.namespace_map[key.split(":", 1)[1]] = value
+
+        # HTML implicitly closes a cell/row before opening the next one.
+        if tag in {"td", "th"} and self.stack[-1].tag in {"td", "th"}:
+            self.stack.pop()
+        if tag == "tr" and self.stack[-1].tag == "tr":
+            self.stack.pop()
+
+        element = ET.Element(tag, attributes)
+        self._append(element)
+        if tag not in self._VOID_ELEMENTS:
+            self.stack.append(element)
+
+    def handle_startendtag(self, tag, attrs):
+        tag = tag.lower()
+        attributes = {
+            str(key).lower(): (value or "")
+            for key, value in attrs
+            if key
+        }
+        self._append(ET.Element(tag, attributes))
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index].tag == tag:
+                del self.stack[index:]
+                return
+
+    def handle_data(self, data):
+        if not data:
+            return
+        current = self.stack[-1]
+        if len(current):
+            child = current[-1]
+            child.tail = (child.tail or "") + data
+        else:
+            current.text = (current.text or "") + data
+
+
+def _parse_xbrl_document(xml_bytes):
+    """Parse strict XBRL XML first, then recover malformed Inline XBRL HTML."""
+    namespace_map = {}
+    try:
+        for _event, namespace in ET.iterparse(
+            BytesIO(xml_bytes), events=("start-ns",)
+        ):
+            prefix, uri = namespace
+            namespace_map[prefix or ""] = uri
+        return ET.fromstring(xml_bytes), namespace_map
+    except ET.ParseError:
+        parser = _InlineHTMLTreeBuilder()
+        parser.feed(xml_bytes.decode("utf-8", errors="replace"))
+        parser.close()
+        return parser.root, parser.namespace_map
+
+
 def extract_xbrl_facts(xml_bytes):
     """Return numeric XBRL facts with QName, entity, context, dimensions and units."""
     xml_bytes = _normalise_html_named_entities(xml_bytes)
-    namespace_map = {}
-    for _event, namespace in ET.iterparse(BytesIO(xml_bytes), events=("start-ns",)):
-        prefix, uri = namespace
-        namespace_map[prefix or ""] = uri
-
-    root = ET.fromstring(xml_bytes)
+    root, namespace_map = _parse_xbrl_document(xml_bytes)
     contexts = {}
     entity_ids = set()
     entity_records = []
@@ -256,8 +335,8 @@ def extract_xbrl_facts(xml_bytes):
 
     facts = []
     for node in root.iter():
-        context_ref = node.attrib.get("contextRef", "").strip()
-        if not context_ref or list(node):
+        context_ref = _attribute_by_local_name(node, "contextRef").strip()
+        if not context_ref:
             continue
         context = contexts.get(context_ref)
         if not context:
@@ -268,13 +347,13 @@ def extract_xbrl_facts(xml_bytes):
         raw = _text(node)
         numeric, normalization_error = _parse_numeric_value(
             raw,
-            scale=node.attrib.get("scale", ""),
-            sign=node.attrib.get("sign", ""),
+            scale=_attribute_by_local_name(node, "scale"),
+            sign=_attribute_by_local_name(node, "sign"),
         )
         if numeric is None:
             continue
 
-        unit_ref = node.attrib.get("unitRef", "").strip()
+        unit_ref = _attribute_by_local_name(node, "unitRef").strip()
         unit = units.get(unit_ref, {
             "measures": [],
             "is_divide": False,
@@ -283,7 +362,7 @@ def extract_xbrl_facts(xml_bytes):
         })
         if not unit_ref or not unit.get("measures"):
             normalization_error = "missing or unknown XBRL unitRef"
-        concept_qname = node.attrib.get("name", "") or str(node.tag)
+        concept_qname = _attribute_by_local_name(node, "name") or str(node.tag)
         if ":" in concept_qname and not concept_qname.startswith("{"):
             concept_prefix, concept_local = concept_qname.split(":", 1)
             concept_namespace = namespace_map.get(concept_prefix, "")
@@ -312,10 +391,10 @@ def extract_xbrl_facts(xml_bytes):
             "unit_is_divide": bool(unit.get("is_divide", False)),
             "unit_numerator": list(unit.get("numerator_measures", [])),
             "unit_denominator": list(unit.get("denominator_measures", [])),
-            "scale": node.attrib.get("scale", ""),
-            "sign": node.attrib.get("sign", ""),
-            "decimals": node.attrib.get("decimals", ""),
-            "precision": node.attrib.get("precision", ""),
+            "scale": _attribute_by_local_name(node, "scale"),
+            "sign": _attribute_by_local_name(node, "sign"),
+            "decimals": _attribute_by_local_name(node, "decimals"),
+            "precision": _attribute_by_local_name(node, "precision"),
         })
 
     return {
