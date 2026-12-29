@@ -148,6 +148,17 @@ def fetch_feed(
 
     if response.status_code == 200 and response.content:
         response_headers = getattr(response, "headers", {}) or {}
+        etag = response_headers.get("ETag") or response_headers.get("etag")
+        last_modified = (
+            response_headers.get("Last-Modified")
+            or response_headers.get("last-modified")
+        )
+        # Mocked/test transports may expose non-string header sentinels. Only
+        # real HTTP header strings are valid SQLite metadata values.
+        etag = etag if isinstance(etag, str) and etag else None
+        last_modified = (
+            last_modified if isinstance(last_modified, str) and last_modified else None
+        )
         body = bytes(response.content)
         now = _utc_now()
         connection = _connect(cache_path)
@@ -172,8 +183,8 @@ def fetch_feed(
                     key,
                     str(feed_name),
                     str(url),
-                    response_headers.get("ETag") or response_headers.get("etag"),
-                    response_headers.get("Last-Modified") or response_headers.get("last-modified"),
+                    etag,
+                    last_modified,
                     sqlite3.Binary(body),
                     hashlib.sha256(body).hexdigest(),
                     now,
