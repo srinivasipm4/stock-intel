@@ -1,0 +1,40 @@
+name: eGazette and NewsAPI Source Qualification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "news_source_validation.py"
+      - "tests/test_news_source_validation.py"
+      - ".github/workflows/news-source-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  news-source-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEWSAPI_KEY: ${{ secrets.NEWSAPI_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install read-only HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile source qualification probe and tests
+        run: python -m py_compile news_source_validation.py tests/test_news_source_validation.py
+      - name: Run offline response-shape and sanitization tests
+        run: python -m unittest discover -s tests -p "test_news_source_validation.py" -v
+      - name: Probe eGazette and optional NewsAPI once (read-only; no retries)
+        run: python news_source_validation.py
+      - name: Upload sanitized news-source qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: news-source-validation
+          path: news-source-validation.json
+          if-no-files-found: ignore
+          retention-days: 14

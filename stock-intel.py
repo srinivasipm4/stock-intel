@@ -430,6 +430,153 @@ GOOGLE_NEWS_QUERY = (
 )
 
 
+GOVERNMENT_RSS_FEEDS = {
+    "SEBI Press Releases, Circulars and Orders": "https://www.sebi.gov.in/sebirss.xml",
+    "RBI Press Releases": "https://www.rbi.org.in/pressreleases_rss.xml",
+    "RBI Notifications": "https://www.rbi.org.in/notifications_rss.xml",
+    "RBI Speeches": "https://www.rbi.org.in/speeches_rss.xml",
+    "RBI Tenders": "https://www.rbi.org.in/tenders_rss.xml",
+    "RBI Publications": "https://www.rbi.org.in/Publication_rss.xml",
+    "PIB English Press Releases": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3",
+}
+
+GOVERNMENT_SECTOR_KEYWORDS = {
+    "Banking": ("bank", "banking", "scheduled commercial bank", "deposit", "crr", "slr"),
+    "NBFC": ("nbfc", "non-banking financial company", "housing finance", "microfinance"),
+    "Capital Markets": ("securities market", "mutual fund", "stock exchange", "broker", "ipo", "listed company"),
+    "Insurance": ("insurance", "insurer", "insurance regulator"),
+    "Power": ("power sector", "solar power", "electricity", "discom", "transmission line", "power generation"),
+    "Renewable Energy": ("renewable energy", "solar power", "wind power", "green hydrogen"),
+    "Oil & Gas": ("petroleum", "crude oil", "natural gas", "refinery", "lng terminal"),
+    "Railways": ("railway", "rail corridor", "locomotive", "rail coach", "railway wagon"),
+    "Defence": ("defence", "defense", "aerospace", "naval shipyard", "military aircraft"),
+    "Telecom": ("telecom", "spectrum", "5g network", "mobile network"),
+    "Automobiles": ("automobile", "automotive", "electric vehicle", "auto component"),
+    "Pharmaceuticals": ("pharmaceutical", "pharma", "drug manufacturing", "active pharmaceutical ingredient"),
+    "Metals": ("steel", "aluminium", "aluminum", "copper", "iron ore", "metal industry"),
+    "Infrastructure": ("highway project", "road project", "bridge project", "port project", "airport project", "metro rail"),
+    "Agriculture": ("agriculture", "crop production", "foodgrain", "farm sector"),
+    "Fertilisers": ("fertilizer", "fertiliser", "urea", "phosphate"),
+    "Information Technology": ("information technology", "it services", "software export", "data centre"),
+    "Cement": ("cement", "clinker"),
+    "Shipping": ("shipping", "shipbuilding", "port operations"),
+    "Aviation": ("aviation", "airline", "aircraft operator", "airport operator"),
+}
+
+GOVERNMENT_MACRO_KEYWORDS = {
+    "MONETARY_POLICY": ("repo rate", "monetary policy", "policy rate", "cash reserve ratio", "crr", "slr"),
+    "INFLATION": ("inflation", "consumer price index", "wholesale price index", "cpi", "wpi"),
+    "FISCAL_POLICY": ("union budget", "fiscal deficit", "government expenditure", "tax revenue"),
+    "TRADE_POLICY": ("import duty", "export duty", "customs duty", "trade tariff", "free trade agreement"),
+    "CURRENCY": ("rupee", "inr", "foreign exchange", "forex reserves", "currency"),
+    "COMMODITIES": ("crude oil", "brent crude", "natural gas", "coal price", "commodity price"),
+    "CAPITAL_FLOWS": ("foreign institutional investor", "foreign portfolio investor", "fii", "fpi", "dii"),
+    "INFRASTRUCTURE_SPENDING": ("capital expenditure", "infrastructure spending", "public investment"),
+    "EMPLOYMENT": ("employment", "unemployment", "labour force", "payroll"),
+    "GDP_AND_OUTPUT": ("gross domestic product", "gdp", "index of industrial production", "iip"),
+}
+
+
+def _government_feed_text(node, names):
+    for child in list(node):
+        if _xml_local_name(child.tag) in names:
+            value = " ".join(str(part).strip() for part in child.itertext() if str(part).strip())
+            if value:
+                return value.strip()
+    return ""
+
+
+def _extract_government_feed_items(root, source, base_url):
+    """Parse RSS 2.0 or Atom government feeds without assuming a namespace."""
+    from urllib.parse import urljoin
+
+    items = []
+    for node in root.iter():
+        node_name = _xml_local_name(node.tag)
+        if node_name not in {"item", "entry"}:
+            continue
+        title = _government_feed_text(node, {"title"})
+        link = ""
+        for child in list(node):
+            if _xml_local_name(child.tag) == "link":
+                link = str(child.attrib.get("href") or _xml_element_text(child)).strip()
+                if link:
+                    break
+        published = _government_feed_text(
+            node, {"pubdate", "published", "updated", "date", "issued"}
+        )
+        description = _government_feed_text(
+            node, {"description", "summary", "content", "encoded"}
+        )
+        resolved_link = urljoin(base_url, link) if link else ""
+        if not title or not resolved_link.startswith(("https://", "http://")):
+            continue
+        items.append({
+            "title": title,
+            "link": resolved_link,
+            "published": published,
+            "description": description,
+            "source": source,
+            "provider": "government_rss",
+            "source_type": "official_government",
+        })
+    return items
+
+
+def _classify_government_article(article):
+    """Attach deterministic sector/macro hints; these are screening hints, not stock-impact conclusions."""
+    text = re.sub(
+        r"[^a-z0-9]+",
+        " ",
+        " ".join(str(article.get(key, "")) for key in ("title", "description", "source")).lower(),
+    )
+    source = str(article.get("source") or "")
+    sector_tags = set()
+    macro_tags = set()
+
+    if source.startswith("RBI "):
+        sector_tags.add("Banking")
+    if source.startswith("SEBI "):
+        sector_tags.add("Capital Markets")
+
+    for sector, terms in GOVERNMENT_SECTOR_KEYWORDS.items():
+        if any(re.search(r"\b" + re.escape(term) + r"\b", text) for term in terms):
+            sector_tags.add(sector)
+
+    for tag, terms in GOVERNMENT_MACRO_KEYWORDS.items():
+        if any(re.search(r"\b" + re.escape(term) + r"\b", text) for term in terms):
+            macro_tags.add(tag)
+
+    article["sector_hint_tags"] = sorted(sector_tags)
+    article["macro_event_tags"] = sorted(macro_tags)
+    article["screening_classification"] = "official_government_context"
+    return article
+
+
+def collect_government_rss():
+    """Collect official SEBI, RBI and PIB feeds once per MainWatchlist batch."""
+    all_items = []
+    headers = {"User-Agent": "IndianStockIntelligence/1.0 (+RSS reader)"}
+    for source, url in GOVERNMENT_RSS_FEEDS.items():
+        try:
+            response = fetch_feed(
+                requests, source, url, headers=headers, timeout=25
+            )
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
+            items = _extract_government_feed_items(root, source, url)
+            for item in items:
+                _classify_government_article(item)
+            all_items.extend(items)
+            logging.info(
+                "Government RSS %s: parsed %d candidate items",
+                source, len(items)
+            )
+        except Exception as exc:
+            logging.warning("Government RSS %s unavailable or unparseable: %s", source, exc)
+    return all_items
+
+
 def collect_google_news_rss():
     feed_url = "https://news.google.com/rss/search"
 
@@ -3245,7 +3392,8 @@ def collect_daily_batch_news(stocks):
     collectors = [
         collect_google_news_rss,
         collect_exchange_rss,
-        collect_media_rss
+        collect_media_rss,
+        collect_government_rss,
     ]
     seen_urls = {}
 
@@ -3276,6 +3424,11 @@ def collect_daily_batch_news(stocks):
                 for field in ("description", "summary", "entities", "company_names", "security_codes"):
                     if not existing.get(field) and article.get(field):
                         existing[field] = article[field]
+                for field in ("sector_hint_tags", "macro_event_tags"):
+                    merged_tags = set(existing.get(field, []) or [])
+                    merged_tags.update(article.get(field, []) or [])
+                    if merged_tags:
+                        existing[field] = sorted(merged_tags)
                 duplicates_merged += 1
                 continue
             article_copy = dict(article)
@@ -3344,7 +3497,9 @@ def _daily_article_search_text(article):
             str(article.get("entities", "")),
             str(article.get("matched_entities", "")),
             str(article.get("company_names", "")),
-            str(article.get("security_codes", ""))
+            str(article.get("security_codes", "")),
+            str(article.get("sector_hint_tags", "")),
+            str(article.get("macro_event_tags", ""))
         ]).lower()
     ).strip()
 
@@ -3461,25 +3616,46 @@ def _daily_has_company_identity(stock_row, article):
 
 
 def _daily_has_sector_match(stock_row, article):
-    """Match the most specific sector/sub-sector, not broad parent labels."""
+    """Match the most specific sector/industry or a tagged official policy sector."""
     sector_parts = [
         re.sub(r"[^a-z0-9]+", " ", part.lower()).strip()
-        for part in str(stock_row.get("Sector", "")).split("-")
+        for part in re.split(r"[-,/|]", str(stock_row.get("Sector", "") or ""))
         if part.strip()
     ]
-
-    if not sector_parts:
+    industry = re.sub(r"[^a-z0-9]+", " ", str(stock_row.get("Industry", "") or "").lower()).strip()
+    stock_terms = {
+        term for term in ([sector_parts[-1]] if sector_parts else []) + ([industry] if industry else [])
+        if len(term) >= 4
+    }
+    if not stock_terms:
         return False
 
-    specific_sector = sector_parts[-1]
-    if len(specific_sector) < 4:
-        return False
+    def normalise_tag(value):
+        term = re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+        aliases = {
+            "banks": "banking", "bank": "banking",
+            "nbfcs": "nbfc", "non banking financial companies": "nbfc",
+            "mutual fund": "capital markets", "securities market": "capital markets",
+            "renewable": "renewable energy", "renewables": "renewable energy", "pharma": "pharmaceuticals",
+            "auto": "automobiles", "it services": "information technology",
+        }
+        return aliases.get(term, term)
 
+    normalized_stock_terms = {normalise_tag(term) for term in stock_terms}
+    article_hints = {
+        normalise_tag(tag) for tag in article.get("sector_hint_tags", []) or []
+    }
+    if normalized_stock_terms.intersection(article_hints):
+        return True
+
+    # Preserve the existing deterministic text match for non-government feeds.
+    specific_sector = sector_parts[-1] if sector_parts else ""
     searchable = _daily_article_search_text(article)
-    return bool(re.search(
-        r"\b" + re.escape(specific_sector) + r"\b",
-        searchable
-    ))
+    return bool(
+        specific_sector
+        and len(specific_sector) >= 4
+        and re.search(r"\b" + re.escape(specific_sector) + r"\b", searchable)
+    )
 
 
 DAILY_MARKET_CONTEXT_TERMS = (

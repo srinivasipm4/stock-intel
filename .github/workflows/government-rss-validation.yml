@@ -1,0 +1,29 @@
+name: Isolated Government RSS Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "stock-intel.py"
+      - "rss_cache.py"
+      - "tests/test_government_rss.py"
+      - ".github/workflows/government-rss-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  government-rss-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile government feed parser and tests
+        run: python -m py_compile rss_cache.py tests/test_government_rss.py
+      - name: Run government RSS parser and relevance-hint tests
+        run: python -m unittest discover -s tests -p "test_government_rss.py" -v

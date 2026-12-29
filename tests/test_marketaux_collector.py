@@ -129,6 +129,7 @@ class DailyBatchMarketauxIntegrationTests(unittest.TestCase):
             }],
             "collect_exchange_rss": lambda: [],
             "collect_media_rss": lambda: [],
+            "collect_government_rss": lambda: [],
             "collect_marketaux_news": Mock(return_value=[
                 {
                     "title": "ABC result duplicate",
@@ -167,6 +168,7 @@ class DailyBatchMarketauxIntegrationTests(unittest.TestCase):
             }],
             "collect_exchange_rss": lambda: [],
             "collect_media_rss": lambda: [],
+            "collect_government_rss": lambda: [],
             "collect_marketaux_news": Mock(side_effect=RuntimeError("temporary outage"))
         }
         collect = load_function("collect_daily_batch_news", namespace)
