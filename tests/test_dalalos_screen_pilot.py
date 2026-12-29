@@ -75,6 +75,61 @@ class DalalScreenPilotTests(unittest.TestCase):
         self.assertEqual(post.call_args_list[1].kwargs["json"]["snapshot_id"], 77)
         self.assertTrue(all(item.closed for item in responses))
 
+    def test_page_requires_boolean_has_more_and_consistent_returned_count(self):
+        malformed = page([{"nse_symbol": "ABC"}])
+        malformed["data"]["pagination"]["has_more"] = "false"
+        self.assertEqual(pilot.validate_screen_page(malformed)["status"], "SCHEMA_ERROR")
+        malformed = page([{"nse_symbol": "ABC"}])
+        malformed["data"]["pagination"]["returned"] = 0
+        self.assertEqual(pilot.validate_screen_page(malformed)["status"], "SCHEMA_ERROR")
+
+    def test_screen_does_not_match_watchlist_symbol_when_isin_disagrees(self):
+        response = FakeResponse(page([
+            {"nse_symbol": "ABC", "isin": "INE999Z01000", "roe": 0.2},
+        ], total=1))
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            "os.environ", {"DALAL_API_KEY": "test-key"}, clear=False
+        ), patch.object(pilot.requests, "post", return_value=response) as post:
+            report = pilot.run(
+                "ROE > 10%",
+                [{"symbol": "ABC", "isin": "INE000A01000"}],
+                max_rows=1, page_size=1, ledger_path=Path(temp) / "quota.sqlite3",
+            )
+        self.assertEqual(report["status"], "REVIEW_CONFLICTS")
+        self.assertEqual(report["matched_watchlist_symbols"], [])
+        self.assertEqual(report["identity_conflicts"][0]["type"], "WATCHLIST_SYMBOL_ISIN_MISMATCH")
+        self.assertEqual(post.call_count, 1)
+
+    def test_screen_does_not_match_watchlist_isin_when_symbol_disagrees(self):
+        response = FakeResponse(page([
+            {"nse_symbol": "OTHER", "isin": "INE000A01000", "roe": 0.2},
+        ], total=1))
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            "os.environ", {"DALAL_API_KEY": "test-key"}, clear=False
+        ), patch.object(pilot.requests, "post", return_value=response) as post:
+            report = pilot.run(
+                "ROE > 10%",
+                [{"symbol": "ABC", "isin": "INE000A01000"}],
+                max_rows=1, page_size=1, ledger_path=Path(temp) / "quota.sqlite3",
+            )
+        self.assertEqual(report["status"], "REVIEW_CONFLICTS")
+        self.assertEqual(report["matched_watchlist_isins"], [])
+        self.assertEqual(report["identity_conflicts"][0]["type"], "WATCHLIST_ISIN_SYMBOL_MISMATCH")
+        self.assertEqual(post.call_count, 1)
+
+    def test_conflicting_watchlist_symbol_to_isin_mapping_fails_before_provider_call(self):
+        with patch.dict("os.environ", {"DALAL_API_KEY": "test-key"}, clear=False), patch.object(
+            pilot.requests, "post"
+        ) as post:
+            report = pilot.run(
+                "ROE > 10%",
+                [{"symbol": "ABC", "isin": "INE000A01000"},
+                 {"symbol": "ABC", "isin": "INE000B01000"}],
+            )
+        self.assertEqual(report["status"], "REVIEW_WATCHLIST_IDENTITY_CONFLICTS")
+        self.assertEqual(report["pages_requested"], 0)
+        post.assert_not_called()
+
     def test_screen_rejects_changed_snapshot_without_retry(self):
         responses = [
             FakeResponse(page([{"nse_symbol": "ABC", "isin": "INE000A01000"}], snapshot=77, has_more=True)),

@@ -83,9 +83,8 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
                 # Q2 FY27 Sep 2026, Q3 FY27 Dec 2026, Q4 FY27 Mar 2027.
                 end_year = year - 1 if quarter < 4 else year
                 month = {1: 6, 2: 9, 3: 12, 4: 3}[quarter]
-                return date(end_year, month, 1).replace(
-                    day=([31, 30, 31, 31][quarter - 1])
-                ).isoformat()
+                from calendar import monthrange
+                return date(end_year, month, monthrange(end_year, month)[1]).isoformat()
             month = {1: 3, 2: 6, 3: 9, 4: 12}[quarter]
             day = {1: 31, 2: 30, 3: 30, 4: 31}[quarter]
             return date(year, month, day).isoformat()
@@ -465,6 +464,21 @@ def _section_schema_valid(value: Any) -> bool:
     return False
 
 
+def _optional_bool(value: Any) -> bool | None:
+    """Parse provider boolean flags without treating non-empty strings as True."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"true", "1", "yes"}:
+            return True
+        if text in {"false", "0", "no"}:
+            return False
+    return None
+
+
 def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "consolidated") -> dict:
     if not isinstance(payload, dict):
         return {"provider": "DalalOS", "status": "INVALID_RESPONSE", "reason": "JSON root is not an object"}
@@ -511,10 +525,12 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         })
     identity_ok = actual_symbol == symbol.upper()
     basis_ok = served_basis == expected_basis.lower()
+    period_type = str(data.get("period_type") or "").strip().lower()
+    period_type_ok = period_type == "quarterly"
     periods_ok = bool(period_ends)
     # Fail conservatively if either authoritative envelope or detailed
     # freshness metadata explicitly flags stale data.
-    stale_values = (payload.get("stale"), freshness.get("stale"))
+    stale_values = (_optional_bool(payload.get("stale")), _optional_bool(freshness.get("stale")))
     stale_value = True if True in stale_values else (
         False if False in stale_values else None
     )
@@ -531,7 +547,7 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
     latest_cash_flow = latest.get("cash_flow") if isinstance(latest.get("cash_flow"), dict) else {}
     return {
         "provider": "DalalOS",
-        "status": "PASS" if identity_ok and basis_ok and periods_ok else "VALIDATION_FAILED",
+        "status": "PASS" if identity_ok and basis_ok and period_type_ok and periods_ok else "VALIDATION_FAILED",
         "company": data.get("name"),
         "requested_symbol": symbol.upper(),
         "returned_symbol": actual_symbol,
@@ -542,7 +558,8 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         "requested_basis": expected_basis.lower(),
         "served_basis": served_basis,
         "statement_scope": scope,
-        "period_type": data.get("period_type"),
+        "period_type": period_type,
+        "period_type_ok": period_type_ok,
         "currency": data.get("currency") or payload.get("currency"),
         "period_count": len(period_rows),
         "period_ends": sorted(set(period_ends), reverse=True),
@@ -707,7 +724,7 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
 
 
 def _fincrux_unit_metadata(data: dict, payload: dict) -> dict:
-    """Resolve only explicitly declared currency/scale metadata; never infer."""
+    """Resolve only explicitly declared INR currency and scale metadata."""
     raw_unit = (
         data.get("unit") or data.get("units") or data.get("value_unit")
         or payload.get("unit") or payload.get("units")
@@ -715,10 +732,18 @@ def _fincrux_unit_metadata(data: dict, payload: dict) -> dict:
     raw_scale = data.get("scale") or data.get("unit_scale") or payload.get("scale")
     raw_currency = data.get("currency") or payload.get("currency")
     unit_text = str(raw_unit or "").strip().lower().replace("₹", "inr")
-    currency = str(raw_currency or "").strip().upper() or None
-    if currency is None and unit_text:
-        if "inr" in unit_text or "rupee" in unit_text:
-            currency = "INR"
+    currency_text = str(raw_currency or "").strip().upper()
+    if currency_text in {"₹", "RUPEE", "RUPEES", "INDIAN RUPEE", "INDIAN RUPEES"}:
+        currency = "INR"
+    elif currency_text.startswith("INR"):
+        currency = "INR"
+    elif currency_text:
+        currency = currency_text
+    elif "inr" in unit_text or "rupee" in unit_text:
+        currency = "INR"
+    else:
+        currency = None
+
     multiplier = None
     scale_label = None
     if isinstance(raw_scale, (int, float)) and not isinstance(raw_scale, bool):
@@ -738,6 +763,7 @@ def _fincrux_unit_metadata(data: dict, payload: dict) -> dict:
         if scale_text in scale_map:
             multiplier = scale_map[scale_text]
             scale_label = scale_text
+
     if multiplier is None and unit_text:
         scale_patterns = (
             (("crore", "crores", "inr cr", "cr."), 10_000_000, "INR_CRORE"),
@@ -753,18 +779,18 @@ def _fincrux_unit_metadata(data: dict, payload: dict) -> dict:
         if multiplier is None and unit_text in {"inr", "rupee", "rupees", "inr rupees"}:
             multiplier = 1
             scale_label = "INR"
+
+    # A scale such as "crore" does not identify the currency. Do not convert
+    # it to rupees unless INR is explicitly identified by the currency or unit.
+    resolved = multiplier is not None and currency == "INR"
     return {
         "raw_unit": raw_unit,
         "raw_scale": raw_scale,
         "currency": currency,
-        "to_inr_multiplier": multiplier if currency in (None, "INR") else None,
+        "to_inr_multiplier": multiplier if resolved else None,
         "scale_label": scale_label,
-        "status": (
-            "RESOLVED" if multiplier is not None and currency in (None, "INR")
-            else "UNKNOWN_OR_UNSUPPORTED"
-        ),
+        "status": "RESOLVED" if resolved else "UNKNOWN_OR_UNSUPPORTED",
     }
-
 
 def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -> dict:
     """Infer a missing Fincrux scale only from repeated same-period financial anchors.
@@ -780,6 +806,25 @@ def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -
             "reason": "DalalOS did not explicitly identify INR; cross-provider currency inference is not permitted.",
         }
 
+    declared_currency = str(
+        fincrux_report.get("data_currency")
+        or (fincrux_report.get("unit_metadata") or {}).get("currency")
+        or ""
+    ).strip().upper()
+    declared_unit = str(
+        (fincrux_report.get("unit_metadata") or {}).get("raw_unit") or ""
+    ).strip().upper()
+    if declared_currency and declared_currency != "INR":
+        return {
+            "status": "UNKNOWN_OR_UNSUPPORTED",
+            "reason": f"Fincrux explicitly declared non-INR currency {declared_currency}; INR inference is prohibited.",
+        }
+    if any(token in declared_unit for token in ("USD", "EUR", "GBP", "DOLLAR", "EURO", "POUND")):
+        return {
+            "status": "UNKNOWN_OR_UNSUPPORTED",
+            "reason": "Fincrux unit text identifies a non-INR currency; INR inference is prohibited.",
+        }
+
     dalal_periods = {
         row.get("period_end"): row
         for row in dalal_report.get("period_values", [])
@@ -787,13 +832,30 @@ def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -
     }
     fincrux_sections = fincrux_report.get("section_matrix_metric_records") or {}
     quarterly_records = fincrux_sections.get("quarterly_results", [])
+    # Net profit is deliberately excluded as a scale anchor because group
+    # profit and profit attributable to owners can differ by definition.
     anchors = {
         "sales": ("sales", "revenue_from_operations"),
         "interest": ("interest", "interest_expense"),
         "depreciation": ("depreciation", "depreciation"),
         "profit before tax": ("profit_before_tax", "pretax_income_after_associates"),
-        "net profit": ("net_profit", "net_income"),
     }
+
+    # Count each metric/period pair once. If duplicate tables disagree for the
+    # same pair, exclude that pair rather than letting duplicate rows inflate
+    # the evidence threshold.
+    values_by_pair: dict[tuple[str, str], set[int | float]] = {}
+    for record in quarterly_records:
+        metric = str(record.get("metric", "")).strip().casefold()
+        period = record.get("period")
+        value = record.get("value")
+        if metric in anchors and isinstance(period, str) and isinstance(value, (int, float)) and not isinstance(value, bool):
+            values_by_pair.setdefault((metric, period), set()).add(value)
+    unique_anchor_records = [
+        {"metric": metric, "period": period, "value": next(iter(values))}
+        for (metric, period), values in values_by_pair.items()
+        if len(values) == 1
+    ]
 
     candidates = []
     for factor, label in (
@@ -807,7 +869,7 @@ def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -
         matches = []
         matched_metrics = set()
         matched_periods = set()
-        for record in quarterly_records:
+        for record in unique_anchor_records:
             metric = str(record.get("metric", "")).strip().casefold()
             if metric not in anchors:
                 continue
@@ -841,10 +903,14 @@ def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -
             })
             matched_metrics.add(metric_name)
             matched_periods.add(period)
+        periods_per_metric: dict[str, set[str]] = {}
+        for row in matches:
+            periods_per_metric.setdefault(row["metric"], set()).add(row["period"])
         if (
             len(matches) >= 12
             and len(matched_metrics) >= 4
             and len(matched_periods) >= 3
+            and all(len(periods_per_metric.get(metric, set())) >= 3 for metric in matched_metrics)
             and max((row["relative_difference"] for row in matches), default=1) <= 0.001
         ):
             candidates.append({
@@ -881,6 +947,7 @@ def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -
             "minimum_value_matches": 12,
             "minimum_distinct_metrics": 4,
             "minimum_distinct_periods": 3,
+            "minimum_periods_per_metric": 3,
             "maximum_relative_difference": 0.001,
         },
         "evidence": candidate,
@@ -896,6 +963,18 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
     equivalence or annual/quarterly flow alignment.
     """
     unit = fincrux_report.get("unit_metadata") or {"status": "UNKNOWN_OR_UNSUPPORTED"}
+    if dalal_report.get("stale") is True:
+        return {
+            "unit_metadata": unit,
+            "comparison_count": 0,
+            "comparisons": [],
+            "non_comparable_metrics": [{
+                "metric": "all_numeric_comparisons",
+                "status": "SKIPPED_STALE_DALALOS_SOURCE",
+                "reason": "DalalOS explicitly flagged the financial response as stale; no cross-provider numeric comparison or unit inference is performed.",
+            }],
+            "overall_status": "SKIPPED_STALE_DALALOS_SOURCE",
+        }
     if unit.get("status") != "RESOLVED":
         inferred = _infer_fincrux_unit_from_dalalos(dalal_report, fincrux_report)
         if inferred.get("status") == "INFERRED_BY_CROSS_PROVIDER":
@@ -906,6 +985,17 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
         for row in dalal_report.get("period_values", [])
         if isinstance(row, dict) and row.get("period_end")
     }
+    # Balance-sheet values are point-in-time amounts. Prefer the provider's
+    # explicit balance_sheet_as_of date; only fall back to period_end when it
+    # was not supplied, and never align a balance sheet by an income period
+    # when the two dates differ.
+    dalal_balance_periods = {}
+    for row in dalal_report.get("period_values", []):
+        if not isinstance(row, dict):
+            continue
+        balance_period = row.get("balance_sheet_as_of") or row.get("period_end")
+        if balance_period:
+            dalal_balance_periods[balance_period] = row
     fincrux_sections = fincrux_report.get("section_matrix_metric_records") or {}
     quarterly_records = fincrux_sections.get("quarterly_results", [])
     balance_records = fincrux_sections.get("balance_sheet", [])
@@ -966,10 +1056,11 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
     else:
         for metric_name, spec in metric_specs.items():
             records = quarterly_records if spec["section"] == "quarterly_results" else balance_records
+            target_periods = dalal_balance_periods if spec["section"] == "balance_sheet" else dalal_periods
             candidates = [
                 row for row in records
                 if str(row.get("metric", "")).strip().casefold() in spec["labels"]
-                and row.get("period") in dalal_periods
+                and row.get("period") in target_periods
             ]
             if not candidates:
                 results.append({
@@ -980,7 +1071,7 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
                 continue
             for row in candidates:
                 period = row.get("period")
-                dalal = dalal_periods.get(period) or {}
+                dalal = target_periods.get(period) or {}
                 dalal_block = dalal.get(spec["dalal_section"])
                 dalal_block = dalal_block if isinstance(dalal_block, dict) else {}
                 dalal_value = dalal_block.get(spec["dalal_field"])

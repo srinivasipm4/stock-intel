@@ -82,6 +82,20 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertFalse(result["identity_ok"])
         self.assertFalse(result["basis_ok"])
 
+    def test_dalalos_rejects_non_quarterly_period_type(self):
+        payload = dalalos_payload()
+        payload["data"]["period_type"] = "annual"
+        result = api_test.validate_dalalos_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertFalse(result["period_type_ok"])
+
+    def test_dalalos_parses_string_stale_flags_without_truthiness_errors(self):
+        payload = dalalos_payload()
+        payload["stale"] = "false"
+        result = api_test.validate_dalalos_payload(payload, "ADANIPORTS")
+        self.assertFalse(result["stale"])
+        self.assertEqual(result["cache_freshness_status"], "FRESH")
+
     def test_fincrux_validates_documented_sections_and_accepts_documented_typo(self):
         result = api_test.validate_fincrux_payload(fincrux_payload(), "ADANIPORTS")
         self.assertEqual(result["status"], "PASS")
@@ -156,6 +170,18 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         ]
         result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
         self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
+
+    def test_all_indian_fiscal_quarters_normalize_to_valid_calendar_quarter_ends(self):
+        expected = {
+            "Q1 FY27": "2026-06-30",
+            "Q2 FY27": "2026-09-30",
+            "Q3 FY27": "2026-12-31",
+            "Q4 FY27": "2027-03-31",
+            "Q1 FY2026": "2025-06-30",
+        }
+        for label, period_end in expected.items():
+            with self.subTest(label=label):
+                self.assertEqual(api_test._normalise_period(label), period_end)
 
     def test_run_aligns_fincrux_indian_fiscal_quarter_with_dalalos_period_end(self):
         dalal = dalalos_payload()
@@ -564,7 +590,6 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             "Interest": [980, 1605, 1087, 1006],
             "Depreciation": [1384, 1615, 1711, 1713],
             "Profit before tax": [3611, 3700, 4307, 4466],
-            "Net Profit": [3043, 3308, 3650, 3682],
             "Expenses": [3919, 4718, 4568, 4534],
         }
         dalal_period_values = []
@@ -607,15 +632,15 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         result = api_test.reconcile_financial_values(dalal, fincrux)
         self.assertEqual(result["unit_metadata"]["status"], "INFERRED_BY_CROSS_PROVIDER")
         self.assertEqual(result["unit_metadata"]["to_inr_multiplier"], 10_000_000)
-        self.assertEqual(result["unit_metadata"]["evidence"]["matched_metric_count"], 5)
+        self.assertEqual(result["unit_metadata"]["evidence"]["matched_metric_count"], 4)
         self.assertEqual(result["unit_metadata"]["evidence"]["matched_period_count"], 4)
-        self.assertEqual(result["unit_metadata"]["evidence"]["matched_value_count"], 20)
+        self.assertEqual(result["unit_metadata"]["evidence"]["matched_value_count"], 16)
         self.assertLessEqual(
             result["unit_metadata"]["evidence"]["max_relative_difference"], 0.001
         )
         # The 20 quarterly anchors infer scale; point-in-time balance-sheet
         # checks then use that inferred multiplier on the same 2026-09-30 date.
-        self.assertEqual(result["comparison_count"], 22)
+        self.assertEqual(result["comparison_count"], 16)
         assets = next(row for row in result["comparisons"] if row["metric"] == "total_assets")
         self.assertEqual(assets["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
         borrowings = next(row for row in result["comparisons"] if row["metric"] == "borrowings")
@@ -633,6 +658,55 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             row["metric"] == "expenses"
             for row in result["non_comparable_metrics"]
         ))
+
+    def test_fincrux_scale_without_currency_is_not_provider_declared_inr(self):
+        result = api_test._fincrux_unit_metadata({"unit": "crore"}, {})
+        self.assertEqual(result["status"], "UNKNOWN_OR_UNSUPPORTED")
+        self.assertIsNone(result["currency"])
+        self.assertIsNone(result["to_inr_multiplier"])
+
+    def test_fincrux_explicit_foreign_currency_cannot_be_overridden_by_inference(self):
+        dalal = {
+            "currency": "INR",
+            "period_values": [{
+                "period_end": "2026-09-30",
+                "income": {
+                    "revenue_from_operations": 1_000_000_000,
+                    "interest_expense": 100_000_000,
+                    "depreciation": 100_000_000,
+                    "pretax_income_after_associates": 200_000_000,
+                },
+                "balance_sheet": {},
+            }]
+        }
+        fincrux = {
+            "data_currency": "USD",
+            "unit_metadata": {
+                "status": "UNKNOWN_OR_UNSUPPORTED",
+                "currency": "USD",
+                "raw_unit": "USD crore",
+            },
+            "section_matrix_metric_records": {
+                "quarterly_results": [
+                    {"metric": metric, "period": "2026-09-30", "value": value}
+                    for metric, value in (
+                        ("Sales", 100), ("Interest", 10),
+                        ("Depreciation", 10), ("Profit before tax", 20),
+                    )
+                ]
+            },
+        }
+        inferred = api_test._infer_fincrux_unit_from_dalalos(dalal, fincrux)
+        self.assertEqual(inferred["status"], "UNKNOWN_OR_UNSUPPORTED")
+        self.assertIn("non-INR", inferred["reason"])
+
+    def test_reconciliation_skips_explicitly_stale_dalalos_data(self):
+        result = api_test.reconcile_financial_values(
+            {"stale": True, "currency": "INR", "period_values": []},
+            {"unit_metadata": {"status": "UNKNOWN_OR_UNSUPPORTED"}},
+        )
+        self.assertEqual(result["overall_status"], "SKIPPED_STALE_DALALOS_SOURCE")
+        self.assertEqual(result["comparison_count"], 0)
 
     def test_numeric_reconciliation_refuses_implicit_scale_assumptions(self):
         dalal = {

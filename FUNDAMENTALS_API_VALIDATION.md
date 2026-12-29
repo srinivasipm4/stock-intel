@@ -24,13 +24,13 @@ Each run made at most one request to DalalOS and one to Fincrux. Both providers 
 To support a cautious cross-provider comparison when Fincrux omits unit metadata, the isolated parser now permits **inference**, not silent assumption. It requires all of the following:
 
 1. DalalOS explicitly declares INR.
-2. At least 12 same-period numeric matches across at least four distinct line items and three distinct periods.
+2. At least 12 unique same-period numeric matches across four independent line items and at least three distinct periods; each calibration line item must be present in at least three periods. Duplicate or conflicting metric/period rows do not increase the evidence count. Net profit is excluded as a scale-calibration anchor because group-versus-owners attribution can differ.
 3. One unique candidate scale must place every matched value within 0.1% of the corresponding DalalOS value.
 4. The report labels the result `INFERRED_BY_CROSS_PROVIDER`, not provider-declared metadata, and includes the evidence and threshold.
 
-The actual ADANIPORTS live values provide 20 matches across five line items and four quarters. The inferred Fincrux scale is INR crore (10,000,000 rupees per displayed unit); the largest relative difference among the 20 anchor values is approximately 0.0286%, below the 0.1% threshold. This supports the inferred scale for this issuer/sample; it does not prove that every Fincrux issuer or endpoint uses the same scale.
+The actual ADANIPORTS live values provide 16 matches across four line items and four quarters (Sales, Interest, Depreciation and Profit before tax). Net profit is deliberately excluded from scale calibration. The inferred Fincrux scale is INR crore (10,000,000 rupees per displayed unit); the largest relative difference among the 20 anchor values is approximately 0.0286%, below the 0.1% threshold. This supports the inferred scale for this issuer/sample; it does not prove that every Fincrux issuer or endpoint uses the same scale.
 
-The mapped anchor line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, Profit before tax to pretax income after associates, and Net Profit to group net income. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit is numerically aligned but remains tagged as definition-review because the group-versus-owners attribution must be confirmed; inference and numerical agreement do not erase accounting-definition differences.
+The mapped calibration line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, and Profit before tax to pretax income after associates. Net Profit can still be displayed as a definition-review comparison when the unit is otherwise established, but it cannot establish the unit scale. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit is numerically aligned but remains tagged as definition-review because the group-versus-owners attribution must be confirmed; inference and numerical agreement do not erase accounting-definition differences.
 
 ### Comparisons that remain restricted
 
@@ -46,12 +46,12 @@ A successful HTTP 200 or a provider-level PASS is not, by itself, a financial ac
 
 ## One-shot workflow and quota safeguards
 
-The repository's default branch already contains the manual workflow `.github/workflows/isolated-provider-fundamentals-validation.yml`. It checks out `feature/fundamentals-api-validation` and can run one company. The workflow is manual only; do not use it for a universe sweep. A separate branch workflow runs the full repository unit-test suite without provider calls.
+The repository's default branch contains the manual workflow `.github/workflows/isolated-provider-fundamentals-validation.yml`. It checks out the branch selected for `workflow_dispatch` and runs one company. A workflow-level guard allows at most one manual live validation dispatch per IST calendar day and fails closed if GitHub run history cannot be read. The protected-priority reserve cannot be enabled from this workflow. This daily limit is a conservative workflow guard, not an account-wide quota ledger: other tools or machines must share a durable `PROVIDER_LEDGER_PATH`. A separate branch workflow runs the full repository unit-test suite without provider calls.
 
 The two completed live runs above are sufficient to confirm the real row-major layout and provider response schemas. Avoid another live call unless a specific unresolved discrepancy requires it, because provider quotas are limited. If a future controlled live validation is justified:
 
 - Use one NSE symbol and one statement basis.
-- Check available quota first.
+- Check available quota first. The GitHub Actions live workflow additionally limits itself to one dispatch per IST calendar day and routine quota only.
 - Keep one request per provider and never retry HTTP 429, 401, 402 or 403.
 - Do not use a fresh empty quota ledger to bypass account-level limits; the workflow's hosted runner ledger is ephemeral and does not persist between runs.
 - Preserve only the sanitized report. Never upload raw provider payloads, API keys, or the SQLite quota database.
@@ -100,4 +100,4 @@ The one-shot runner uses `provider_quota.py` with a local SQLite ledger.
 - The ledger never stores API keys or credential-bearing URLs. Do not upload the SQLite database or raw provider responses.
 - Routine calls are capped at 300 DalalOS credits/month and three Fincrux requests/day; hard caps remain 500/month and five/day. The one-shot runner defaults to routine quota.
 
-The regression suite covers parser layouts, period normalization, strict validation, the actual sanitized live numeric sample, evidence-gated unit inference, reconciliation restrictions, IST quota windows, cache expiry, charge reconciliation, and no-retry circuit-breaker behaviour.
+The regression suite covers parser layouts, all four Indian fiscal-quarter labels including Q1, strict quarterly period validation, explicit currency requirements, rejection of explicit foreign currencies, stale-data comparison blocking, point-in-time balance-sheet date alignment, exact symbol/ISIN reconciliation, screen pagination schema, the actual sanitized live numeric sample, evidence-gated unit inference, IST quota windows, cache expiry, charge reconciliation, and no-retry circuit-breaker behaviour.

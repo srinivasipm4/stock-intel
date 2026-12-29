@@ -22,19 +22,45 @@ MAX_PAGE_SIZE = 100
 DEFAULT_MAX_ROWS = 250
 
 
-def _normalise_watchlist(records: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
-    symbols: set[str] = set()
-    isins: set[str] = set()
-    for row in records:
+def _normalise_watchlist(
+    records: list[dict[str, Any]],
+) -> tuple[set[str], set[str], dict[str, str | None], dict[str, str | None], list[dict]]:
+    """Return watchlist identifiers plus bidirectional symbol/ISIN mappings."""
+    symbol_to_isin: dict[str, str | None] = {}
+    isin_to_symbol: dict[str, str | None] = {}
+    conflicts: list[dict] = []
+
+    for index, row in enumerate(records):
         if not isinstance(row, dict):
             continue
         symbol = str(row.get("symbol") or row.get("nse_symbol") or "").strip().upper()
         isin = str(row.get("isin") or "").strip().upper()
         if symbol:
-            symbols.add(symbol)
+            existing_isin = symbol_to_isin.get(symbol)
+            if existing_isin and isin and existing_isin != isin:
+                conflicts.append({
+                    "source": "watchlist",
+                    "type": "SYMBOL_HAS_MULTIPLE_ISINS",
+                    "symbol": symbol,
+                    "isins": sorted({existing_isin, isin}),
+                    "row_index": index,
+                })
+            elif symbol not in symbol_to_isin or (not existing_isin and isin):
+                symbol_to_isin[symbol] = isin or existing_isin
         if isin:
-            isins.add(isin)
-    return symbols, isins
+            existing_symbol = isin_to_symbol.get(isin)
+            if existing_symbol and symbol and existing_symbol != symbol:
+                conflicts.append({
+                    "source": "watchlist",
+                    "type": "ISIN_HAS_MULTIPLE_SYMBOLS",
+                    "isin": isin,
+                    "symbols": sorted({existing_symbol, symbol}),
+                    "row_index": index,
+                })
+            elif isin not in isin_to_symbol or (not existing_symbol and symbol):
+                isin_to_symbol[isin] = symbol or existing_symbol
+
+    return set(symbol_to_isin), set(isin_to_symbol), symbol_to_isin, isin_to_symbol, conflicts
 
 
 def validate_screen_page(payload: Any, expected_snapshot_id: int | None = None) -> dict:
@@ -49,22 +75,35 @@ def validate_screen_page(payload: Any, expected_snapshot_id: int | None = None) 
     if not isinstance(rows, list) or not isinstance(pagination, dict):
         return {"status": "SCHEMA_ERROR", "reason": "results or pagination missing"}
     snapshot_id = pagination.get("snapshot_id")
-    if not isinstance(snapshot_id, int):
-        return {"status": "SCHEMA_ERROR", "reason": "pagination.snapshot_id missing"}
+    if isinstance(snapshot_id, bool) or not isinstance(snapshot_id, int):
+        return {"status": "SCHEMA_ERROR", "reason": "pagination.snapshot_id missing or invalid"}
     if expected_snapshot_id is not None and snapshot_id != expected_snapshot_id:
         return {"status": "SNAPSHOT_MISMATCH", "expected_snapshot_id": expected_snapshot_id,
                 "returned_snapshot_id": snapshot_id}
     if any(not isinstance(row, dict) for row in rows):
         return {"status": "SCHEMA_ERROR", "reason": "results contains a non-object row"}
+    has_more = pagination.get("has_more")
+    if not isinstance(has_more, bool):
+        return {"status": "SCHEMA_ERROR", "reason": "pagination.has_more must be a boolean"}
+    returned = pagination.get("returned", len(rows))
+    if isinstance(returned, bool) or not isinstance(returned, int) or returned != len(rows):
+        return {"status": "SCHEMA_ERROR", "reason": "pagination.returned does not match results length"}
+    total_matches = pagination.get("total_matches")
+    if total_matches is not None and (
+        isinstance(total_matches, bool) or not isinstance(total_matches, int) or total_matches < 0
+    ):
+        return {"status": "SCHEMA_ERROR", "reason": "pagination.total_matches must be a non-negative integer"}
+    stale_raw = payload.get("stale")
+    stale = stale_raw if isinstance(stale_raw, bool) else None
     return {
         "status": "PASS",
         "rows": rows,
         "snapshot_id": snapshot_id,
-        "has_more": bool(pagination.get("has_more")),
-        "total_matches": pagination.get("total_matches"),
-        "returned": pagination.get("returned", len(rows)),
+        "has_more": has_more,
+        "total_matches": total_matches,
+        "returned": returned,
         "snapshot": snapshot if isinstance(snapshot, dict) else {},
-        "stale": bool(payload.get("stale")),
+        "stale": stale,
         "as_of": payload.get("as_of"),
         "cached_at": payload.get("cached_at"),
         "data_age_seconds": payload.get("data_age_seconds"),
@@ -161,9 +200,17 @@ def run(
         raise ValueError("max_rows must be between 1 and 500")
     if not 1 <= int(page_size) <= MAX_PAGE_SIZE:
         raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
-    symbols, isins = _normalise_watchlist(watchlist_records)
+    symbols, isins, symbol_to_isin, isin_to_symbol, watchlist_conflicts = _normalise_watchlist(watchlist_records)
     if not symbols and not isins:
         raise ValueError("watchlist_records must contain at least one symbol or ISIN")
+    if watchlist_conflicts:
+        return {
+            "status": "REVIEW_WATCHLIST_IDENTITY_CONFLICTS",
+            "provider": "DalalOS",
+            "identity_conflicts": watchlist_conflicts,
+            "pages_requested": 0,
+            "production_changes": False,
+        }
 
     api_key = os.getenv("DALAL_API_KEY", "").strip()
     if not api_key:
@@ -220,16 +267,70 @@ def run(
     by_symbol: dict[str, dict] = {}
     by_isin: dict[str, dict] = {}
     conflicts: list[dict] = []
-    for row in rows:
+    identity_unverified: list[dict] = []
+    provider_symbol_isin: dict[str, str] = {}
+    for row_index, row in enumerate(rows):
         symbol = str(row.get("nse_symbol") or "").strip().upper()
         isin = str(row.get("isin") or "").strip().upper()
-        if symbol and symbol in symbols:
-            prior = by_symbol.get(symbol)
-            if prior and prior.get("isin") and isin and prior["isin"] != isin:
-                conflicts.append({"symbol": symbol, "isins": sorted({prior["isin"], isin})})
+        row_conflict = False
+
+        if symbol and isin:
+            prior_isin = provider_symbol_isin.get(symbol)
+            if prior_isin and prior_isin != isin:
+                conflicts.append({
+                    "source": "provider",
+                    "type": "SYMBOL_HAS_MULTIPLE_ISINS",
+                    "symbol": symbol,
+                    "isins": sorted({prior_isin, isin}),
+                    "row_index": row_index,
+                })
+                row_conflict = True
             else:
-                by_symbol[symbol] = row
-        if isin and isin in isins:
+                provider_symbol_isin[symbol] = isin
+
+        if symbol in symbols:
+            expected_isin = symbol_to_isin.get(symbol)
+            if expected_isin and not isin:
+                identity_unverified.append({
+                    "symbol": symbol,
+                    "expected_isin": expected_isin,
+                    "reason": "provider row omitted ISIN; symbol cannot be cross-checked",
+                })
+                row_conflict = True
+            elif expected_isin and isin != expected_isin:
+                conflicts.append({
+                    "source": "provider",
+                    "type": "WATCHLIST_SYMBOL_ISIN_MISMATCH",
+                    "symbol": symbol,
+                    "expected_isin": expected_isin,
+                    "returned_isin": isin,
+                })
+                row_conflict = True
+
+        if isin in isins:
+            expected_symbol = isin_to_symbol.get(isin)
+            if expected_symbol and not symbol:
+                identity_unverified.append({
+                    "isin": isin,
+                    "expected_symbol": expected_symbol,
+                    "reason": "provider row omitted NSE symbol; ISIN cannot be cross-checked",
+                })
+                row_conflict = True
+            elif expected_symbol and symbol != expected_symbol:
+                conflicts.append({
+                    "source": "provider",
+                    "type": "WATCHLIST_ISIN_SYMBOL_MISMATCH",
+                    "isin": isin,
+                    "expected_symbol": expected_symbol,
+                    "returned_symbol": symbol,
+                })
+                row_conflict = True
+
+        if row_conflict:
+            continue
+        if symbol in symbols:
+            by_symbol[symbol] = row
+        if isin in isins:
             by_isin[isin] = row
 
     matched: dict[str, dict] = {}
@@ -243,7 +344,11 @@ def run(
     missing_symbols = sorted(symbols - matched_symbols)
     missing_isins = sorted(isins - matched_isins)
     return {
-        "status": "PASS" if not conflicts else "REVIEW_CONFLICTS",
+        "status": (
+            "REVIEW_CONFLICTS" if conflicts
+            else "REVIEW_IDENTITY_INCOMPLETE" if identity_unverified
+            else "PASS"
+        ),
         "provider": "DalalOS",
         "query": query.strip(),
         "snapshot_id": snapshot_id,
@@ -256,6 +361,7 @@ def run(
         "missing_watchlist_symbols_in_sample": missing_symbols,
         "missing_watchlist_isins_in_sample": missing_isins,
         "identity_conflicts": conflicts,
+        "identity_unverified": identity_unverified,
         "matched_rows": list(matched.values()),
         "stale_or_partial_warning": "This is a capped candidate screen over DalalOS's market universe, not a complete MainWatchlist fundamentals refresh. Missing from this sample does not mean missing from DalalOS coverage.",
         "priority_request": bool(priority),
