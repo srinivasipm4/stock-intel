@@ -45,7 +45,7 @@ def _infosys_xml():
         b'<in-capmkt:Symbol contextRef="Q1">INFY</in-capmkt:Symbol>'
         b'<in-capmkt:ISIN contextRef="Q1">INE009A01021</in-capmkt:ISIN>'
         b'<in-capmkt:NameOfTheCompany contextRef="Q1">INFOSYS LIMITED</in-capmkt:NameOfTheCompany>'
-        b'<in-capmkt:LevelOfRounding contextRef="Q1">Lakhs</in-capmkt:LevelOfRounding>'
+        b'<in-capmkt:LevelOfRounding contextRef="Q1">Crores</in-capmkt:LevelOfRounding>'
         b'<in-capmkt:NatureOfReportStandaloneConsolidated contextRef="Q1">Consolidated</in-capmkt:NatureOfReportStandaloneConsolidated>'
         + rows.encode("utf-8")
         + b'<in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations '
@@ -107,6 +107,9 @@ class InfosysXbrlProbeTests(unittest.TestCase):
         self.assertEqual(report["parser_status"], "passed")
         self.assertEqual(report["issuer_and_period_status"], "passed", report)
         self.assertEqual(report["reconciliation_status"], "passed", report)
+        self.assertEqual(report["rounding_metadata_comparison"]["raw_xbrl_value"], ["Crores"])
+        self.assertEqual(report["rounding_metadata_comparison"]["nse_viewer_value"], "Lakhs")
+        self.assertEqual(report["rounding_metadata_comparison"]["status"], "mismatch")
         self.assertEqual(report["retry_count"], 0)
 
     def test_unavailable_metadata_source_is_not_retried(self):
