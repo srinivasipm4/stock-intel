@@ -1,0 +1,39 @@
+name: Isolated GDELT Direct News Source Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "gdelt_direct.py"
+      - "gdelt_live_probe.py"
+      - "tests/test_gdelt_direct.py"
+      - ".github/workflows/gdelt-direct-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  gdelt-direct-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile adapter and tests
+        run: python -m py_compile gdelt_direct.py gdelt_live_probe.py tests/test_gdelt_direct.py
+      - name: Run offline adapter tests
+        run: python -m unittest discover -s tests -p "test_gdelt_direct.py" -v
+      - name: Perform one bounded live GDELT query (no retries)
+        run: python gdelt_live_probe.py
+      - name: Upload sanitized GDELT report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdelt-live-validation
+          path: gdelt-live-validation.json
+          if-no-files-found: ignore
+          retention-days: 14
