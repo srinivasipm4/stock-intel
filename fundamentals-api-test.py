@@ -518,13 +518,13 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
     period_ends: list[str] = []
     for row in period_rows:
         period_end = _normalise_period(row.get("period_end"))
-        if period_end and re.fullmatch(r"\d{4}-\d{2}-\d{2}", period_end):
+        if _is_quarter_end_period(period_end):
             period_ends.append(period_end)
     latest = period_rows[0] if period_rows else {}
     period_values = []
     for row in period_rows:
         normalized_end = _normalise_period(row.get("period_end"))
-        if not normalized_end:
+        if not _is_quarter_end_period(normalized_end):
             continue
         period_values.append({
             "period_end": normalized_end,
@@ -1391,7 +1391,10 @@ def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dic
     other_financial_section_names = ("profit_and_loss", "balance_sheet", "cash_flows", "ratios")
     fincrux_quarterly_periods: set[str] = set()
     for section_name in quarterly_section_names:
-        fincrux_quarterly_periods.update(fincrux_period_sections.get(section_name, []))
+        fincrux_quarterly_periods.update(
+            period for period in fincrux_period_sections.get(section_name, [])
+            if _is_quarter_end_period(period)
+        )
     fincrux_other_section_periods = {
         name: sorted(set(fincrux_period_sections.get(name, [])))
         for name in other_financial_section_names
