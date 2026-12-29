@@ -157,7 +157,7 @@ def _normalise_html_named_entities(xml_bytes):
         value = html5.get(name + ";")
         if value is None:
             return match.group(0)
-        return "".join(
+        return b"".join(
             ("&#" + str(ord(character)) + ";").encode("ascii")
             for character in value
         )
