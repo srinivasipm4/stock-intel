@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      NEWS_DATA_API_KEY: ${{ secrets.NEWS_DATA_API_KEY }}
+      NEWS_DATA_API_KEY: ${{ secrets.NEWSDATA_API_KEY || secrets.NEWS_DATA_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
