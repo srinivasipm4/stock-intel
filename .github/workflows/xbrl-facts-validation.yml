@@ -1,0 +1,26 @@
+name: Isolated XBRL Facts Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "financial_facts.py"
+      - "tests/test_financial_facts.py"
+      - ".github/workflows/xbrl-facts-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  xbrl-facts-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile XBRL parser and tests
+        run: python -m py_compile financial_facts.py tests/test_financial_facts.py
+      - name: Run XBRL fact regression tests
+        run: python -m unittest discover -s tests -p "test_financial_facts.py" -v
