@@ -45,11 +45,23 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+          import sqlite3
           import requests
           from rss_cache import fetch_feed, cache_stats
 
           db = Path(".cache/stock-intel/rss.sqlite3")
           db.parent.mkdir(parents=True, exist_ok=True)
+          pre_stats = cache_stats(db)
+          connection = sqlite3.connect(str(db))
+          try:
+              cached_row = connection.execute(
+                  "SELECT etag, last_modified, length(body) FROM feed_cache"
+              ).fetchone()
+          finally:
+              connection.close()
+          print("pre_cache_feeds=", pre_stats["feeds"])
+          print("pre_cache_metadata_present=", bool(cached_row and (cached_row[0] or cached_row[1])))
+          print("pre_cache_body_bytes=", cached_row[2] if cached_row else 0)
           session = requests.Session()
           url = "https://www.rbi.org.in/pressreleases_rss.xml"
           first = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
@@ -57,7 +69,6 @@ jobs:
           second = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
           second.raise_for_status()
           stats = cache_stats(db)
-          print("cache_restore_key=", "${{ steps.rss-cache.outputs.cache-matched-key }}")
           print("first_status=", first.status_code)
           print("first_from_cache=", bool(getattr(first, "from_cache", False)))
           print("first_not_modified=", bool(getattr(first, "not_modified", False)))
