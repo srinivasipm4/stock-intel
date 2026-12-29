@@ -22,7 +22,7 @@ EXPECTED_METADATA = {
     "nameofcompany": "RELIANCE INDUSTRIES LIMITED",
     "levelofrounding": "Crores",
     "natureofreportstandaloneconsolidated": "Consolidated",
-    "type of reporting period": "Quarterly",
+    "typeofreportingperiod": "Quarterly",
     "reportingquarter": "Second quarter",
 }
 MAX_INSTANCE_BYTES = 12 * 1024 * 1024
