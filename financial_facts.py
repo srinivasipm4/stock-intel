@@ -7,8 +7,6 @@ period, unit, basis, taxonomy concept and reconciliation checks pass.
 from __future__ import annotations
 
 import re
-from html.entities import html5
-from html.parser import HTMLParser
 from io import BytesIO
 import xml.etree.ElementTree as ET
 from datetime import date
@@ -17,7 +15,7 @@ from pathlib import Path
 
 
 def _local_name(tag):
-    return str(tag).split("}")[-1].split(":")[-1].lower()
+    return str(tag).split("}")[-1].lower()
 
 
 def _namespace(tag):
@@ -145,131 +143,14 @@ def _unit_details(unit_node):
     }
 
 
-def _normalise_html_named_entities(xml_bytes):
-    """Convert HTML5 named entities to XML numeric references, preserving XML's five built-ins."""
-    if isinstance(xml_bytes, str):
-        xml_bytes = xml_bytes.encode("utf-8")
-    xml_builtins = {"amp", "lt", "gt", "quot", "apos"}
-
-    def replace_entity(match):
-        name = match.group(1).decode("ascii")
-        if name in xml_builtins:
-            return match.group(0)
-        value = html5.get(name + ";")
-        if value is None:
-            # Preserve unknown HTML text entities as literal text.
-            return b"&amp;" + name.encode("ascii") + b";"
-        return b"".join(
-            ("&#" + str(ord(character)) + ";").encode("ascii")
-            for character in value
-        )
-
-    xml_bytes = re.sub(rb"&([A-Za-z][A-Za-z0-9]+);", replace_entity, xml_bytes)
-    # NSE's published iXBRL HTML includes a malformed legacy style attribute
-    # such as <th background-color:lightgray;>; normalise it to valid XHTML.
-    xml_bytes = re.sub(
-        rb"<(th|td)\s+background-color:([^;>]+);>",
-        rb'<\1 style="background-color:\2;">',
-        xml_bytes,
-        flags=re.IGNORECASE,
-    )
-    # NSE iXBRL HTML contains bare ampersands in ordinary text (for example,
-    # "RF & Microwave Products"). Escape only ampersands that are not already
-    # XML numeric/predefined references.
-    return re.sub(
-        rb"&(?!#(?:[0-9]+|[xX][0-9A-Fa-f]+);|amp;|lt;|gt;|quot;|apos;)",
-        b"&amp;",
-        xml_bytes,
-    )
-
-
-class _InlineHTMLTreeBuilder(HTMLParser):
-    """Small stdlib HTML-to-ElementTree adapter for malformed exchange iXBRL pages."""
-
-    _VOID_ELEMENTS = {
-        "area", "base", "br", "col", "embed", "hr", "img", "input",
-        "link", "meta", "param", "source", "track", "wbr",
-    }
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.root = ET.Element("html_document")
-        self.stack = [self.root]
-        self.namespace_map = {}
-
-    def _append(self, element):
-        self.stack[-1].append(element)
-
-    def handle_starttag(self, tag, attrs):
-        tag = tag.lower()
-        attributes = {
-            str(key).lower(): (value or "")
-            for key, value in attrs
-            if key
-        }
-        for key, value in attributes.items():
-            if key.startswith("xmlns:") and value:
-                self.namespace_map[key.split(":", 1)[1]] = value
-
-        # HTML implicitly closes a cell/row before opening the next one.
-        if tag in {"td", "th"} and self.stack[-1].tag in {"td", "th"}:
-            self.stack.pop()
-        if tag == "tr" and self.stack[-1].tag == "tr":
-            self.stack.pop()
-
-        element = ET.Element(tag, attributes)
-        self._append(element)
-        if tag not in self._VOID_ELEMENTS:
-            self.stack.append(element)
-
-    def handle_startendtag(self, tag, attrs):
-        tag = tag.lower()
-        attributes = {
-            str(key).lower(): (value or "")
-            for key, value in attrs
-            if key
-        }
-        self._append(ET.Element(tag, attributes))
-
-    def handle_endtag(self, tag):
-        tag = tag.lower()
-        for index in range(len(self.stack) - 1, 0, -1):
-            if self.stack[index].tag == tag:
-                del self.stack[index:]
-                return
-
-    def handle_data(self, data):
-        if not data:
-            return
-        current = self.stack[-1]
-        if len(current):
-            child = current[-1]
-            child.tail = (child.tail or "") + data
-        else:
-            current.text = (current.text or "") + data
-
-
-def _parse_xbrl_document(xml_bytes):
-    """Parse strict XBRL XML first, then recover malformed Inline XBRL HTML."""
-    namespace_map = {}
-    try:
-        for _event, namespace in ET.iterparse(
-            BytesIO(xml_bytes), events=("start-ns",)
-        ):
-            prefix, uri = namespace
-            namespace_map[prefix or ""] = uri
-        return ET.fromstring(xml_bytes), namespace_map
-    except ET.ParseError:
-        parser = _InlineHTMLTreeBuilder()
-        parser.feed(xml_bytes.decode("utf-8", errors="replace"))
-        parser.close()
-        return parser.root, parser.namespace_map
-
-
 def extract_xbrl_facts(xml_bytes):
     """Return numeric XBRL facts with QName, entity, context, dimensions and units."""
-    xml_bytes = _normalise_html_named_entities(xml_bytes)
-    root, namespace_map = _parse_xbrl_document(xml_bytes)
+    namespace_map = {}
+    for _event, namespace in ET.iterparse(BytesIO(xml_bytes), events=("start-ns",)):
+        prefix, uri = namespace
+        namespace_map[prefix or ""] = uri
+
+    root = ET.fromstring(xml_bytes)
     contexts = {}
     entity_ids = set()
     entity_records = []
