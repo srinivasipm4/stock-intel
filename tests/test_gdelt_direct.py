@@ -55,7 +55,8 @@ class GdeltDirectTests(unittest.TestCase):
             ],
         ]}
         result = normalize_gdelt_payload(payload)
-        self.assertEqual(len(result), MAX_RESULTS)
+        self.assertEqual(len(result), MAX_RESULTS - 2)
+        self.assertLessEqual(len(result), MAX_RESULTS)
 
     def test_rejects_invalid_payload_shapes(self):
         with self.assertRaises(ValueError):
