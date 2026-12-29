@@ -437,7 +437,7 @@ GOVERNMENT_RSS_FEEDS = {
     "RBI Speeches": "https://www.rbi.org.in/speeches_rss.xml",
     "RBI Tenders": "https://www.rbi.org.in/tenders_rss.xml",
     "RBI Publications": "https://www.rbi.org.in/Publication_rss.xml",
-    "PIB All-India Press Releases": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1",
+    "PIB All-India Press Releases": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3",
 }
 
 GOVERNMENT_SECTOR_KEYWORDS = {
