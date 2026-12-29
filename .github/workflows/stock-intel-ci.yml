@@ -20,3 +20,20 @@ jobs:
         run: python -m py_compile stock-intel.py
       - name: Run rotation tests
         run: python -m unittest discover -s tests -v
+
+  finstack-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install only permitted Finstack adapters
+        run: python -m pip install --disable-pip-version-check "finstack==0.8.0" wbgapi feedparser gdeltdoc
+      - name: Compile route validator
+        run: python -m py_compile finstack_route_validation.py
+      - name: Validate source policy and dry-run routes (no network fetches)
+        env:
+          FINSTACK_POLICY: permitted
+        run: python finstack_route_validation.py
