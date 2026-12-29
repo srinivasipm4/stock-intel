@@ -156,13 +156,22 @@ def _normalise_html_named_entities(xml_bytes):
             return match.group(0)
         value = html5.get(name + ";")
         if value is None:
-            return match.group(0)
+            # Preserve unknown HTML text entities as literal text.
+            return b"&amp;" + name.encode("ascii") + b";"
         return b"".join(
             ("&#" + str(ord(character)) + ";").encode("ascii")
             for character in value
         )
 
-    return re.sub(rb"&([A-Za-z][A-Za-z0-9]+);", replace_entity, xml_bytes)
+    xml_bytes = re.sub(rb"&([A-Za-z][A-Za-z0-9]+);", replace_entity, xml_bytes)
+    # NSE iXBRL HTML contains bare ampersands in ordinary text (for example,
+    # "RF & Microwave Products"). Escape only ampersands that are not already
+    # XML numeric/predefined references.
+    return re.sub(
+        rb"&(?!#(?:[0-9]+|[xX][0-9A-Fa-f]+);|amp;|lt;|gt;|quot;|apos;)",
+        b"&amp;",
+        xml_bytes,
+    )
 
 
 def extract_xbrl_facts(xml_bytes):
