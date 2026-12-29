@@ -237,7 +237,7 @@ class FinancialFactsTests(unittest.TestCase):
         metadata = {
             "symbol": "RELIANCE",
             "isin": "INE002A01018",
-            "nameofcompany": "RELIANCE INDUSTRIES LIMITED",
+            "nameofthecompany": "RELIANCE INDUSTRIES LIMITED",
             "levelofrounding": "Crores",
             "natureofreportstandaloneconsolidated": "Consolidated",
         }
