@@ -19,7 +19,7 @@ EXPECTED_ENTITY_SCHEME = "http://www.sebi.gov.in/in-capmkt/ScripCode"
 EXPECTED_METADATA = {
     "symbol": "RELIANCE",
     "isin": "INE002A01018",
-    "nameofcompany": "RELIANCE INDUSTRIES LIMITED",
+    "nameofthecompany": "RELIANCE INDUSTRIES LIMITED",
     "levelofrounding": "Crores",
     "natureofreportstandaloneconsolidated": "Consolidated",
     "typeofreportingperiod": "Quarterly",
