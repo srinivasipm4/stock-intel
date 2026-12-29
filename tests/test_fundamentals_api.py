@@ -501,7 +501,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             "section_matrix_metric_records": {
                 "quarterly_results": [
                     {"metric": "Sales", "period": "2026-09-30", "value": 330601},
-                    {"metric": "Interest", "period": "2026-09-30", "value": 10061},
+                    {"metric": "Interest", "period": "2026-09-30", "value": 1006},
                     {"metric": "Depreciation", "period": "2026-09-30", "value": 1713},
                     {"metric": "Profit before tax", "period": "2026-09-30", "value": 38613},
                     {"metric": "Net Profit", "period": "2026-09-30", "value": 29550},
