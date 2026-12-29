@@ -1,40 +1,44 @@
-"""One-shot, read-only NSE Infosys Q1 FY27 raw XBRL validation."""
+"""One-shot, read-only Infosys XBRL validation using NSE's filing index."""
 from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
 
 import requests
 
 from financial_facts import extract_xbrl_facts, validate_xbrl_result
 
-# Derived from the official NSE iXBRL viewer record for Infosys' consolidated
-# Q1 FY27 filing. Only the same-host raw-instance archive endpoint is fetched.
-URL = (
-    "https://nsearchives.nseindia.com/corporate/xbrl/"
-    "INTEGRATED_FILING_INDAS_177385_23072026174446_WEB.xml"
-)
+LISTING_API_URL = "https://www.nseindia.in/api/integrated-filing-results"
+LISTING_PAGE_URL = "https://www.nseindia.in/companies-listing/corporate-integrated-filing"
+ARCHIVE_BASE_URL = "https://nsearchives.nseindia.com"
+EXPECTED_SYMBOL = "INFY"
+EXPECTED_COMPANY = "INFOSYS LIMITED"
 EXPECTED_ENTITY_ID = "500209"
 EXPECTED_ENTITY_SCHEME = "http://www.sebi.gov.in/in-capmkt/ScripCode"
+EXPECTED_ISIN = "INE009A01021"
+EXPECTED_PERIOD = {"startdate": "2026-04-01", "enddate": "2026-06-30"}
+EXPECTED_PERIOD_END_API = "30-Jun-2026"
+EXPECTED_SCHEMA = "in-capmkt-ent-2026-01-31.xsd"
 EXPECTED_METADATA = {
-    "symbol": "INFY",
-    "isin": "INE009A01021",
-    "nameofthecompany": "INFOSYS LIMITED",
+    "symbol": EXPECTED_SYMBOL,
+    "isin": EXPECTED_ISIN,
+    "nameofthecompany": EXPECTED_COMPANY,
     "levelofrounding": "Lakhs",
     "natureofreportstandaloneconsolidated": "Consolidated",
 }
-EXPECTED_PERIOD = {"startdate": "2026-04-01", "enddate": "2026-06-30"}
-EXPECTED_SCHEMA = "in-capmkt-ent-2026-01-31.xsd"
 MAX_INSTANCE_BYTES = 12 * 1024 * 1024
 HEADERS = {
     "User-Agent": "IndianStockIntelligence/1.0 (+read-only NSE XBRL validation)",
-    "Accept": "application/xml,text/xml,*/*",
+    "Accept": "application/json,text/html,application/xml,text/xml,*/*",
+    "Referer": LISTING_PAGE_URL,
+    "Origin": "https://www.nseindia.in",
 }
 
-# Official NSE HTML viewer reports amounts in INR lakhs. The raw XBRL unit is
-# INR, so amounts below are the same figures multiplied by 100,000.
+# NSE viewer values are INR lakhs. Expected raw facts below are rupees.
 EXPECTED_RUPEE_FACTS = {
     "revenuefromoperations": Decimal("482110000000"),
     "otherincome": Decimal("9840000000"),
@@ -52,6 +56,89 @@ EXPECTED_EPS = Decimal("19.19")
 def _period_matches(fact: dict, period: dict) -> bool:
     actual = fact.get("period") or {}
     return all(actual.get(key) == value for key, value in period.items())
+
+
+def _normalise_api_date(value) -> str:
+    raw = str(value or "").strip()
+    for fmt in ("%d-%b-%Y", "%d-%b-%y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
+def _is_consolidated(value) -> bool:
+    return str(value or "").strip().casefold() in {
+        "true", "yes", "y", "1", "consolidated",
+    }
+
+
+def _trusted_xbrl_url(value) -> str:
+    candidate = urljoin(ARCHIVE_BASE_URL + "/", str(value or "").strip())
+    parsed = urlparse(candidate)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "nsearchives.nseindia.com"
+        or not parsed.path.lower().endswith((".xml", ".xbrl"))
+        or parsed.username
+        or parsed.password
+    ):
+        return ""
+    return candidate
+
+
+def _resolve_xbrl_url(session) -> tuple[str, dict]:
+    """One metadata request; select one exact consolidated issuer-period entry."""
+    params = {
+        "index": "equities",
+        "type": "Integrated Filing- Financials",
+        "page": 1,
+        "size": 20,
+        "period_ended": EXPECTED_PERIOD_END_API,
+        "symbol": EXPECTED_SYMBOL,
+    }
+    response = session.get(
+        LISTING_API_URL,
+        params=params,
+        headers=HEADERS,
+        timeout=25,
+        allow_redirects=False,
+    )
+    meta = {
+        "http_status": response.status_code,
+        "request_count": 1,
+        "metadata_url": LISTING_API_URL,
+    }
+    if response.status_code != 200:
+        return "", {**meta, "status": "unavailable"}
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        return "", {**meta, "status": "invalid_json"}
+    rows = payload.get("data", []) if isinstance(payload, dict) else []
+    if not isinstance(rows, list):
+        return "", {**meta, "status": "invalid_response"}
+    matching = [
+        row for row in rows
+        if isinstance(row, dict)
+        and str(row.get("symbol") or "").strip().upper() == EXPECTED_SYMBOL
+        and _normalise_api_date(row.get("qe_Date")) == "2026-06-30"
+        and _is_consolidated(row.get("consolidated"))
+    ]
+    meta["matched_record_count"] = len(matching)
+    if len(matching) != 1:
+        return "", {**meta, "status": "not_unique"}
+    row = matching[0]
+    meta["matched_company"] = str(row.get("cmName") or "")
+    meta["matched_symbol"] = str(row.get("symbol") or "")
+    meta["matched_period_end"] = str(row.get("qe_Date") or "")
+    meta["matched_consolidated_flag"] = str(row.get("consolidated") or "")
+    meta["xbrl_field_present"] = bool(row.get("xbrl"))
+    url = _trusted_xbrl_url(row.get("xbrl"))
+    if not url:
+        return "", {**meta, "status": "untrusted_or_missing_xbrl_url"}
+    return url, {**meta, "status": "passed"}
 
 
 def _fact_value(result: dict, concept: str, period: dict, ratio_unit=False):
@@ -138,13 +225,16 @@ def _reconcile(result: dict) -> dict:
 def run_probe(session=None) -> dict:
     report = {
         "mode": "read_only_nse_infosys_raw_xbrl_validation",
-        "source_url": URL,
+        "listing_api_url": LISTING_API_URL,
+        "expected_symbol": EXPECTED_SYMBOL,
         "expected_entity_id": EXPECTED_ENTITY_ID,
         "expected_entity_scheme": EXPECTED_ENTITY_SCHEME,
         "expected_period": EXPECTED_PERIOD,
         "sheets_accessed": False,
         "telegram_accessed": False,
         "retry_count": 0,
+        "request_count": 0,
+        "metadata_status": "not_started",
         "transport_status": "not_started",
         "parser_status": "not_run",
         "issuer_and_period_status": "not_run",
@@ -152,15 +242,47 @@ def run_probe(session=None) -> dict:
     }
     active_session = session or requests.Session()
     try:
-        response = active_session.get(URL, headers=HEADERS, timeout=25)
+        xbrl_url, metadata = _resolve_xbrl_url(active_session)
+    except requests.RequestException as exc:
+        report["metadata_status"] = "unavailable"
+        report["metadata_error"] = type(exc).__name__
+        report["request_count"] = 1
+        report["blocker"] = "NSE filing index could not be reached; no retry was attempted."
+        return report
+    report["metadata"] = metadata
+    report["request_count"] = 1
+    report["metadata_status"] = metadata.get("status", "unavailable")
+    if not xbrl_url:
+        report["transport_status"] = "not_run"
+        report["blocker"] = "No unique, verified consolidated NSE XBRL link was returned; no URL was guessed."
+        return report
+    report["source_url"] = xbrl_url
+
+    try:
+        response = active_session.get(
+            xbrl_url,
+            headers={**HEADERS, "Accept": "application/xml,text/xml,*/*"},
+            timeout=25,
+            allow_redirects=False,
+        )
     except requests.RequestException as exc:
         report["transport_status"] = "unavailable"
         report["transport_error"] = type(exc).__name__
-        report["blocker"] = "NSE XML endpoint could not be reached; no retry was attempted."
+        report["request_count"] = 2
+        report["blocker"] = "NSE XBRL file could not be reached; no retry was attempted."
         return report
 
+    report["request_count"] = 2
     report["http_status"] = response.status_code
     report["download_bytes"] = len(response.content)
+    if response.status_code in {301, 302, 303, 307, 308}:
+        redirect_url = _trusted_xbrl_url(response.headers.get("Location"))
+        report["transport_status"] = "redirect_blocked"
+        report["blocker"] = (
+            "NSE archive redirected the XBRL link; redirects are not followed automatically."
+            if redirect_url else "NSE archive redirect target was not trusted; request stopped."
+        )
+        return report
     if response.status_code != 200:
         report["transport_status"] = "unavailable"
         report["blocker"] = "NSE XML endpoint did not return HTTP 200; no retry was attempted."
@@ -220,6 +342,7 @@ if __name__ == "__main__":
     output = Path("infosys-xbrl-live-validation.json")
     output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2))
+    print("INFOSYS_METADATA=" + result["metadata_status"].upper())
     print("INFOSYS_TRANSPORT=" + result["transport_status"].upper())
     print("INFOSYS_PARSER=" + result["parser_status"].upper())
     print("INFOSYS_ISSUER_PERIOD=" + result["issuer_and_period_status"].upper())
