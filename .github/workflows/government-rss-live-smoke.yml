@@ -1,0 +1,98 @@
+name: Government RSS Live Source Smoke Test
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/government-rss-live-smoke.yml"
+      - "stock-intel.py"
+      - "rss_cache.py"
+      - "tests/test_government_rss.py"
+
+permissions:
+  contents: read
+
+jobs:
+  public-feed-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install read-only HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Check official public feeds once each (no retries, no Sheets)
+        run: |
+          python - <<'PY'
+          import json
+          import xml.etree.ElementTree as ET
+          from datetime import datetime, timezone
+          import requests
+
+          feeds = {
+              "SEBI": {
+                  "SEBI Press Releases, Circulars and Orders": "https://www.sebi.gov.in/sebirss.xml",
+              },
+              "RBI": {
+                  "RBI Press Releases": "https://www.rbi.org.in/pressreleases_rss.xml",
+                  "RBI Notifications": "https://www.rbi.org.in/notifications_rss.xml",
+                  "RBI Speeches": "https://www.rbi.org.in/speeches_rss.xml",
+                  "RBI Tenders": "https://www.rbi.org.in/tenders_rss.xml",
+                  "RBI Publications": "https://www.rbi.org.in/Publication_rss.xml",
+              },
+              "PIB": {
+                  "PIB All-India Press Releases": "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1",
+              },
+          }
+          report = {
+              "started_at": datetime.now(timezone.utc).isoformat(),
+              "mode": "read_only_public_feed_smoke",
+              "retries": 0,
+              "sheets_accessed": False,
+              "telegram_accessed": False,
+              "feeds": {},
+          }
+          session = requests.Session()
+          headers = {"User-Agent": "IndianStockIntelligence/1.0 (+read-only public RSS validation)"}
+          for group, entries in feeds.items():
+              for name, url in entries.items():
+                  record = {"group": group, "url": url, "status": "failed", "items": 0}
+                  try:
+                      response = session.get(url, headers=headers, timeout=20)
+                      record["http_status"] = response.status_code
+                      if response.status_code != 200:
+                          record["error"] = "non-200 response; no retry performed"
+                      else:
+                          root = ET.fromstring(response.content)
+                          count = sum(1 for node in root.iter() if node.tag.rsplit("}", 1)[-1].lower() in {"item", "entry"})
+                          record["status"] = "success"
+                          record["items"] = count
+                          record["content_type"] = response.headers.get("Content-Type", "")
+                  except Exception as exc:
+                      record["error"] = type(exc).__name__ + ": " + str(exc)[:240]
+                  report["feeds"][name] = record
+                  print(name + ": " + record["status"] + " items=" + str(record["items"]) + ((" error=" + record["error"]) if "error" in record else ""))
+
+          report["finished_at"] = datetime.now(timezone.utc).isoformat()
+          report["successful_groups"] = sorted({
+              item["group"] for item in report["feeds"].values()
+              if item["status"] == "success" and item["items"] > 0
+          })
+          with open("government-rss-live-smoke.json", "w", encoding="utf-8") as handle:
+              json.dump(report, handle, indent=2)
+          missing = sorted({"SEBI", "RBI", "PIB"} - set(report["successful_groups"]))
+          if missing:
+              print("LIVE_SOURCE_SMOKE=FAIL; missing successful feed groups: " + ", ".join(missing))
+              raise SystemExit(1)
+          print("LIVE_SOURCE_SMOKE=PASS")
+          PY
+      - name: Upload sanitized live feed report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: government-rss-live-smoke
+          path: government-rss-live-smoke.json
+          if-no-files-found: ignore
+          retention-days: 14
