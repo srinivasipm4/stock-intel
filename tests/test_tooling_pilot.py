@@ -1,6 +1,15 @@
 import importlib.util
 import unittest
 from datetime import date
+
+# The standard production CI intentionally does not install experimental
+# libraries. Dedicated tooling-pilot CI installs the extras and runs this
+# module; keep normal CI isolated from those optional dependencies.
+for _module in ("pandas", "pydantic", "rapidfuzz", "spacy"):
+    if importlib.util.find_spec(_module) is None:
+        raise unittest.SkipTest(
+            f"Experimental tooling dependency {_module!r} is not installed"
+        )
 from decimal import Decimal
 
 from pydantic import ValidationError
