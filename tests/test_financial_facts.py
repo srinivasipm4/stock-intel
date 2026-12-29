@@ -208,6 +208,11 @@ class FinancialFactsTests(unittest.TestCase):
           <in-capmkt:ProfitLossForPeriod contextRef="OneD" decimals="-7" unitRef="INR">295500000000</in-capmkt:ProfitLossForPeriod>
           <in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations contextRef="OneD" decimals="INF" unitRef="INRPerShare">18.88</in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations>
           <in-capmkt:RevenueFromOperations contextRef="FourD" decimals="-7" unitRef="INR">6447110000000</in-capmkt:RevenueFromOperations>
+          <in-capmkt:OtherIncome contextRef="FourD" decimals="-7" unitRef="INR">123430000000</in-capmkt:OtherIncome>
+          <in-capmkt:Income contextRef="FourD" decimals="-7" unitRef="INR">6570540000000</in-capmkt:Income>
+          <in-capmkt:Expenses contextRef="FourD" decimals="-7" unitRef="INR">5878110000000</in-capmkt:Expenses>
+          <in-capmkt:ProfitBeforeTax contextRef="FourD" decimals="-7" unitRef="INR">692430000000</in-capmkt:ProfitBeforeTax>
+          <in-capmkt:TaxExpense contextRef="FourD" decimals="-7" unitRef="INR">169920000000</in-capmkt:TaxExpense>
           <in-capmkt:ProfitLossForPeriod contextRef="FourD" decimals="-7" unitRef="INR">527460000000</in-capmkt:ProfitLossForPeriod>
           <in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations contextRef="FourD" decimals="INF" unitRef="INRPerShare">34.36</in-capmkt:BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations>
           <in-capmkt:CashFlowsFromUsedInOperatingActivities contextRef="FourD" decimals="-7" unitRef="INR">930550000000</in-capmkt:CashFlowsFromUsedInOperatingActivities>
@@ -226,7 +231,7 @@ class FinancialFactsTests(unittest.TestCase):
         </xbrli:xbrl>"""
         result = extract_xbrl_facts(xml)
         self.assertEqual(result["entity_ids"], ["500325"])
-        self.assertEqual(len(result["facts"]), 23)
+        self.assertEqual(len(result["facts"]), 28)
         self.assertEqual(result["text_facts"][0]["concept"], "scripcode")
         self.assertEqual(result["text_facts"][0]["value"], "500325")
         self.assertEqual(result["schema_refs"], ["in-capmkt-ent-2026-01-31.xsd"])
