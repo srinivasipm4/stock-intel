@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ALLOWED_SOURCE_KEYS = {"wbgapi", "feedparser", "gdeltdoc"}
+ALLOWED_SOURCE_KEYS = {"builtin:worldbank", "wbgapi", "feedparser", "gdeltdoc"}
 REPORT_PATH = Path("finstack-validation.json")
 
 
@@ -82,7 +82,7 @@ def main() -> int:
             # reviewed public sources as ready under policy='permitted'.
             macro_route = fs.route("macro", "wb:NY.GDP.MKTP.CD/IND")
             report["checks"]["macro_route"] = route_summary(
-                macro_route, {"wbgapi"}
+                macro_route, {"builtin:worldbank", "wbgapi"}
             )
             news_route = fs.route("news", query="Reserve Bank of India", country="IN", period="7d", n=20)
             report["checks"]["news_route"] = route_summary(
