@@ -530,7 +530,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         )
         self.assertEqual(
             rows[("borrowings", "2026-09-30")]["status"],
-            "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
+            "DEFINITION_REVIEW_WITH_NUMERIC_MATCH",
         )
         self.assertTrue(any(
             row["metric"] == "expenses" and row["status"] == "NOT_COMPARABLE_DEFINITION"
