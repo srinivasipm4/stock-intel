@@ -312,6 +312,14 @@ def run_probe(session=None) -> dict:
     report["context_count"] = len(facts.get("contexts", {}))
     report["numeric_fact_count"] = len(facts.get("facts", []))
     report["text_metadata_count"] = len(facts.get("text_facts", []))
+    report["selected_text_metadata"] = {
+        concept: sorted({
+            str(item.get("value") or "").strip()
+            for item in facts.get("text_facts", [])
+            if str(item.get("concept") or "").casefold() == concept
+        })
+        for concept in sorted(EXPECTED_METADATA)
+    }
     report["schema_refs"] = facts.get("schema_refs", [])
     report["unit_details"] = facts.get("units", {})
     report["dimensioned_fact_count"] = sum(
