@@ -1,6 +1,11 @@
 name: Isolated DalalOS and Fincrux Fundamentals Test
 
 on:
+  push:
+    branches:
+      - feature/fundamentals-api-validation
+    paths:
+      - ".github/workflows/run-one-shot-fundamentals-validation.trigger"
   workflow_dispatch:
     inputs:
       symbol:
@@ -26,29 +31,32 @@ concurrency:
 
 jobs:
   validate:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'RUN ONE-SHOT FUNDAMENTALS VALIDATION'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Checkout
+      - name: Checkout isolated feature branch
         uses: actions/checkout@v4
+        with:
+          ref: feature/fundamentals-api-validation
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install test dependency
-        run: python -m pip install --upgrade requests
+      - name: Install repository test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
 
-      - name: Run isolated mocked tests
+      - name: Run isolated fundamentals regression tests
         run: python -m unittest discover -s tests -p "test_fundamentals_api.py" -v
 
       - name: Run one-shot provider validation
         env:
           DALAL_API_KEY: ${{ secrets.DALAL_API_KEY }}
           FINCRUX_API_KEY: ${{ secrets.FINCRUX_API_KEY }}
-          TEST_SYMBOL: ${{ inputs.symbol }}
-          TEST_STATEMENT_BASIS: ${{ inputs.statement_basis }}
+          TEST_SYMBOL: ${{ github.event.inputs.symbol || 'ADANIPORTS' }}
+          TEST_STATEMENT_BASIS: ${{ github.event.inputs.statement_basis || 'consolidated' }}
           REPORT_PATH: fundamentals-api-report.json
         run: python fundamentals-api-test.py
 
