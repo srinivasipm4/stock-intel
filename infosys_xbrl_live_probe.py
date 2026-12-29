@@ -28,7 +28,7 @@ EXPECTED_METADATA = {
     "symbol": EXPECTED_SYMBOL,
     "isin": EXPECTED_ISIN,
     "nameofthecompany": EXPECTED_COMPANY,
-    "levelofrounding": "Lakhs",
+    "levelofrounding": "Crores",
     "natureofreportstandaloneconsolidated": "Consolidated",
 }
 MAX_INSTANCE_BYTES = 12 * 1024 * 1024
@@ -319,6 +319,17 @@ def run_probe(session=None) -> dict:
             if str(item.get("concept") or "").casefold() == concept
         })
         for concept in sorted(EXPECTED_METADATA)
+    }
+    raw_rounding = report["selected_text_metadata"].get("levelofrounding", [])
+    report["rounding_metadata_comparison"] = {
+        "raw_xbrl_value": raw_rounding,
+        "nse_viewer_value": "Lakhs",
+        "status": (
+            "match" if raw_rounding == ["Lakhs"]
+            else "mismatch" if raw_rounding
+            else "missing"
+        ),
+        "note": "Raw instance metadata is kept separate from the rendered viewer label.",
     }
     report["schema_refs"] = facts.get("schema_refs", [])
     report["unit_details"] = facts.get("units", {})
