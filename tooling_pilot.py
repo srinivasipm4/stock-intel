@@ -91,7 +91,7 @@ def fuzzy_company_candidates(
     article_text: str,
     aliases_by_code: dict[str, list[str]],
     *,
-    min_score: float = 92.0,
+    min_score: float = 96.0,
     max_candidates: int = 5,
 ) -> list[dict]:
     """Return conservative fuzzy candidates only; never confirms issuer identity.
