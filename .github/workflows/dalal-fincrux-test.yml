@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - feature/fundamentals-api-validation
-    paths:
-      - ".github/workflows/run-one-shot-fundamentals-validation.trigger"
   workflow_dispatch:
     inputs:
       symbol:
@@ -31,7 +29,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'RUN ONE-SHOT FUNDAMENTALS VALIDATION'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'RUN ONE-SHOT FUNDAMENTALS VALIDATION')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
