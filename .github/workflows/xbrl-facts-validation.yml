@@ -31,7 +31,7 @@ jobs:
         run: python -m unittest discover -s tests -p "test_financial_facts.py" -v
       - name: Run safe raw-instance discovery tests
         run: python -m unittest discover -s tests -p "test_xbrl_source_probe.py" -v
-      - name: Probe the user-supplied official Reliance iXBRL filing (read-only)
+      - name: Probe the official Reliance raw XBRL instance and reconcile statements (read-only)
         run: python reliance_xbrl_live_probe.py
       - name: Upload Reliance XBRL validation report
         if: always()
