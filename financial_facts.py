@@ -1,13 +1,15 @@
-"""Safe extraction and validation primitives for NSE/BSE financial filings.
+"""XBRL fact extraction, identity, period, scale and unit validation.
 
-This module does not write to Google Sheets. It extracts source facts and
-requires issuer identity and reporting-context validation before a caller can
-consider a fact eligible for Financial_Data.
+This module is deliberately read-only. It does not write financial values to
+Google Sheets. Extracted facts remain unapproved until issuer identity,
+period, unit, basis, taxonomy concept and reconciliation checks pass.
 """
 from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
@@ -15,51 +17,171 @@ def _local_name(tag):
     return str(tag).split("}")[-1].lower()
 
 
+def _namespace(tag):
+    value = str(tag)
+    if value.startswith("{") and "}" in value:
+        return value[1:].split("}", 1)[0]
+    return ""
+
+
 def _text(node):
     return re.sub(r"\s+", " ", "".join(node.itertext())).strip()
 
 
+def _attribute_by_local_name(node, name):
+    wanted = str(name).lower()
+    for key, value in node.attrib.items():
+        if _local_name(key) == wanted:
+            return value
+    return ""
+
+
+def _valid_iso_date(value):
+    try:
+        date.fromisoformat(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def classify_period(period):
+    """Classify an XBRL instant or duration without assuming an accounting basis."""
+    period = period or {}
+    if period.get("instant"):
+        return "INSTANT" if _valid_iso_date(period["instant"]) else "INVALID"
+    start = period.get("startdate")
+    end = period.get("enddate")
+    if not start and not end:
+        return "FOREVER"
+    if not start or not end or not _valid_iso_date(start) or not _valid_iso_date(end):
+        return "INVALID"
+    start_date = date.fromisoformat(start)
+    end_date = date.fromisoformat(end)
+    if start_date > end_date:
+        return "INVALID"
+    months = (end_date.year - start_date.year) * 12 + end_date.month - start_date.month + 1
+    if months == 3:
+        return "THREE_MONTH_DURATION"
+    if months == 6:
+        return "SIX_MONTH_DURATION"
+    if months == 9:
+        return "NINE_MONTH_DURATION"
+    if months == 12:
+        return "TWELVE_MONTH_DURATION"
+    return "OTHER_DURATION"
+
+
+def _parse_numeric_value(raw_value, scale="", sign=""):
+    """Apply Inline XBRL scale/sign when supplied; decimals is intentionally not a scale."""
+    cleaned = str(raw_value or "").strip()
+    if not cleaned:
+        return None, "empty numeric value"
+    cleaned = cleaned.replace(",", "").replace("−", "-").replace("–", "-").replace("\u00a0", "")
+    negative_parentheses = cleaned.startswith("(") and cleaned.endswith(")")
+    if negative_parentheses:
+        cleaned = cleaned[1:-1].strip()
+    try:
+        value = Decimal(cleaned)
+    except InvalidOperation:
+        return None, "not a decimal numeric fact"
+
+    scale_value = 0
+    if scale not in (None, ""):
+        try:
+            scale_value = int(scale)
+        except (TypeError, ValueError):
+            return None, "invalid Inline XBRL scale attribute"
+        if abs(scale_value) > 24:
+            return None, "scale attribute outside supported safety range"
+
+    value = value.scaleb(scale_value)
+    if negative_parentheses:
+        value = -abs(value)
+    if sign == "-":
+        value = -abs(value)
+    elif sign == "+":
+        value = abs(value)
+    elif sign:
+        return None, "unsupported Inline XBRL sign attribute"
+    return value, ""
+
+
+def _unit_details(unit_node):
+    measures = [
+        _text(child)
+        for child in unit_node.iter()
+        if _local_name(child.tag) == "measure"
+    ]
+    measures = [measure for measure in measures if measure]
+    return {
+        "measures": measures,
+        "is_divide": any(_local_name(child.tag) == "divide" for child in unit_node.iter()),
+    }
+
+
 def extract_xbrl_facts(xml_bytes):
-    """Return numeric XBRL facts with entity, period, dimensions and units."""
+    """Return numeric XBRL facts with QName, entity, context, dimensions and units."""
     root = ET.fromstring(xml_bytes)
     contexts = {}
     entity_ids = set()
+    entity_records = []
     units = {}
+    schema_refs = []
 
     for node in root.iter():
         name = _local_name(node.tag)
-        if name == "unit":
+        if name == "schemaref":
+            href = _attribute_by_local_name(node, "href")
+            if href:
+                schema_refs.append(href)
+        elif name == "unit":
             unit_id = node.attrib.get("id", "").strip()
-            measures = [_text(child) for child in node.iter()
-                        if _local_name(child.tag) == "measure"]
             if unit_id:
-                units[unit_id] = [value for value in measures if value]
+                units[unit_id] = _unit_details(node)
         elif name == "context":
             context_id = node.attrib.get("id", "").strip()
             identifier = ""
+            identifier_scheme = ""
             period = {}
             dimensions = []
             for child in node.iter():
                 child_name = _local_name(child.tag)
                 if child_name == "identifier":
                     identifier = _text(child)
+                    identifier_scheme = _attribute_by_local_name(child, "scheme")
                 elif child_name in {"startdate", "enddate", "instant"}:
                     period[child_name] = _text(child)
                 elif child_name == "explicitmember":
                     dimensions.append({
-                        "dimension": child.attrib.get("dimension", ""),
+                        "dimension": _attribute_by_local_name(child, "dimension"),
                         "member": _text(child),
+                        "member_qname": str(child.tag),
+                        "kind": "explicit",
                     })
                 elif child_name == "typedmember":
                     dimensions.append({
-                        "dimension": child.attrib.get("dimension", ""),
+                        "dimension": _attribute_by_local_name(child, "dimension"),
                         "member": _text(child),
+                        "member_qname": str(child.tag),
+                        "kind": "typed",
                     })
             if identifier:
                 entity_ids.add(identifier)
+                entity_records.append({
+                    "identifier": identifier,
+                    "scheme": identifier_scheme,
+                })
             if context_id:
                 contexts[context_id] = {
-                    "entity": identifier, "period": period,
+                    "entity": identifier,
+                    "entity_scheme": identifier_scheme,
+                    "period": period,
+                    "period_type": (
+                        "instant" if period.get("instant")
+                        else "duration" if period.get("startdate") or period.get("enddate")
+                        else "forever"
+                    ),
+                    "period_class": classify_period(period),
                     "dimensions": dimensions,
                 }
 
@@ -68,47 +190,89 @@ def extract_xbrl_facts(xml_bytes):
         context_ref = node.attrib.get("contextRef", "").strip()
         if not context_ref or list(node):
             continue
-        raw = _text(node)
-        if not raw:
-            continue
-        numeric = raw.replace(",", "")
-        if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", numeric):
-            continue
         context = contexts.get(context_ref)
         if not context:
             continue
+        if str(_attribute_by_local_name(node, "nil")).lower() in {"true", "1"}:
+            continue
+
+        raw = _text(node)
+        numeric, normalization_error = _parse_numeric_value(
+            raw,
+            scale=node.attrib.get("scale", ""),
+            sign=node.attrib.get("sign", ""),
+        )
+        if numeric is None:
+            continue
+
         unit_ref = node.attrib.get("unitRef", "").strip()
+        unit = units.get(unit_ref, {"measures": [], "is_divide": False})
         facts.append({
             "concept": _local_name(node.tag),
-            "value": numeric,
+            "concept_qname": str(node.tag),
+            "namespace": _namespace(node.tag),
+            "value": raw,
+            "normalized_value": format(numeric, "f"),
+            "normalization_error": normalization_error,
             "context_ref": context_ref,
             "entity": context["entity"],
+            "entity_scheme": context["entity_scheme"],
             "period": context["period"],
+            "period_type": context["period_type"],
+            "period_class": context["period_class"],
             "dimensions": context["dimensions"],
+            "is_dimensioned": bool(context["dimensions"]),
             "unit_ref": unit_ref,
-            "unit": units.get(unit_ref, []),
+            "unit": list(unit.get("measures", [])),
+            "unit_is_divide": bool(unit.get("is_divide", False)),
+            "scale": node.attrib.get("scale", ""),
+            "sign": node.attrib.get("sign", ""),
             "decimals": node.attrib.get("decimals", ""),
+            "precision": node.attrib.get("precision", ""),
         })
-    return {"entity_ids": sorted(entity_ids), "contexts": contexts,
-            "units": units, "facts": facts}
+
+    return {
+        "entity_ids": sorted(entity_ids),
+        "entity_records": entity_records,
+        "contexts": contexts,
+        "units": units,
+        "schema_refs": sorted(set(schema_refs)),
+        "facts": facts,
+    }
 
 
 def validate_xbrl_result(result, expected_entity_ids):
-    """Require one exact expected issuer identity and usable contextual facts."""
-    expected = {str(value).strip() for value in (expected_entity_ids or [])
-                if str(value).strip()}
+    """Require one exact expected issuer identity and valid reporting contexts."""
+    expected = {
+        str(value).strip()
+        for value in (expected_entity_ids or [])
+        if str(value).strip()
+    }
     actual = set(result.get("entity_ids", []))
     if not expected:
         return False, "No verified issuer identifier supplied."
     if len(actual) != 1:
         return False, "XBRL must identify exactly one reporting entity."
-    if not actual.issubset(expected):
+    if actual != actual.intersection(expected):
         return False, "XBRL entity identifier does not match the verified issuer."
+
     facts = result.get("facts", [])
     if not facts:
         return False, "No numeric facts with valid contexts were extracted."
-    if any(not fact.get("period") for fact in facts):
-        return False, "At least one extracted fact has no reporting period."
+    for fact in facts:
+        period = fact.get("period") or {}
+        if fact.get("period_class") == "INVALID":
+            return False, "At least one extracted fact has an invalid reporting period."
+        if fact.get("period_type") == "duration":
+            if not period.get("startdate") or not period.get("enddate"):
+                return False, "A duration fact is missing its start or end date."
+        elif fact.get("period_type") == "instant":
+            if not period.get("instant"):
+                return False, "An instant fact is missing its reporting date."
+        else:
+            return False, "A numeric financial fact has no usable instant/duration context."
+        if fact.get("normalization_error"):
+            return False, "At least one numeric fact has an invalid scale/sign/value."
     return True, "Issuer identity and fact contexts validated."
 
 
