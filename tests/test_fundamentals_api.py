@@ -475,13 +475,17 @@ class FundamentalsApiValidationTests(unittest.TestCase):
 
     def test_numeric_reconciliation_converts_declared_inr_crore_to_rupees(self):
         dalal = {
+            "currency": "INR",
             "period_values": [{
                 "period_end": "2026-09-30",
                 "income": {
                     "revenue_from_operations": 3_306_010_000_000,
-                    "total_expenses": 3_000_410_000_000,
+                    "interest_expense": 100_605_000_000,
+                    "depreciation": 17_129_600_000,
                     "pretax_income": 386_130_000_000,
+                    "pretax_income_after_associates": 386_130_000_000,
                     "net_income": 295_500_000_000,
+                    "total_expenses": 3_000_410_000_000,
                 },
                 "balance_sheet": {
                     "total_assets": 22_750_330_000_000,
@@ -497,9 +501,11 @@ class FundamentalsApiValidationTests(unittest.TestCase):
             "section_matrix_metric_records": {
                 "quarterly_results": [
                     {"metric": "Sales", "period": "2026-09-30", "value": 330601},
-                    {"metric": "Expenses", "period": "2026-09-30", "value": 273985},
+                    {"metric": "Interest", "period": "2026-09-30", "value": 10061},
+                    {"metric": "Depreciation", "period": "2026-09-30", "value": 1713},
                     {"metric": "Profit before tax", "period": "2026-09-30", "value": 38613},
                     {"metric": "Net Profit", "period": "2026-09-30", "value": 29550},
+                    {"metric": "Expenses", "period": "2026-09-30", "value": 273985},
                 ],
                 "balance_sheet": [
                     {"metric": "Total Assets", "period": "2026-09-30", "value": 2275033},
@@ -515,16 +521,14 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         }
         self.assertEqual(rows[("sales", "2026-09-30")]["status"], "NUMERIC_EQUAL")
         self.assertEqual(rows[("profit_before_tax", "2026-09-30")]["status"], "NUMERIC_EQUAL")
-        self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_EQUAL")
+        self.assertEqual(rows[("interest", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
+        self.assertEqual(rows[("depreciation", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
+        self.assertEqual(rows[("total_assets", "2026-09-30")]["status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
         self.assertEqual(rows[("borrowings", "2026-09-30")]["status"], "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE")
-        self.assertEqual(
-            rows[("expenses", "2026-09-30")]["status"],
-            "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
-        )
-        self.assertEqual(
-            rows[("net_profit", "2026-09-30")]["status"],
-            "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
-        )
+        self.assertTrue(any(
+            row["metric"] == "expenses" and row["status"] == "NOT_COMPARABLE_DEFINITION"
+            for row in result["non_comparable_metrics"]
+        ))
         self.assertTrue(any(
             row["metric"] == "total_liabilities"
             and row["status"] == "NOT_COMPARABLE_DEFINITION"
@@ -533,6 +537,59 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertTrue(any(
             row["metric"] == "cash_flows"
             and row["status"] == "NOT_AVAILABLE_IN_DALALOS_QUARTERLY_RESPONSE"
+            for row in result["non_comparable_metrics"]
+        ))
+
+    def test_live_style_cross_provider_evidence_infers_scale_without_calling_it_declared(self):
+        periods = ["2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
+        dalal_values = {
+            "revenue_from_operations": [97_045_900_000, 107_375_800_000, 108_208_000_000, 113_404_000_000],
+            "interest_expense": [9_797_200_000, 16_052_200_000, 10_871_700_000, 10_060_500_000],
+            "depreciation": [13_843_100_000, 16_146_400_000, 17_112_700_000, 17_129_600_000],
+            "pretax_income_after_associates": [36_107_200_000, 36_999_600_000, 43_073_100_000, 44_657_600_000],
+            "net_income": [30_429_300_000, 33_083_000_000, 36_495_000_000, 36_824_400_000],
+        }
+        fincrux_values = {
+            "Sales": [9705, 10738, 10821, 11340],
+            "Interest": [980, 1605, 1087, 1006],
+            "Depreciation": [1384, 1615, 1711, 1713],
+            "Profit before tax": [3611, 3700, 4307, 4466],
+            "Net Profit": [3043, 3308, 3650, 3682],
+            "Expenses": [3919, 4718, 4568, 4534],
+        }
+        dalal_period_values = []
+        for index, period in enumerate(periods):
+            dalal_period_values.append({
+                "period_end": period,
+                "income": {
+                    field: values[index]
+                    for field, values in dalal_values.items()
+                },
+                "balance_sheet": {},
+            })
+        records = []
+        for metric, values in fincrux_values.items():
+            for index, period in enumerate(periods):
+                records.append({"metric": metric, "period": period, "value": values[index]})
+        dalal = {"currency": "INR", "period_values": dalal_period_values}
+        fincrux = {
+            "unit_metadata": api_test._fincrux_unit_metadata({}, {}),
+            "section_matrix_metric_records": {
+                "quarterly_results": records,
+                "balance_sheet": [],
+            },
+        }
+        result = api_test.reconcile_financial_values(dalal, fincrux)
+        self.assertEqual(result["unit_metadata"]["status"], "INFERRED_BY_CROSS_PROVIDER")
+        self.assertEqual(result["unit_metadata"]["to_inr_multiplier"], 10_000_000)
+        self.assertEqual(result["unit_metadata"]["evidence"]["matched_metric_count"], 5)
+        self.assertEqual(result["unit_metadata"]["evidence"]["matched_period_count"], 4)
+        pbt = next(row for row in result["comparisons"] if row["metric"] == "profit_before_tax")
+        self.assertEqual(pbt["definition_status"], "MAPPED_PBT_AFTER_ASSOCIATES")
+        self.assertEqual(pbt["numeric_status"], "NUMERIC_MATCH_WITHIN_ROUNDING")
+        self.assertFalse(any(row["metric"] == "expenses" for row in result["comparisons"]))
+        self.assertTrue(any(
+            row["metric"] == "expenses"
             for row in result["non_comparable_metrics"]
         ))
 

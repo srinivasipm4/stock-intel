@@ -766,14 +766,141 @@ def _fincrux_unit_metadata(data: dict, payload: dict) -> dict:
     }
 
 
-def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict:
-    """Reconcile only exact-period, explicitly-scaled, defensibly mapped figures.
+def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -> dict:
+    """Infer a missing Fincrux scale only from repeated same-period financial anchors.
 
-    The function deliberately refuses to treat annual P&L or cash-flow values
-    as discrete quarterly flows, and does not equate total liabilities with
-    liabilities-plus-equity presentations.
+    This is deliberately evidence-gated: INR must be explicit on DalalOS, at
+    least four independent line items must agree across at least three common
+    periods, and every point must be within 0.1% after applying one candidate
+    scale. The result remains labelled as inferred, never as provider-declared.
+    """
+    if str(dalal_report.get("currency") or "").strip().upper() != "INR":
+        return {
+            "status": "UNKNOWN_OR_UNSUPPORTED",
+            "reason": "DalalOS did not explicitly identify INR; cross-provider currency inference is not permitted.",
+        }
+
+    dalal_periods = {
+        row.get("period_end"): row
+        for row in dalal_report.get("period_values", [])
+        if isinstance(row, dict) and row.get("period_end")
+    }
+    fincrux_sections = fincrux_report.get("section_matrix_metric_records") or {}
+    quarterly_records = fincrux_sections.get("quarterly_results", [])
+    anchors = {
+        "sales": ("sales", "revenue_from_operations"),
+        "interest": ("interest", "interest_expense"),
+        "depreciation": ("depreciation", "depreciation"),
+        "profit before tax": ("profit_before_tax", "pretax_income_after_associates"),
+        "net profit": ("net_profit", "net_income"),
+    }
+
+    candidates = []
+    for factor, label in (
+        (1, "INR"),
+        (1_000, "INR_THOUSAND"),
+        (100_000, "INR_LAKH"),
+        (1_000_000, "INR_MILLION"),
+        (10_000_000, "INR_CRORE"),
+        (1_000_000_000, "INR_BILLION"),
+    ):
+        matches = []
+        matched_metrics = set()
+        matched_periods = set()
+        for record in quarterly_records:
+            metric = str(record.get("metric", "")).strip().casefold()
+            if metric not in anchors:
+                continue
+            period = record.get("period")
+            dalal_row = dalal_periods.get(period)
+            if not dalal_row:
+                continue
+            metric_name, dalal_field = anchors[metric]
+            income = dalal_row.get("income")
+            if not isinstance(income, dict):
+                continue
+            dalal_value = income.get(dalal_field)
+            fincrux_value = record.get("value")
+            if (
+                isinstance(dalal_value, bool)
+                or not isinstance(dalal_value, (int, float))
+                or isinstance(fincrux_value, bool)
+                or not isinstance(fincrux_value, (int, float))
+                or dalal_value == 0
+            ):
+                continue
+            converted = fincrux_value * factor
+            relative_error = abs(converted - dalal_value) / abs(dalal_value)
+            matches.append({
+                "metric": metric_name,
+                "period": period,
+                "fincrux_value": fincrux_value,
+                "dalalos_value_in_inr": dalal_value,
+                "candidate_value_in_inr": converted,
+                "relative_difference": relative_error,
+            })
+            matched_metrics.add(metric_name)
+            matched_periods.add(period)
+        if (
+            len(matches) >= 12
+            and len(matched_metrics) >= 4
+            and len(matched_periods) >= 3
+            and max((row["relative_difference"] for row in matches), default=1) <= 0.001
+        ):
+            candidates.append({
+                "to_inr_multiplier": factor,
+                "scale_label": label,
+                "matches": matches,
+                "matched_metric_count": len(matched_metrics),
+                "matched_period_count": len(matched_periods),
+                "matched_value_count": len(matches),
+                "max_relative_difference": max(row["relative_difference"] for row in matches),
+            })
+
+    if len(candidates) != 1:
+        return {
+            "status": "UNKNOWN_OR_UNSUPPORTED",
+            "reason": (
+                "No unique scale passed the cross-provider evidence threshold."
+                if not candidates else
+                "More than one scale passed the cross-provider evidence threshold."
+            ),
+            "candidate_count": len(candidates),
+        }
+
+    candidate = candidates[0]
+    return {
+        "status": "INFERRED_BY_CROSS_PROVIDER",
+        "currency": "INR",
+        "raw_unit": None,
+        "raw_scale": None,
+        "to_inr_multiplier": candidate["to_inr_multiplier"],
+        "scale_label": candidate["scale_label"] + "_INFERRED",
+        "inference_method": "same-issuer same-period multi-metric cross-provider corroboration",
+        "evidence_threshold": {
+            "minimum_value_matches": 12,
+            "minimum_distinct_metrics": 4,
+            "minimum_distinct_periods": 3,
+            "maximum_relative_difference": 0.001,
+        },
+        "evidence": candidate,
+        "warning": "Scale is inferred from DalalOS INR values, not declared in the Fincrux API response. Retain this distinction in every downstream use.",
+    }
+
+
+def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict:
+    """Reconcile only exact-period figures with declared or strongly corroborated units.
+
+    The result distinguishes provider-declared units from cross-provider
+    inference, respects rounded display precision, and refuses unsafe metric
+    equivalence or annual/quarterly flow alignment.
     """
     unit = fincrux_report.get("unit_metadata") or {"status": "UNKNOWN_OR_UNSUPPORTED"}
+    if unit.get("status") != "RESOLVED":
+        inferred = _infer_fincrux_unit_from_dalalos(dalal_report, fincrux_report)
+        if inferred.get("status") == "INFERRED_BY_CROSS_PROVIDER":
+            unit = inferred
+
     dalal_periods = {
         row.get("period_end"): row
         for row in dalal_report.get("period_values", [])
@@ -784,128 +911,160 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
     balance_records = fincrux_sections.get("balance_sheet", [])
     results: list[dict] = []
 
-    # These mappings are limited to labels whose economic meaning is reasonably
-    # clear; every result retains its mapping caveat.
     metric_specs = {
         "sales": {
             "labels": {"sales", "revenue", "revenue from operations"},
             "dalal_section": "income", "dalal_field": "revenue_from_operations",
-            "section": "quarterly_results", "definition_status": "MAPPED_REVENUE_FROM_OPERATIONS",
+            "section": "quarterly_results",
+            "definition_status": "MAPPED_REVENUE_FROM_OPERATIONS",
         },
-        "expenses": {
-            "labels": {"expenses", "total expenses"},
-            "dalal_section": "income", "dalal_field": "total_expenses",
-            "section": "quarterly_results", "definition_status": "REVIEW_LINE_ITEM_DEFINITION",
+        "interest": {
+            "labels": {"interest"},
+            "dalal_section": "income", "dalal_field": "interest_expense",
+            "section": "quarterly_results",
+            "definition_status": "MAPPED_INTEREST_EXPENSE",
+        },
+        "depreciation": {
+            "labels": {"depreciation"},
+            "dalal_section": "income", "dalal_field": "depreciation",
+            "section": "quarterly_results",
+            "definition_status": "MAPPED_DEPRECIATION",
         },
         "profit_before_tax": {
             "labels": {"profit before tax", "profit before taxation", "pbt"},
-            "dalal_section": "income", "dalal_field": "pretax_income",
-            "section": "quarterly_results", "definition_status": "MAPPED_PBT_BEFORE_ASSOCIATES",
+            "dalal_section": "income", "dalal_field": "pretax_income_after_associates",
+            "section": "quarterly_results",
+            "definition_status": "MAPPED_PBT_AFTER_ASSOCIATES",
         },
         "net_profit": {
             "labels": {"net profit", "net profit after tax", "profit after tax"},
             "dalal_section": "income", "dalal_field": "net_income",
-            "section": "quarterly_results", "definition_status": "REVIEW_GROUP_AND_NCI_ATTRIBUTION",
+            "section": "quarterly_results",
+            "definition_status": "MAPPED_GROUP_NET_INCOME_NOT_OWNERS_ONLY",
         },
         "total_assets": {
             "labels": {"total assets"},
             "dalal_section": "balance_sheet", "dalal_field": "total_assets",
-            "section": "balance_sheet", "definition_status": "MAPPED_TOTAL_ASSETS",
+            "section": "balance_sheet",
+            "definition_status": "MAPPED_POINT_IN_TIME_TOTAL_ASSETS",
         },
         "borrowings": {
             "labels": {"borrowings", "total borrowings"},
             "dalal_section": "balance_sheet", "dalal_field": "total_debt",
             "section": "balance_sheet",
-            "definition_status": "REVIEW_CURRENT_AND_NONCURRENT_BORROWINGS",
+            "definition_status": "REVIEW_BORROWINGS_VS_TOTAL_DEBT",
         },
     }
-    for metric_name, spec in metric_specs.items():
-        records = quarterly_records if spec["section"] == "quarterly_results" else balance_records
-        candidates = [
-            row for row in records
-            if str(row.get("metric", "")).strip().casefold() in spec["labels"]
-        ]
-        if not candidates:
-            results.append({
-                "metric": metric_name,
-                "status": "METRIC_NOT_FOUND",
-                "fincrux_section": spec["section"],
-            })
-            continue
-        for row in candidates:
-            period = row.get("period")
-            dalal = dalal_periods.get(period)
-            if not dalal:
-                results.append({
-                    "metric": metric_name, "period": period,
-                    "fincrux_value": row.get("value"), "status": "NO_COMMON_PERIOD",
-                    "fincrux_section": spec["section"],
-                })
-                continue
-            dalal_block = dalal.get(spec["dalal_section"])
-            dalal_block = dalal_block if isinstance(dalal_block, dict) else {}
-            dalal_value = dalal_block.get(spec["dalal_field"])
-            if isinstance(dalal_value, bool) or not isinstance(dalal_value, (int, float)):
-                results.append({
-                    "metric": metric_name, "period": period,
-                    "fincrux_value": row.get("value"), "dalalos_value": dalal_value,
-                    "status": "DALALOS_VALUE_UNAVAILABLE",
-                    "fincrux_section": spec["section"],
-                })
-                continue
-            if unit.get("status") != "RESOLVED":
-                results.append({
-                    "metric": metric_name, "period": period,
-                    "fincrux_value": row.get("value"), "dalalos_value": dalal_value,
-                    "status": "NOT_COMPARABLE_UNIT_UNKNOWN",
-                    "unit_metadata": unit,
-                    "fincrux_section": spec["section"],
-                })
-                continue
-            fincrux_inr = row["value"] * unit["to_inr_multiplier"]
-            difference = fincrux_inr - dalal_value
-            percent_difference = (
-                (difference / dalal_value) * 100 if dalal_value != 0
-                else None
-            )
-            status = "NUMERIC_EQUAL" if difference == 0 else "NUMERIC_DIFFERENCE_REVIEW"
-            if spec["definition_status"] != "MAPPED_REVENUE_FROM_OPERATIONS" and spec["definition_status"] != "MAPPED_PBT_BEFORE_ASSOCIATES" and spec["definition_status"] != "MAPPED_TOTAL_ASSETS":
-                status = "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE"
-            results.append({
-                "metric": metric_name,
-                "period": period,
-                "fincrux_value_raw": row.get("value"),
-                "fincrux_raw_unit": unit,
-                "fincrux_value_in_inr": fincrux_inr,
-                "dalalos_value_in_inr": dalal_value,
-                "difference_in_inr": difference,
-                "percent_difference_vs_dalalos": percent_difference,
-                "status": status,
-                "definition_status": spec["definition_status"],
-                "fincrux_section": spec["section"],
-            })
 
-    # Do not manufacture comparisons for lines whose definitions/cadence are
-    # not equivalent to the available DalalOS quarterly endpoint.
+    if unit.get("status") not in {"RESOLVED", "INFERRED_BY_CROSS_PROVIDER"}:
+        for metric_name in metric_specs:
+            results.append({
+                "metric": metric_name,
+                "status": "NOT_COMPARABLE_UNIT_UNKNOWN",
+                "unit_metadata": unit,
+            })
+    else:
+        for metric_name, spec in metric_specs.items():
+            records = quarterly_records if spec["section"] == "quarterly_results" else balance_records
+            candidates = [
+                row for row in records
+                if str(row.get("metric", "")).strip().casefold() in spec["labels"]
+                and row.get("period") in dalal_periods
+            ]
+            if not candidates:
+                results.append({
+                    "metric": metric_name,
+                    "status": "NO_COMMON_PERIOD_OR_METRIC_NOT_FOUND",
+                    "fincrux_section": spec["section"],
+                })
+                continue
+            for row in candidates:
+                period = row.get("period")
+                dalal = dalal_periods.get(period) or {}
+                dalal_block = dalal.get(spec["dalal_section"])
+                dalal_block = dalal_block if isinstance(dalal_block, dict) else {}
+                dalal_value = dalal_block.get(spec["dalal_field"])
+                if isinstance(dalal_value, bool) or not isinstance(dalal_value, (int, float)):
+                    results.append({
+                        "metric": metric_name, "period": period,
+                        "fincrux_value": row.get("value"), "dalalos_value": dalal_value,
+                        "status": "DALALOS_VALUE_UNAVAILABLE",
+                        "fincrux_section": spec["section"],
+                    })
+                    continue
+
+                fincrux_inr = row["value"] * unit["to_inr_multiplier"]
+                difference = fincrux_inr - dalal_value
+                percent_difference = (difference / dalal_value) * 100 if dalal_value != 0 else None
+                # Integer table entries are displayed at whole-unit precision;
+                # tolerate half of the display unit, not an arbitrary percentage.
+                rounding_tolerance = (
+                    unit["to_inr_multiplier"] / 2
+                    if isinstance(row.get("value"), int) and not isinstance(row.get("value"), bool)
+                    else 0
+                )
+                if difference == 0:
+                    numeric_status = "NUMERIC_EQUAL"
+                elif abs(difference) <= rounding_tolerance:
+                    numeric_status = "NUMERIC_MATCH_WITHIN_ROUNDING"
+                else:
+                    numeric_status = "NUMERIC_DIFFERENCE_REVIEW"
+
+                status = numeric_status
+                if spec["definition_status"] == "REVIEW_BORROWINGS_VS_TOTAL_DEBT":
+                    status = "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE"
+                results.append({
+                    "metric": metric_name,
+                    "period": period,
+                    "fincrux_value_raw": row.get("value"),
+                    "fincrux_raw_unit": unit,
+                    "fincrux_value_in_inr": fincrux_inr,
+                    "dalalos_value_in_inr": dalal_value,
+                    "difference_in_inr": difference,
+                    "percent_difference_vs_dalalos": percent_difference,
+                    "rounding_tolerance_in_inr": rounding_tolerance,
+                    "status": status,
+                    "numeric_status": numeric_status,
+                    "definition_status": spec["definition_status"],
+                    "fincrux_section": spec["section"],
+                })
+
+    # These displayed items must not be force-mapped to similarly named
+    # DalalOS fields until the underlying definitions and period bases match.
     skipped = [
+        {
+            "metric": "expenses",
+            "status": "NOT_COMPARABLE_DEFINITION",
+            "reason": "Fincrux's simplified quarterly 'Expenses' line does not match DalalOS total_expenses for the live consolidated sample; it is excluded rather than producing a false discrepancy.",
+        },
+        {
+            "metric": "operating_profit",
+            "status": "NOT_COMPARABLE_DEFINITION",
+            "reason": "Fincrux 'Operating Profit' does not consistently equal DalalOS EBITDA excluding other income (including a material associate-income difference in one quarter).",
+        },
+        {
+            "metric": "other_income",
+            "status": "NOT_COMPARABLE_DEFINITION",
+            "reason": "Fincrux simplified 'Other Income' does not consistently map to DalalOS other_income across the four live periods.",
+        },
         {
             "metric": "total_liabilities",
             "status": "NOT_COMPARABLE_DEFINITION",
-            "reason": "Fincrux rendered Total Liabilities appears to include equity (it reconciles to Total Assets); DalalOS total_liabilities is a liabilities-only field. No direct match is safe without API definitions.",
+            "reason": "Fincrux 'Total Liabilities' equals total assets and includes equity; DalalOS total_liabilities is liabilities-only.",
         },
         {
             "metric": "cash_flows",
             "status": "NOT_AVAILABLE_IN_DALALOS_QUARTERLY_RESPONSE",
-            "reason": "DalalOS documents no quarterly cash-flow figures in the quarterly endpoint; Fincrux cash-flow section is reported separately and must not be aligned to a same-date quarterly flow without cadence/basis proof.",
+            "reason": "Fincrux cash-flow section is annual (March period ends); the DalalOS quarterly response does not provide a cash-flow block. No annual-vs-quarterly alignment is attempted.",
         },
         {
             "metric": "profit_and_loss_section",
             "status": "CADENCE_NOT_CONFIRMED",
-            "reason": "Fincrux profit_and_loss may be annual while DalalOS periods requested here are quarterly; coincident March period-end does not prove comparable flow duration.",
+            "reason": "Fincrux profit_and_loss is annual in the live sample; coincident March period-end does not prove comparable duration to a quarterly flow.",
         },
     ]
     comparable = [row for row in results if row.get("status") in {
-        "NUMERIC_EQUAL", "NUMERIC_DIFFERENCE_REVIEW",
+        "NUMERIC_EQUAL", "NUMERIC_MATCH_WITHIN_ROUNDING", "NUMERIC_DIFFERENCE_REVIEW",
         "DEFINITION_REVIEW_WITH_NUMERIC_VARIANCE",
     }]
     return {
@@ -913,11 +1072,8 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
         "comparison_count": len(comparable),
         "comparisons": results,
         "non_comparable_metrics": skipped,
-        "overall_status": (
-            "COMPARISONS_AVAILABLE" if comparable
-            else "NO_SAFE_NUMERIC_COMPARISONS"
-        ),
-        "policy": "No implicit scale assumptions, no quarterly/annual flow alignment, no liability/equity conflation, no tolerance-based PASS; differences remain review items.",
+        "overall_status": "COMPARISONS_AVAILABLE" if comparable else "NO_SAFE_NUMERIC_COMPARISONS",
+        "policy": "Provider-declared units are preferred. If absent, INR crore is inferred only from at least 12 same-period values across at least 4 metrics and 3 periods, each within 0.1% of DalalOS INR figures. Integer display values receive a half-unit rounding tolerance. Definition and cadence mismatches remain review-only or non-comparable; no automatic provider data are rewritten.",
     }
 
 def _request_json(provider: str, url: str, *, headers: dict | None = None,
