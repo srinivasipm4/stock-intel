@@ -171,6 +171,24 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
         self.assertEqual(result["section_periods"]["quarterly_results"], ["2026-09-30"])
 
+    def test_fincrux_quarterly_results_requires_a_real_quarter_end(self):
+        payload = fincrux_payload()
+        payload["data"]["quarterly_results"] = [
+            {"period_end": "2026-09-29", "revenue": 1234}
+        ]
+        result = api_test.validate_fincrux_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertFalse(result["has_quarterly_periods"])
+        self.assertEqual(result["invalid_quarterly_period_count"], 1)
+
+    def test_dalalos_quarterly_validator_rejects_non_quarter_end_dates(self):
+        payload = dalalos_payload()
+        payload["data"]["periods"][0]["period_end"] = "2026-09-29"
+        result = api_test.validate_dalalos_payload(payload, "ADANIPORTS")
+        self.assertEqual(result["status"], "VALIDATION_FAILED")
+        self.assertFalse(result["periods_ok"])
+        self.assertEqual(result["invalid_quarter_end_count"], 1)
+
     def test_all_indian_fiscal_quarters_normalize_to_valid_calendar_quarter_ends(self):
         expected = {
             "Q1 FY27": "2026-06-30",
@@ -502,6 +520,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
     def test_numeric_reconciliation_converts_declared_inr_crore_to_rupees(self):
         dalal = {
             "currency": "INR",
+            "stale": False,
             "period_values": [{
                 "period_end": "2026-09-30",
                 "income": {
@@ -613,7 +632,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         for metric, values in fincrux_values.items():
             for index, period in enumerate(periods):
                 records.append({"metric": metric, "period": period, "value": values[index]})
-        dalal = {"currency": "INR", "period_values": dalal_period_values}
+        dalal = {"currency": "INR", "stale": False, "period_values": dalal_period_values}
         fincrux = {
             "unit_metadata": api_test._fincrux_unit_metadata({}, {}),
             "section_matrix_metric_records": {
@@ -711,8 +730,26 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(result["overall_status"], "SKIPPED_STALE_DALALOS_SOURCE")
         self.assertEqual(result["comparison_count"], 0)
 
+
+    def test_reconciliation_blocks_when_dalalos_freshness_is_unknown(self):
+        result = api_test.reconcile_financial_values(
+            {"currency": "INR", "period_values": []},
+            {"unit_metadata": {"status": "UNKNOWN_OR_UNSUPPORTED"}},
+        )
+        self.assertEqual(
+            result["overall_status"], "SKIPPED_DALALOS_FRESHNESS_UNKNOWN"
+        )
+        self.assertEqual(result["comparison_count"], 0)
+
+    def test_runner_rejects_malformed_symbol_instead_of_sanitizing_it(self):
+        with patch.object(api_test.requests, "get") as get:
+            with self.assertRaises(ValueError):
+                api_test.run("NSE:RELIANCE", "consolidated")
+        get.assert_not_called()
+
     def test_numeric_reconciliation_refuses_implicit_scale_assumptions(self):
         dalal = {
+            "stale": False,
             "period_values": [{
                 "period_end": "2026-09-30",
                 "income": {"revenue_from_operations": 1_000_000},
@@ -734,6 +771,7 @@ class FundamentalsApiValidationTests(unittest.TestCase):
 
     def test_numeric_reconciliation_does_not_align_annual_cash_flow_to_quarter(self):
         dalal = {
+            "stale": False,
             "period_values": [{
                 "period_end": "2026-09-30",
                 "income": {},

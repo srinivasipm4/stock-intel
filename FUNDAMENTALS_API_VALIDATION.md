@@ -30,7 +30,7 @@ To support a cautious cross-provider comparison when Fincrux omits unit metadata
 
 The actual ADANIPORTS live values provide 16 matches across four line items and four quarters (Sales, Interest, Depreciation and Profit before tax). Net profit is deliberately excluded from scale calibration. The inferred Fincrux scale is INR crore (10,000,000 rupees per displayed unit); the largest relative difference among the 20 anchor values is approximately 0.0286%, below the 0.1% threshold. This supports the inferred scale for this issuer/sample; it does not prove that every Fincrux issuer or endpoint uses the same scale.
 
-The mapped calibration line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, and Profit before tax to pretax income after associates. Net Profit can still be displayed as a definition-review comparison once the quarterly-results scale is established, but it cannot establish the unit scale. The inferred quarterly-results scale is not automatically applied to the balance-sheet section. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit is numerically aligned but remains tagged as definition-review because the group-versus-owners attribution must be confirmed; inference and numerical agreement do not erase accounting-definition differences.
+The mapped calibration line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, and Profit before tax to pretax income after associates. Each line item must occur in at least three distinct periods. Net Profit can still be displayed as a definition-review comparison once the quarterly-results scale is established, but it cannot establish the unit scale. The inferred quarterly-results scale is not automatically applied to the balance-sheet section. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit is numerically aligned but remains tagged as definition-review because the group-versus-owners attribution must be confirmed; inference and numerical agreement do not erase accounting-definition differences.
 
 ### Comparisons that remain restricted
 
@@ -74,7 +74,8 @@ Official documentation:
 ## Validation coverage
 
 - HTTP status and JSON envelope; returned NSE symbol; served statement basis.
-- Section schemas, non-empty financial rows, extractable reporting periods, and a quarterly-results period.
+- Section schemas, non-empty financial rows, extractable reporting periods, and an actual Indian calendar-quarter-end date in `quarterly_results`. A random date or month-only bucket cannot satisfy the quarterly-period gate. DalalOS quarterly validation also requires quarter-end dates and an explicit `period_type=quarterly`.
+- Numeric comparisons and inferred scale are blocked unless DalalOS explicitly reports `stale=false`; missing or ambiguous freshness is not treated as fresh.
 - Nested arrays and objects; row-major matrices with dates in column headers; date-first/transposed matrices; object wrappers with headers/columns and rows/data/values; malformed and missing-period data.
 - Separate API-envelope, schema, financial-data, and reporting-period statuses.
 - DalalOS reporting date (`as_of`), API cache timestamp (`cached_at`), cache age, stale status, reasons, filing date, source-check status, and newer-filing indication. An old financial reporting period is not automatically a stale cache.

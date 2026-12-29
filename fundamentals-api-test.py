@@ -103,6 +103,20 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
     return None
 
 
+
+def _is_quarter_end_period(value: Any) -> bool:
+    """Return True only for valid Indian calendar-quarter end dates."""
+    if not isinstance(value, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", value):
+        return False
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return False
+    from calendar import monthrange
+    return parsed.month in {3, 6, 9, 12} and parsed.day == monthrange(parsed.year, parsed.month)[1]
+
+
+
 def _period_metadata(rows: Any, *, exclude_fiscal_year_labels: bool = False) -> dict:
     """Extract periods from records, nested arrays, and row/column matrices.
 
@@ -528,6 +542,10 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
     period_type = str(data.get("period_type") or "").strip().lower()
     period_type_ok = period_type == "quarterly"
     periods_ok = bool(period_ends)
+    invalid_period_end_count = sum(
+        1 for row in period_rows
+        if not _is_quarter_end_period(_normalise_period(row.get("period_end")))
+    )
     # Fail conservatively if either authoritative envelope or detailed
     # freshness metadata explicitly flags stale data.
     stale_values = (_optional_bool(payload.get("stale")), _optional_bool(freshness.get("stale")))
@@ -562,6 +580,7 @@ def validate_dalalos_payload(payload: dict, symbol: str, expected_basis: str = "
         "period_type_ok": period_type_ok,
         "currency": data.get("currency") or payload.get("currency"),
         "period_count": len(period_rows),
+        "invalid_quarter_end_count": invalid_period_end_count,
         "period_ends": sorted(set(period_ends), reverse=True),
         "period_values": period_values,
         "latest_period": latest.get("period_end"),
@@ -674,8 +693,12 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         period for key in core_sections for period in section_periods.get(key, [])
     })
     quarterly_periods = section_periods.get("quarterly_results", [])
+    quarterly_period_ends = [
+        period for period in quarterly_periods if _is_quarter_end_period(period)
+    ]
+    invalid_quarterly_period_count = len(quarterly_periods) - len(quarterly_period_ends)
     has_reporting_periods = bool(reporting_periods)
-    has_quarterly_periods = bool(quarterly_periods)
+    has_quarterly_periods = bool(quarterly_period_ends)
     financial_data_ok = has_financial_rows and has_reporting_periods and has_quarterly_periods
     last_updated_at = data.get("last_updated_at") or payload.get("last_updated_at") or payload.get("last_updated")
     updated_age = _timestamp_age_metadata(last_updated_at)
@@ -711,6 +734,8 @@ def validate_fincrux_payload(payload: dict, symbol: str, expected_basis: str = "
         "reporting_periods": reporting_periods,
         "has_reporting_periods": has_reporting_periods,
         "quarterly_results_period_count": len(quarterly_periods),
+        "valid_quarterly_period_end_count": len(quarterly_period_ends),
+        "invalid_quarterly_period_count": invalid_quarterly_period_count,
         "has_quarterly_periods": has_quarterly_periods,
         "identity_ok": identity_ok,
         "basis_ok": basis_ok,
@@ -920,6 +945,9 @@ def _infer_fincrux_unit_from_dalalos(dalal_report: dict, fincrux_report: dict) -
                 "matched_metric_count": len(matched_metrics),
                 "matched_period_count": len(matched_periods),
                 "matched_value_count": len(matches),
+                "periods_per_metric": {
+                    key: len(value) for key, value in sorted(periods_per_metric.items())
+                },
                 "max_relative_difference": max(row["relative_difference"] for row in matches),
             })
 
@@ -963,17 +991,27 @@ def reconcile_financial_values(dalal_report: dict, fincrux_report: dict) -> dict
     equivalence or annual/quarterly flow alignment.
     """
     unit = fincrux_report.get("unit_metadata") or {"status": "UNKNOWN_OR_UNSUPPORTED"}
-    if dalal_report.get("stale") is True:
+    if dalal_report.get("stale") is not False:
+        freshness_unknown = dalal_report.get("stale") is not True
+        skip_status = (
+            "SKIPPED_DALALOS_FRESHNESS_UNKNOWN"
+            if freshness_unknown else "SKIPPED_STALE_DALALOS_SOURCE"
+        )
+        skip_reason = (
+            "DalalOS did not explicitly confirm freshness; numeric comparison and unit inference are blocked."
+            if freshness_unknown else
+            "DalalOS explicitly flagged the financial response as stale; numeric comparison and unit inference are blocked."
+        )
         return {
             "unit_metadata": unit,
             "comparison_count": 0,
             "comparisons": [],
             "non_comparable_metrics": [{
                 "metric": "all_numeric_comparisons",
-                "status": "SKIPPED_STALE_DALALOS_SOURCE",
-                "reason": "DalalOS explicitly flagged the financial response as stale; no cross-provider numeric comparison or unit inference is performed.",
+                "status": skip_status,
+                "reason": skip_reason,
             }],
-            "overall_status": "SKIPPED_STALE_DALALOS_SOURCE",
+            "overall_status": skip_status,
         }
     if unit.get("status") != "RESOLVED":
         inferred = _infer_fincrux_unit_from_dalalos(dalal_report, fincrux_report)
@@ -1281,10 +1319,13 @@ def _governed_request(
 
 
 def run(symbol: str = "ADANIPORTS", expected_basis: str = "consolidated") -> dict:
-    symbol = re.sub(r"[^A-Z0-9&._-]", "", str(symbol or "").upper())
-    if not symbol:
-        raise ValueError("A valid NSE trading symbol is required")
-    if expected_basis.lower() not in {"consolidated", "standalone"}:
+    symbol = str(symbol or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9&._-]{1,30}", symbol):
+        raise ValueError("Invalid NSE trading symbol; allowed characters are A-Z, 0-9, &, period, underscore and hyphen")
+    if not isinstance(expected_basis, str):
+        raise ValueError("statement basis must be consolidated or standalone")
+    expected_basis = expected_basis.strip().lower()
+    if expected_basis not in {"consolidated", "standalone"}:
         raise ValueError("statement basis must be consolidated or standalone")
 
     report: dict[str, Any] = {
