@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import gspread
 import requests
+from rss_cache import fetch_feed, canonicalize_url
 import hashlib
 import time
 from google import genai
@@ -443,11 +444,9 @@ def collect_google_news_rss():
         "User-Agent": "Mozilla/5.0"
     }
 
-    response = requests.get(
-        feed_url,
-        params=params,
-        headers=headers,
-        timeout=30
+    response = fetch_feed(
+        requests, "Google News", feed_url,
+        params=params, headers=headers, timeout=30
     )
 
     response.raise_for_status()
@@ -746,10 +745,9 @@ def collect_media_rss():
 
     for source, feed_url in feeds.items():
         try:
-            response = requests.get(
-                feed_url,
-                timeout=20,
-                headers={"User-Agent": "Mozilla/5.0"}
+            response = fetch_feed(
+                requests, source, feed_url,
+                timeout=20, headers={"User-Agent": "Mozilla/5.0"}
             )
             response.raise_for_status()
 
@@ -1006,10 +1004,9 @@ def collect_exchange_rss():
             # host remains malformed, try the known-good archive host.
             for attempt in range(2):
                 try:
-                    response = requests.get(
-                        candidate_url,
-                        headers=headers,
-                        timeout=20
+                    response = fetch_feed(
+                        requests, feed_name, candidate_url,
+                        headers=headers, timeout=20
                     )
                     response.raise_for_status()
 
@@ -3238,46 +3235,8 @@ def is_within_news_window(article, now=None, hours=48):
     return timedelta(0) <= age <= timedelta(hours=hours)
 
 def canonicalize_news_url(value):
-    """Build a conservative URL key for deduplication without changing stored links."""
-    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-
-    raw_url = str(value or "").strip()
-    if not raw_url:
-        return ""
-
-    try:
-        parts = urlsplit(raw_url)
-        scheme = parts.scheme.lower()
-        if scheme not in ("http", "https") or not parts.hostname:
-            return ""
-        if parts.username is not None or parts.password is not None:
-            return ""
-
-        hostname = parts.hostname.lower()
-        try:
-            port = parts.port
-        except ValueError:
-            return ""
-
-        if ":" in hostname and not hostname.startswith("["):
-            hostname = f"[{hostname}]"
-        netloc = hostname
-        if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
-            netloc = f"{netloc}:{port}"
-
-        tracking_keys = {
-            "fbclid", "gclid", "dclid", "mc_cid", "mc_eid",
-            "igshid", "ocid", "cmpid"
-        }
-        query = [
-            (key, item)
-            for key, item in parse_qsl(parts.query, keep_blank_values=True)
-            if not key.lower().startswith("utm_") and key.lower() not in tracking_keys
-        ]
-        path = parts.path.rstrip("/") or "/"
-        return urlunsplit((scheme, netloc, path, urlencode(query, doseq=True), ""))
-    except (TypeError, ValueError):
-        return ""
+    """Shared canonical URL key; the archived/original article URL is preserved."""
+    return canonicalize_url(value)
 
 
 def collect_daily_batch_news(stocks):
