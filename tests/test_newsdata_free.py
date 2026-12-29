@@ -120,6 +120,7 @@ class NewsDataFreeTests(unittest.TestCase):
         self.assertNotIn("timeframe", params)
         self.assertEqual(params["size"], MAX_RESULTS)
         self.assertEqual(params["country"], "in")
+        self.assertEqual(params["q"], '"Reliance Industries"')
 
 
 if __name__ == "__main__":
