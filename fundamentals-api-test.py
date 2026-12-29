@@ -106,7 +106,7 @@ def _normalise_period(value: Any, *, exclude_fiscal_year_labels: bool = False) -
 
 def _is_quarter_end_period(value: Any) -> bool:
     """Return True only for valid Indian calendar-quarter end dates."""
-    if not isinstance(value, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         return False
     try:
         parsed = date.fromisoformat(value)
