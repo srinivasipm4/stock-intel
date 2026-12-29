@@ -499,7 +499,7 @@ def _extract_government_feed_items(root, source, base_url):
         link = ""
         for child in list(node):
             if _xml_local_name(child.tag) == "link":
-                link = str(child.attrib.get("href") or _text(child)).strip()
+                link = str(child.attrib.get("href") or _xml_element_text(child)).strip()
                 if link:
                     break
         published = _government_feed_text(
