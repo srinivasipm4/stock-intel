@@ -168,7 +168,7 @@ def _normalise_html_named_entities(xml_bytes):
     # such as <th background-color:lightgray;>; normalise it to valid XHTML.
     xml_bytes = re.sub(
         rb"<(th|td)\s+background-color:([^;>]+);>",
-        rb'<\\1 style="background-color:\\2;">',
+        rb'<\1 style="background-color:\2;">',
         xml_bytes,
         flags=re.IGNORECASE,
     )
