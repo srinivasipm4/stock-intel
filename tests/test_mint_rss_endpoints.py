@@ -5,6 +5,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+import tempfile
+import os
+
+from rss_cache import fetch_feed
+
+_TEST_RSS_CACHE = tempfile.TemporaryDirectory(prefix="stock-intel-mint-rss-test-")
+os.environ["RSS_CACHE_DB"] = str(Path(_TEST_RSS_CACHE.name) / "rss.sqlite3")
 
 
 SOURCE = Path("stock-intel.py").read_text(encoding="utf-8")
@@ -35,7 +42,12 @@ class MintRssEndpointTests(unittest.TestCase):
         </item></channel></rss>"""
 
         requests = SimpleNamespace(get=Mock(return_value=response))
-        namespace = {"requests": requests, "ET": ET, "logging": logging}
+        namespace = {
+            "requests": requests,
+            "ET": ET,
+            "logging": logging,
+            "fetch_feed": fetch_feed,
+        }
         collect = load_function("collect_media_rss", namespace)
 
         articles = collect()

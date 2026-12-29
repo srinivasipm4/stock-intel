@@ -1,0 +1,83 @@
+name: Isolated RSS Cache Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "rss_cache.py"
+      - "tests/test_rss_cache.py"
+      - "tests/test_exchange_news_parser.py"
+      - "tests/test_mint_rss_endpoints.py"
+      - ".github/workflows/rss-cache-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  # Repeated PR updates exercise restore-key reuse across distinct GitHub runs.
+  rss-cache-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Restore shared RSS cache (same key strategy as monitor)
+        id: rss-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/stock-intel/rss.sqlite3
+          key: stock-intel-rss-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            stock-intel-rss-${{ github.ref_name }}-
+      - name: Install test dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile RSS cache and parser tests
+        run: python -m py_compile rss_cache.py tests/test_rss_cache.py tests/test_exchange_news_parser.py tests/test_mint_rss_endpoints.py
+      - name: Run RSS cache regression tests
+        run: python -m unittest discover -s tests -p "test_rss_cache.py" -v
+      - name: Run exchange feed parser regression tests
+        run: python -m unittest discover -s tests -p "test_exchange_news_parser.py" -v
+      - name: Run Mint RSS endpoint regression tests
+        run: python -m unittest discover -s tests -p "test_mint_rss_endpoints.py" -v
+      - name: Live conditional-request smoke test (RBI RSS, two requests, no retries)
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import sqlite3
+          import requests
+          from rss_cache import fetch_feed, cache_stats
+
+          db = Path(".cache/stock-intel/rss.sqlite3")
+          db.parent.mkdir(parents=True, exist_ok=True)
+          pre_stats = cache_stats(db)
+          connection = sqlite3.connect(str(db))
+          try:
+              cached_row = connection.execute(
+                  "SELECT etag, last_modified, length(body) FROM feed_cache"
+              ).fetchone()
+          finally:
+              connection.close()
+          print("pre_cache_feeds=", pre_stats["feeds"])
+          print("pre_cache_metadata_present=", bool(cached_row and (cached_row[0] or cached_row[1])))
+          print("pre_cache_body_bytes=", cached_row[2] if cached_row else 0)
+          session = requests.Session()
+          url = "https://www.rbi.org.in/pressreleases_rss.xml"
+          first = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
+          first.raise_for_status()
+          second = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
+          second.raise_for_status()
+          stats = cache_stats(db)
+          print("first_status=", first.status_code)
+          print("first_from_cache=", bool(getattr(first, "from_cache", False)))
+          print("first_not_modified=", bool(getattr(first, "not_modified", False)))
+          print("first_bytes=", len(first.content))
+          print("second_status=", second.status_code)
+          print("second_from_cache=", bool(getattr(second, "from_cache", False)))
+          print("second_not_modified=", bool(getattr(second, "not_modified", False)))
+          print("cached_feeds=", stats["feeds"])
+          assert first.content, "First live feed response was empty"
+          assert second.content, "Second live feed response was empty"
+          assert stats["feeds"] == 1, "Live feed body was not stored in SQLite cache"
+          PY

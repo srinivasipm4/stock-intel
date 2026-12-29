@@ -5,6 +5,13 @@ from unittest.mock import Mock, patch
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import os
+import tempfile
+
+from rss_cache import fetch_feed, canonicalize_url
+
+_TEST_RSS_CACHE = tempfile.TemporaryDirectory(prefix="stock-intel-rss-test-")
+os.environ["RSS_CACHE_DB"] = str(Path(_TEST_RSS_CACHE.name) / "rss.sqlite3")
 
 
 SOURCE = Path("stock-intel.py").read_text(encoding="utf-8")
@@ -78,6 +85,7 @@ NAMESPACE = {
     "IST": __import__("zoneinfo").ZoneInfo("Asia/Kolkata"),
     "time": __import__("time"),
     "ET": ET, "parsedate_to_datetime": __import__("email.utils", fromlist=["parsedate_to_datetime"]).parsedate_to_datetime,
+    "fetch_feed": fetch_feed, "canonicalize_url": canonicalize_url,
 }
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]

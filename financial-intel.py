@@ -18,6 +18,8 @@ import gspread
 import requests
 from google.oauth2.service_account import Credentials
 
+from rss_cache import fetch_feed, deduplicate_articles
+
 from financial_facts import extract_xbrl_facts
 
 SHEET_ID = "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
@@ -267,7 +269,9 @@ def collect_filings():
     for source, url in FEEDS.items():
         try:
             client = session if source.startswith("NSE ") else requests
-            response = client.get(url, headers=HEADERS, timeout=TIMEOUT)
+            response = fetch_feed(
+                client, source, url, headers=HEADERS, timeout=TIMEOUT
+            )
             response.raise_for_status()
             root = ET.fromstring(response.content)
             items = extract_items(root, url)
@@ -280,10 +284,8 @@ def collect_filings():
     # Disabled: recent sheet audit exposed symbol/company mismatches in the
     # undocumented API response. RSS discovery remains active until the API
     # schema is independently validated against official NSE records.
-    unique = {}
-    for item in all_items:
-        unique[item["link"]] = item
-    return list(unique.values())
+    # Shared canonical-URL deduplication preserves publisher/source provenance.
+    return deduplicate_articles(all_items)
 
 
 def company_name_score(left, right):

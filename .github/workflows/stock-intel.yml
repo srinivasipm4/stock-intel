@@ -46,6 +46,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Restore shared RSS cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/stock-intel/rss.sqlite3
+          key: stock-intel-rss-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            stock-intel-rss-${{ github.ref_name }}-
 
       - name: Install dependencies
         run: pip install -r requirements.txt
@@ -67,6 +74,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
           NVIDIA_NIM_MODEL: ${{ vars.NVIDIA_NIM_MODEL }}
+          RSS_CACHE_DB: .cache/stock-intel/rss.sqlite3
           # MainWatchlist batch runs on its dedicated 17:00 IST schedule.
           DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '31 11 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
@@ -200,6 +208,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Restore shared RSS cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/stock-intel/rss.sqlite3
+          key: stock-intel-rss-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            stock-intel-rss-${{ github.ref_name }}-
 
       - name: Install dependencies
         run: pip install -r requirements.txt
@@ -207,6 +222,7 @@ jobs:
       - name: Discover NSE and BSE financial filings
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          RSS_CACHE_DB: .cache/stock-intel/rss.sqlite3
         run: python financial-intel.py
 
   finstack-test:
