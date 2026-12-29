@@ -55,6 +55,41 @@ class FuzzyCompanyMatchingTests(unittest.TestCase):
         )
         self.assertEqual(result, [])
 
+    def test_fuzzy_candidates_reject_nearby_issuer_name_collisions(self):
+        cases = [
+            (
+                "Settlement Calendar for Offer for sale of shares of Steel Authority of India Limited",
+                {
+                    "NSE:SAIL": ["Steel Authority of India"],
+                    "NSE:GAIL": ["Gas Authority of India Limited"],
+                },
+                {"NSE:SAIL"},
+            ),
+            (
+                "Change in symbol of ETF Schemes of Motilal Oswal Asset Management Company Limited",
+                {
+                    "NSE:MOTILALOFS": ["Motilal Oswal"],
+                    "NSE:HDFCAMC": ["HDFC Asset Management Company Limited"],
+                },
+                {"NSE:MOTILALOFS"},
+            ),
+            (
+                "Listing of further issue of Bharti Airtel Limited",
+                {
+                    "NSE:BHARTIARTL": ["Bharti Airtel"],
+                    "NSE:EPL": ["EPL Limited"],
+                },
+                {"NSE:BHARTIARTL"},
+            ),
+        ]
+        for article, aliases, expected in cases:
+            with self.subTest(article=article):
+                result = fuzzy_company_candidates(article, aliases)
+                self.assertEqual(
+                    {item["stock_code"] for item in result},
+                    expected,
+                )
+
     def test_fuzzy_matching_is_not_a_final_issuer_match(self):
         result = fuzzy_company_candidates(
             "Tata Consultancy Service wins a new contract",
