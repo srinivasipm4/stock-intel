@@ -22,6 +22,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Restore shared RSS cache (same key strategy as monitor)
+        id: rss-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/stock-intel/rss.sqlite3
+          key: stock-intel-rss-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            stock-intel-rss-${{ github.ref_name }}-
       - name: Install test dependency
         run: python -m pip install --disable-pip-version-check requests
       - name: Compile RSS cache and parser tests
@@ -35,27 +43,29 @@ jobs:
       - name: Live conditional-request smoke test (RBI RSS, two requests, no retries)
         run: |
           python - <<'PY'
-          import tempfile
           from pathlib import Path
           import requests
           from rss_cache import fetch_feed, cache_stats
 
-          with tempfile.TemporaryDirectory(prefix="rss-live-cache-") as directory:
-              db = Path(directory) / "rss.sqlite3"
-              session = requests.Session()
-              url = "https://www.rbi.org.in/pressreleases_rss.xml"
-              first = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
-              first.raise_for_status()
-              second = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
-              second.raise_for_status()
-              stats = cache_stats(db)
-              print("first_status=", first.status_code)
-              print("first_bytes=", len(first.content))
-              print("second_status=", second.status_code)
-              print("second_from_cache=", bool(getattr(second, "from_cache", False)))
-              print("second_not_modified=", bool(getattr(second, "not_modified", False)))
-              print("cached_feeds=", stats["feeds"])
-              assert first.content, "First live feed response was empty"
-              assert second.content, "Second live feed response was empty"
-              assert stats["feeds"] == 1, "Live feed body was not stored in SQLite cache"
+          db = Path(".cache/stock-intel/rss.sqlite3")
+          db.parent.mkdir(parents=True, exist_ok=True)
+          session = requests.Session()
+          url = "https://www.rbi.org.in/pressreleases_rss.xml"
+          first = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
+          first.raise_for_status()
+          second = fetch_feed(session, "RBI Press Releases", url, timeout=20, cache_path=db)
+          second.raise_for_status()
+          stats = cache_stats(db)
+          print("cache_restore_key=", "${{ steps.rss-cache.outputs.cache-matched-key }}")
+          print("first_status=", first.status_code)
+          print("first_from_cache=", bool(getattr(first, "from_cache", False)))
+          print("first_not_modified=", bool(getattr(first, "not_modified", False)))
+          print("first_bytes=", len(first.content))
+          print("second_status=", second.status_code)
+          print("second_from_cache=", bool(getattr(second, "from_cache", False)))
+          print("second_not_modified=", bool(getattr(second, "not_modified", False)))
+          print("cached_feeds=", stats["feeds"])
+          assert first.content, "First live feed response was empty"
+          assert second.content, "Second live feed response was empty"
+          assert stats["feeds"] == 1, "Live feed body was not stored in SQLite cache"
           PY
