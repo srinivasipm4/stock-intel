@@ -95,14 +95,23 @@ def main() -> int:
             try:
                 company_route = fs.route("india_company_financials", "RELIANCE")
                 company_rows = company_route.to_dict(orient="records")
+                company_ready = [
+                    str(row.get("source", ""))
+                    for row in company_rows
+                    if row.get("status") == "ready"
+                ]
+                # Fail closed: do not fetch Indian company financials if any
+                # source is available only through restricted website scraping.
+                if company_ready:
+                    raise ValueError(
+                        "Unexpected permitted-policy India fundamentals route(s): "
+                        + ", ".join(company_ready)
+                    )
                 report["checks"]["company_financials_route_inspection"] = {
                     "routes": company_rows,
-                    "ready_sources": [
-                        str(row.get("source", ""))
-                        for row in company_rows
-                        if row.get("status") == "ready"
-                    ],
+                    "ready_sources": company_ready,
                     "fetch_performed": False,
+                    "conclusion": "No company-fundamentals source available under permitted-only policy.",
                 }
             except Exception as exc:
                 report["checks"]["company_financials_route_inspection"] = {
