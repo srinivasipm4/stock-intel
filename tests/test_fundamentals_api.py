@@ -541,6 +541,9 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         ))
 
     def test_live_style_cross_provider_evidence_infers_scale_without_calling_it_declared(self):
+        # Values below are transcribed from sanitized ADANIPORTS live reports
+        # (GitHub Actions runs 52447492983 and 52447568966, 2026-12-29).
+        # The fixtures keep provider-declared units separate from inferred scale.
         periods = ["2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
         dalal_values = {
             "revenue_from_operations": [97_045_900_000, 107_375_800_000, 108_208_000_000, 113_404_000_000],
@@ -584,6 +587,11 @@ class FundamentalsApiValidationTests(unittest.TestCase):
         self.assertEqual(result["unit_metadata"]["to_inr_multiplier"], 10_000_000)
         self.assertEqual(result["unit_metadata"]["evidence"]["matched_metric_count"], 5)
         self.assertEqual(result["unit_metadata"]["evidence"]["matched_period_count"], 4)
+        self.assertEqual(result["unit_metadata"]["evidence"]["matched_value_count"], 20)
+        self.assertLessEqual(
+            result["unit_metadata"]["evidence"]["max_relative_difference"], 0.001
+        )
+        self.assertEqual(result["comparison_count"], 20)
         pbt = next(row for row in result["comparisons"] if row["metric"] == "profit_before_tax")
         self.assertEqual(pbt["definition_status"], "MAPPED_PBT_AFTER_ASSOCIATES")
         self.assertEqual(pbt["numeric_status"], "NUMERIC_MATCH_WITHIN_ROUNDING")

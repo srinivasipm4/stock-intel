@@ -9,6 +9,8 @@ on:
       - "provider_quota.py"
       - "dalalos_screen_pilot.py"
       - "tests/**"
+      - "FUNDAMENTALS_API_VALIDATION.md"
+      - "DALALOS_FINCRUX_USAGE_STRATEGY.md"
       - ".github/workflows/isolated-fundamentals-unit-tests.yml"
   workflow_dispatch:
 

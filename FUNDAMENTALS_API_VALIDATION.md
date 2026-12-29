@@ -2,30 +2,65 @@
 
 This pilot is separate from production monitoring. It does not write to Google Sheets, send Telegram messages, or alter the stock-monitor workflow.
 
-## Isolated one-shot run before merge
+## Current live-validation evidence (29 December 2026)
 
-The workflow file is currently only on this unmerged PR branch. GitHub does not expose a new `workflow_dispatch` workflow for manual runs until the workflow file exists on the repository's default branch. Do not merge this PR just to enable the test.
+The one-company live pilot was run for **ADANIPORTS (NSE), consolidated**. Two GitHub Actions artifacts were retrieved and inspected:
 
-For an isolated live check before merge, check out `feature/fundamentals-api-validation` in a local or isolated VM and run:
+- [Run 52447492983](https://github.com/srinivasipm4/stock-intel/actions/runs/52447492983)
+- [Run 52447568966](https://github.com/srinivasipm4/stock-intel/actions/runs/52447568966)
 
-```bash
-python -m pip install requests
-read -s -p "DalalOS API key: " DALAL_API_KEY; echo; export DALAL_API_KEY
-read -s -p "Fincrux API key: " FINCRUX_API_KEY; echo; export FINCRUX_API_KEY
-TEST_SYMBOL=ADANIPORTS TEST_STATEMENT_BASIS=consolidated REPORT_PATH=fundamentals-api-report.json python fundamentals-api-test.py
-```
+Each run made at most one request to DalalOS and one to Fincrux. Both providers returned HTTP 200 and passed issuer, statement-basis, schema, and financial-period validation. These were two separate live runs; do not repeat them merely to obtain another identical response.
 
-The script makes at most one request to each provider, writes a sanitized report, and does not write to Google Sheets, Telegram, or production monitoring. Do not paste keys into chat, source files, shell history, logs, or artifacts.
+### Findings from the actual responses
 
-After the workflow file is on the default branch, the manual GitHub Actions workflow can also be used to run the same one-company check and upload the `fundamentals-api-validation-report` artifact.
+- Fincrux's live response uses **row-major financial matrices**: reporting periods are column headers and financial metrics are rows. The parser recognized this actual layout and extracted the line-item / period / value records.
+- Fincrux supplied seven financial sections. Its quarterly-results periods overlapped DalalOS at 2025-12-31, 2026-03-31, 2026-06-30, and 2026-09-30.
+- DalalOS explicitly identified currency as INR. Its latest period was 2026-09-30; `cached_at` was 2026-12-17T06:26:09Z and the API reported `stale=false`. Its cache age was about 11.9 days at the time of the run. The cache age is distinct from the reporting-period date; the provider's source-check said recent and reported no newer filing through 28 December 2026.
+- Fincrux reported `last_updated_at=2026-12-25T15:36:36.334992`, but the timestamp had no timezone. Its calendar date is known; an exact age in seconds is deliberately not calculated.
+- Fincrux did not explicitly return currency or scale metadata. The code must not describe INR crore as provider-declared.
 
-The provider workflow is opt-in and manual. Its `workflow_dispatch` entry becomes runnable after the workflow file exists on the default branch. A pre-merge marker-trigger experiment on PR #34 did not produce a GitHub Actions run, so it was disarmed; it did not call either provider. The live request must not be described as completed until a workflow artifact proves the two HTTP outcomes and sanitized response metadata. The local isolated-run command above remains the pre-merge route for an operator who has both keys in a secure local environment. HTTP 429 is never retried.
+## Evidence-gated scale inference and numeric reconciliation
 
-Published free-tier limits:
-- DalalOS Free: 500 REST credits/month (REST and MCP allowances are separate). Most REST routes cost one credit; financial trends cost four; bulk routes scale at roughly one credit per 25 requested rows with a minimum of two; the changes/filings feed costs one credit per filing returned. Credits reset on the first of each month IST.
-- Fincrux Hobby: five API requests per day (account-level).
+To support a cautious cross-provider comparison when Fincrux omits unit metadata, the isolated parser now permits **inference**, not silent assumption. It requires all of the following:
 
-Fincrux's limit is not sufficient for a daily 190–250-stock fundamentals sweep. DalalOS has materially more free capacity and publishes bulk-screen pricing; a 190–250-row screen may cost roughly 8–10 credits if the documented bulk pricing applies. This must be confirmed from the actual X-DalalOS-Credits-Charged response before any schedule is designed. Keep Fincrux for selective deep checks and both providers outside the 10-minute market monitor. The current workflow validates one symbol and must not be looped over the universe. Avoid rerunning after a quota response.
+1. DalalOS explicitly declares INR.
+2. At least 12 same-period numeric matches across at least four distinct line items and three distinct periods.
+3. One unique candidate scale must place every matched value within 0.1% of the corresponding DalalOS value.
+4. The report labels the result `INFERRED_BY_CROSS_PROVIDER`, not provider-declared metadata, and includes the evidence and threshold.
+
+The actual ADANIPORTS live values provide 20 matches across five line items and four quarters. The inferred Fincrux scale is INR crore (10,000,000 rupees per displayed unit); the largest relative difference among the 20 anchor values is approximately 0.0286%, below the 0.1% threshold. This supports the inferred scale for this issuer/sample; it does not prove that every Fincrux issuer or endpoint uses the same scale.
+
+The mapped anchor line items are Sales to DalalOS revenue from operations, Interest to interest expense, Depreciation to depreciation, Profit before tax to pretax income after associates, and Net Profit to group net income. Integer crore display values are compared with a half-crore rounding tolerance. Group net profit still carries an attribution caveat; inference and numerical agreement do not erase accounting-definition differences.
+
+### Comparisons that remain restricted
+
+- Total assets at 2026-09-30: Fincrux 196,921 crore versus DalalOS 196,920.52 crore; the 0.48 crore difference is within the half-crore display-rounding tolerance.
+- Borrowings versus DalalOS total debt are shown as a definition-review item, not an accuracy pass. The live sample differs materially and the line-item definitions may not be identical.
+- Fincrux's simplified quarterly Expenses line is not mapped to DalalOS total expenses.
+- Fincrux Operating Profit and Other Income are not directly mapped because their definitions did not consistently reconcile across the four quarters.
+- Fincrux Total Liabilities includes equity in its displayed presentation and equals its Total Assets; it is not compared with DalalOS liabilities-only.
+- Fincrux cash-flow rows are annual in this sample, while the requested DalalOS quarterly response does not provide quarterly cash flow. No annual/quarterly flow comparison is made.
+- Annual Profit & Loss sections are kept separate from quarterly flows.
+
+A successful HTTP 200 or a provider-level PASS is not, by itself, a financial accuracy pass. The reconciliation report distinguishes declared units, inferred units, numeric equality, rounding matches, definition-review items, and non-comparable values.
+
+## One-shot workflow and quota safeguards
+
+The repository's default branch already contains the manual workflow `.github/workflows/isolated-provider-fundamentals-validation.yml`. It checks out `feature/fundamentals-api-validation` and can run one company. The workflow is manual only; do not use it for a universe sweep. A separate branch workflow runs the full repository unit-test suite without provider calls.
+
+The two completed live runs above are sufficient to confirm the real row-major layout and provider response schemas. Avoid another live call unless a specific unresolved discrepancy requires it, because provider quotas are limited. If a future controlled live validation is justified:
+
+- Use one NSE symbol and one statement basis.
+- Check available quota first.
+- Keep one request per provider and never retry HTTP 429, 401, 402 or 403.
+- Do not use a fresh empty quota ledger to bypass account-level limits; the workflow's hosted runner ledger is ephemeral and does not persist between runs.
+- Preserve only the sanitized report. Never upload raw provider payloads, API keys, or the SQLite quota database.
+
+Published free-tier limits in the project notes:
+- DalalOS Free: 500 REST credits/month (REST and MCP allowances are separate); exact charges should be read from the response header when available.
+- Fincrux Hobby: five API requests per day at account level.
+
+Fincrux is not suitable for a daily 190–250-stock fundamentals sweep. Keep these providers out of the 10-minute market monitor. Any broader use must be designed around the documented quotas, data quality, and an account-persistent quota ledger.
 
 ## Endpoints used
 
@@ -37,39 +72,32 @@ Official documentation:
 - https://fincrux.org/docs/company-financials
 - https://fincrux.org/docs/getting-started
 
-## What the test validates
+## Validation coverage
 
-- HTTP status and JSON envelope.
-- Returned NSE symbol and served statement basis.
-- Presence and shape of financial sections.
-- Available quarterly periods and overlap between providers. Fincrux period discovery walks nested arrays and objects, row-major matrices with period headers across columns, date-first/transposed matrices, and object wrappers with headers/columns plus rows/data/values. Month/year labels such as Sep 2026 normalize to calendar month-end (2026-09-30); Indian fiscal labels such as Q2 FY27 normalize to the corresponding calendar quarter-end. Public Fincrux company pages show matrix-style statements, but the API documentation does not fully specify the inner array layout. These supported layouts are parser hypotheses to confirm against the first sanitized live response, not claims about a captured API payload. Only Fincrux quarterly_results and quarterly shareholding are used for quarterly alignment; P&L, balance-sheet, cash-flow and ratio periods are reported separately until their cadence is confirmed. Annual shareholding dates are also excluded from quarterly overlap.
-- A strict Fincrux PASS requires the expected issuer and basis, valid section schemas, non-empty financial rows, at least one extractable reporting period, and at least one extractable quarterly_results period. Non-empty arrays with zero reporting periods are a validation failure, not a PASS.
-- DalalOS freshness is separated into reporting date (as_of), cache refresh time (cached_at), cache age (data_age_seconds), stale flag, reason codes/text, filing date, source-check status and newer-filing indication. An old reporting period is not automatically a stale API cache. Its quarterly financials response can include a balance sheet when present (see `balance_sheet_available`); quarterly cash flow may be unavailable (`cash_flow_available=false`).
-- Explicit rate-limit, authentication, plan-limit, no-data, and schema outcomes.
-- Validation separates API-envelope success, section-schema success, and financial-data/period success. Non-empty rows with no identifiable quarterly reporting period cannot pass. DalalOS standard freshness fields (`as_of`, `cached_at`, `data_age_seconds`, `stale`, `reason_code`) are reported separately from optional detailed freshness metadata. Fincrux `last_updated_at` is parsed for age only when timezone-aware; no timezone is invented for a naive timestamp.
-- Numeric reconciliation extracts matrix line-item/period/value triples and preserves integer precision. Currency and scale conversion occurs only when Fincrux explicitly supplies a recognized INR unit/scale. Revenue, PBT and point-in-time assets are mapped conservatively; expenses and group net profit remain definition-review items. Total liabilities and cash flows are withheld when definitions or cadence do not match the DalalOS quarterly endpoint. No match is declared based on unknown units or coincident dates alone.
-
-Numeric financial values must not be compared until exact line items, reporting periods, currency, scale/units, statement basis, and flow-vs-stock semantics are mapped. In particular, revenue from operations must not be compared with total income, and balance-sheet point-in-time values must not be compared with quarterly flows. The current pilot does not claim a numeric accuracy pass without those checks. Revenue, PBT and total assets are compared on matching periods where possible; expenses and net profit remain definition-review items; borrowings are compared against DalalOS total debt as a review item; Fincrux total liabilities are not directly compared to DalalOS liabilities because the Fincrux display's total-liabilities line includes equity and reconciles to total assets; cash-flow figures are withheld when the requested DalalOS quarterly periods do not carry a cash-flow block. A successful HTTP 200 alone is not an accuracy pass.
-
-Important evidence limitation: the nested-array example currently covered by tests is a synthetic fixture (array[].financials...), not a captured live Fincrux response. No live Fincrux or DalalOS response was available in this validation session. The next live run must preserve only sanitized schema metadata and selected numeric reconciliation values; never publish API keys or unrestricted raw responses.
+- HTTP status and JSON envelope; returned NSE symbol; served statement basis.
+- Section schemas, non-empty financial rows, extractable reporting periods, and a quarterly-results period.
+- Nested arrays and objects; row-major matrices with dates in column headers; date-first/transposed matrices; object wrappers with headers/columns and rows/data/values; malformed and missing-period data.
+- Separate API-envelope, schema, financial-data, and reporting-period statuses.
+- DalalOS reporting date (`as_of`), API cache timestamp (`cached_at`), cache age, stale status, reasons, filing date, source-check status, and newer-filing indication. An old financial reporting period is not automatically a stale cache.
+- Fincrux `last_updated_at` age is calculated only when timezone-aware. Naive timestamps retain a missing-timezone status.
+- Numeric extraction preserves integer precision. Scale inference is evidence-gated and explicitly labelled. No annual/quarterly flow alignment, liabilities/equity conflation, or unsupported line-item mapping is allowed.
 
 ## Safety
 
 - No automatic retry, backoff, or force-refresh.
 - No full raw provider payload or API key is written to the report.
-- No production code, Sheets, Telegram, or monitoring schedule is changed.
+- No production code, Google Sheets, Telegram, or monitoring schedule is changed.
 
+## Local quota ledger, cache and circuit breaker
 
-## Local quota ledger, cache and circuit breaker (isolated pilot)
-
-The one-shot runner now uses `provider_quota.py` with a local SQLite ledger.
+The one-shot runner uses `provider_quota.py` with a local SQLite ledger.
 
 - DalalOS usage is tracked by calendar month in Asia/Kolkata; Fincrux usage is tracked by IST calendar day.
-- Each network request reserves one unit before it is sent. DalalOS actual credit usage is reconciled when the response includes `X-DalalOS-Credits-Charged`; if absent, the one-unit reservation remains as a conservative estimate.
-- Successful API envelopes are cached for six hours using a credential-free request identity (provider, endpoint, symbol and non-secret parameters). Cache hits do not consume quota.
-- HTTP 401, 402, 403 and 429 open the provider circuit for the current quota window. No retry is performed. Other HTTP failures are recorded without retry; they do not automatically open the quota circuit.
-- The default local database is `.stock_intel_provider_quota.sqlite3`. Set `PROVIDER_LEDGER_PATH` to a durable private path when running locally. GitHub-hosted workflow runners are ephemeral; their local SQLite file does not persist across separate workflow runs.
-- The ledger never stores API keys or credential-bearing URLs. Do not upload the SQLite database or raw provider responses as public artifacts.
-- Routine calls are capped at 300 DalalOS credits/month and 3 Fincrux requests/day. The hard caps remain 500/month and 5/day. Set `PROVIDER_PRIORITY_REQUEST=true` only for a ranked high-priority event (fresh weekly -20% crossing, material filing, or verified critical discrepancy) to access the protected reserve; even priority calls cannot exceed the hard cap. The one-shot runner defaults to routine quota.
+- Each network request reserves quota before it is sent. DalalOS actual credit usage is reconciled when `X-DalalOS-Credits-Charged` is available; otherwise the one-unit reservation remains as a conservative estimate.
+- Successful API envelopes are cached for six hours using a credential-free request identity (provider, endpoint, symbol, and non-secret parameters). Cache hits do not consume quota.
+- HTTP 401, 402, 403 and 429 open the provider circuit for the current quota window. No retry is performed.
+- The default local database is `.stock_intel_provider_quota.sqlite3`. Set `PROVIDER_LEDGER_PATH` to a durable private path when running locally. GitHub-hosted runners are ephemeral; their SQLite database does not persist between runs.
+- The ledger never stores API keys or credential-bearing URLs. Do not upload the SQLite database or raw provider responses.
+- Routine calls are capped at 300 DalalOS credits/month and three Fincrux requests/day; hard caps remain 500/month and five/day. The one-shot runner defaults to routine quota.
 
-Tests cover IST quota windows, atomic cap enforcement, charge reconciliation, cache expiry/keying, and no-retry circuit-breaker behaviour. The API runner tests additionally verify cache reuse and that a second request is skipped after HTTP 429.
+The regression suite covers parser layouts, period normalization, strict validation, the actual sanitized live numeric sample, evidence-gated unit inference, reconciliation restrictions, IST quota windows, cache expiry, charge reconciliation, and no-retry circuit-breaker behaviour.
