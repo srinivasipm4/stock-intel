@@ -135,7 +135,6 @@ def search_newsdata_once(
         "q": query_groups[0],
         "country": "in",
         "language": "en",
-        "timeframe": "48",
         "size": MAX_RESULTS,
     }
     active_session = session or requests.Session()
