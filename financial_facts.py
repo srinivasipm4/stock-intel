@@ -14,6 +14,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
+# SEBI Integrated Filing tags ScripCode as numeric-looking text, not an
+# XBRL monetary/measure fact. Keep it in text metadata, not the numeric facts.
+NON_NUMERIC_IDENTIFIER_CONCEPTS = {"scripcode"}
+
+
 def _local_name(tag):
     return str(tag).split("}")[-1].lower()
 
@@ -215,6 +220,7 @@ def extract_xbrl_facts(xml_bytes):
                 }
 
     facts = []
+    text_facts = []
     for node in root.iter():
         context_ref = _attribute_by_local_name(node, "contextRef").strip()
         if not context_ref:
@@ -226,15 +232,48 @@ def extract_xbrl_facts(xml_bytes):
             continue
 
         raw = _text(node)
+        concept_qname = _attribute_by_local_name(node, "name") or str(node.tag)
+        concept_local_name = _local_name(node.tag)
+        unit_ref = _attribute_by_local_name(node, "unitRef").strip()
+
+        # Text metadata may look numeric (SEBI ScripCode is the canonical
+        # example) but is not a monetary quantity and must not require unitRef.
+        if not unit_ref and concept_local_name in NON_NUMERIC_IDENTIFIER_CONCEPTS:
+            text_facts.append({
+                "concept": concept_local_name,
+                "concept_qname": concept_qname,
+                "namespace": _namespace(node.tag),
+                "value": raw,
+                "context_ref": context_ref,
+                "entity": context["entity"],
+                "entity_scheme": context["entity_scheme"],
+                "period": context["period"],
+                "dimensions": context["dimensions"],
+            })
+            continue
+
         numeric, normalization_error = _parse_numeric_value(
             raw,
             scale=_attribute_by_local_name(node, "scale"),
             sign=_attribute_by_local_name(node, "sign"),
         )
         if numeric is None:
+            # Preserve bounded nonnumeric metadata for issuer, basis and
+            # presentation checks. Do not retain long explanatory text blocks.
+            if not unit_ref and raw and len(raw) <= 2000:
+                text_facts.append({
+                    "concept": concept_local_name,
+                    "concept_qname": concept_qname,
+                    "namespace": _namespace(node.tag),
+                    "value": raw,
+                    "context_ref": context_ref,
+                    "entity": context["entity"],
+                    "entity_scheme": context["entity_scheme"],
+                    "period": context["period"],
+                    "dimensions": context["dimensions"],
+                })
             continue
 
-        unit_ref = _attribute_by_local_name(node, "unitRef").strip()
         unit = units.get(unit_ref, {
             "measures": [],
             "is_divide": False,
@@ -243,7 +282,6 @@ def extract_xbrl_facts(xml_bytes):
         })
         if not unit_ref or not unit.get("measures"):
             normalization_error = "missing or unknown XBRL unitRef"
-        concept_qname = _attribute_by_local_name(node, "name") or str(node.tag)
         if ":" in concept_qname and not concept_qname.startswith("{"):
             concept_prefix, concept_local = concept_qname.split(":", 1)
             concept_namespace = namespace_map.get(concept_prefix, "")
@@ -285,10 +323,17 @@ def extract_xbrl_facts(xml_bytes):
         "units": units,
         "schema_refs": sorted(set(schema_refs)),
         "facts": facts,
+        "text_facts": text_facts,
     }
 
 
-def validate_xbrl_result(result, expected_entity_ids):
+def validate_xbrl_result(
+    result,
+    expected_entity_ids,
+    expected_entity_schemes=None,
+    expected_metadata=None,
+    expected_period=None,
+):
     """Require one exact expected issuer identity and valid reporting contexts."""
     expected = {
         str(value).strip()
@@ -303,9 +348,49 @@ def validate_xbrl_result(result, expected_entity_ids):
     if actual != actual.intersection(expected):
         return False, "XBRL entity identifier does not match the verified issuer."
 
+    if expected_entity_schemes:
+        allowed_schemes = {
+            str(value).strip()
+            for value in expected_entity_schemes
+            if str(value).strip()
+        }
+        actual_schemes = {
+            str(record.get("scheme") or "").strip()
+            for record in result.get("entity_records", [])
+            if str(record.get("scheme") or "").strip()
+        }
+        if len(actual_schemes) != 1 or not actual_schemes.issubset(allowed_schemes):
+            return False, "XBRL entity identifier scheme does not match the verified issuer master."
+
+    if expected_metadata:
+        text_facts = result.get("text_facts", [])
+        for concept_name, expected_value in expected_metadata.items():
+            expected_text = str(expected_value).strip().casefold()
+            actual_values = {
+                str(item.get("value") or "").strip().casefold()
+                for item in text_facts
+                if str(item.get("concept") or "").casefold() == str(concept_name).casefold()
+            }
+            if expected_text not in actual_values:
+                return False, f"XBRL filing metadata mismatch for {concept_name}."
+
     facts = result.get("facts", [])
     if not facts:
         return False, "No numeric facts with valid contexts were extracted."
+    if expected_period:
+        expected_period_lower = {
+            str(key).lower(): str(value)
+            for key, value in expected_period.items()
+        }
+        matching_period = False
+        for fact in facts:
+            period = fact.get("period") or {}
+            if all(period.get(key) == value for key, value in expected_period_lower.items()):
+                matching_period = True
+                break
+        if not matching_period:
+            return False, "XBRL facts do not contain the expected reporting period."
+
     for fact in facts:
         period = fact.get("period") or {}
         if fact.get("period_class") == "INVALID":
