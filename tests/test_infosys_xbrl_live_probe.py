@@ -4,7 +4,7 @@ from infosys_xbrl_live_probe import run_probe
 
 
 EXPECTED_RAW_URL = (
-    "https://nsearchives.nseindia.com/corporate/xbrl/"
+    "https://nsearchives.nseindia.in/corporate/xbrl/"
     "INTEGRATED_FILING_INDAS_TEST_INFOSYS_WEB.xml"
 )
 
