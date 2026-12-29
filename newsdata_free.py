@@ -105,7 +105,11 @@ def search_newsdata_once(
     session=None,
     api_key: str | None = None,
 ) -> dict[str, Any]:
-    key = (api_key if api_key is not None else os.environ.get("NEWS_DATA_API_KEY", "")).strip()
+    key = (
+        api_key if api_key is not None
+        else os.environ.get("NEWSDATA_API_KEY")
+        or os.environ.get("NEWS_DATA_API_KEY", "")
+    ).strip()
     phrases = list(company_phrases or TEST_COMPANIES)
     query_groups = build_query_groups(phrases)
 
