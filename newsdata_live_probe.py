@@ -7,7 +7,7 @@ from pathlib import Path
 from newsdata_free import search_newsdata_once
 
 if __name__ == "__main__":
-    report = search_newsdata_once()
+    report = search_newsdata_once(['Reliance'])
     Path("newsdata-live-validation.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
