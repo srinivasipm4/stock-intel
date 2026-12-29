@@ -23,6 +23,7 @@ CONSTANTS = {
 FUNCTION_NAMES = {
     "_xml_local_name",
     "_xml_element_text",
+    "_government_feed_text",
     "_extract_government_feed_items",
     "_classify_government_article",
     "collect_government_rss",
