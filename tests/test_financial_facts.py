@@ -123,6 +123,41 @@ class FinancialFactsTests(unittest.TestCase):
         self.assertEqual(classify_period({"startdate": "2026-04-01", "enddate": "2026-12-31"}), "NINE_MONTH_DURATION")
         self.assertEqual(classify_period({"startdate": "2025-04-01", "enddate": "2026-03-31"}), "TWELVE_MONTH_DURATION")
 
+    def test_rejects_numeric_facts_without_a_known_unit(self):
+        xml = b'<xbrl><context id="c1"><entity><identifier>L12345</identifier></entity><period><instant>2026-06-30</instant></period></context><Revenue contextRef="c1">100</Revenue></xbrl>'
+        result = extract_xbrl_facts(xml)
+        self.assertEqual(len(result["facts"]), 1)
+        self.assertFalse(validate_xbrl_result(result, {"L12345"})[0])
+
+        unknown = b'<xbrl><context id="c1"><entity><identifier>L12345</identifier></entity><period><instant>2026-06-30</instant></period></context><Revenue contextRef="c1" unitRef="MISSING">100</Revenue></xbrl>'
+        result = extract_xbrl_facts(unknown)
+        self.assertFalse(validate_xbrl_result(result, {"L12345"})[0])
+
+    def test_period_classification_rejects_partial_calendar_quarters(self):
+        from financial_facts import classify_period
+
+        self.assertEqual(
+            classify_period({"startdate": "2026-04-15", "enddate": "2026-06-30"}),
+            "OTHER_DURATION",
+        )
+
+    def test_ratio_unit_preserves_numerator_and_denominator(self):
+        xml = b"""<xbrl xmlns="http://www.xbrl.org/2003/instance">
+          <context id="c1"><entity><identifier>L12345</identifier></entity>
+            <period><instant>2026-06-30</instant></period></context>
+          <unit id="INRPerShare"><divide>
+            <unitNumerator><measure>iso4217:INR</measure></unitNumerator>
+            <unitDenominator><measure>xbrli:shares</measure></unitDenominator>
+          </divide></unit>
+          <EarningsPerShare contextRef="c1" unitRef="INRPerShare">5.25</EarningsPerShare>
+        </xbrl>"""
+        fact = extract_xbrl_facts(xml)["facts"][0]
+        self.assertEqual(fact["unit_numerator"], ["iso4217:INR"])
+        self.assertEqual(fact["unit_denominator"], ["xbrli:shares"])
+        self.assertTrue(validate_xbrl_result(
+            extract_xbrl_facts(xml), {"L12345"}
+        )[0])
+
     def test_rejects_numeric_facts_without_context(self):
         result = extract_xbrl_facts(
             b'<xbrl><Revenue contextRef="missing" unitRef="INR">10</Revenue></xbrl>'
