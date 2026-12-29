@@ -150,10 +150,37 @@ def search_newsdata_once(
     )
     report["request_count"] = 1
     report["http_status"] = response.status_code
+    report["rate_limit_headers"] = {
+        "x-ratelimit-limit": response.headers.get("X-RateLimit-Limit"),
+        "x-ratelimit-remaining": response.headers.get("X-RateLimit-Remaining"),
+        "x-api-limit-remaining": response.headers.get("X-API-Limit-Remaining"),
+    }
     if response.status_code == 429:
         report["status"] = "rate_limited_no_retry"
         return report
-    response.raise_for_status()
+    if response.status_code != 200:
+        try:
+            error_payload = response.json()
+        except ValueError:
+            error_payload = {}
+        if isinstance(error_payload, dict):
+            report["error_code"] = (
+                error_payload.get("code")
+                or error_payload.get("results", {}).get("code")
+                if isinstance(error_payload.get("results"), dict)
+                else error_payload.get("code")
+            )
+            report["error_message"] = str(
+                error_payload.get("message")
+                or error_payload.get("results", {}).get("message")
+                if isinstance(error_payload.get("results"), dict)
+                else error_payload.get("message")
+                or response.text[:240]
+            )[:240]
+        else:
+            report["error_message"] = response.text[:240]
+        report["status"] = "request_failed_no_retry"
+        return report
     try:
         payload = response.json()
     except ValueError:
