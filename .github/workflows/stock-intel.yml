@@ -16,8 +16,6 @@ on:
           - financial_intel
           - sheet_audit
           - finstack_test
-          - upstox_test
-          - dalal_fincrux_test
   schedule:
     # Watchlist monitoring only during 09:03-15:23 IST (03:33-09:53 UTC), Monday-Friday.
     # Python enforces weekday and market-hour guards; no exchange holiday lookup.
@@ -35,7 +33,7 @@ jobs:
     concurrency:
       group: stock-intel-monitor-${{ github.event_name == 'schedule' && github.event.schedule == '31 11 * * *' && 'mainwatchlist' || github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist' && 'mainwatchlist' || github.run_id }}
       cancel-in-progress: false
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test' || github.event.inputs.run_mode == 'sheet_audit')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test' || github.event.inputs.run_mode == 'sheet_audit')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -213,6 +211,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'finstack_test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -222,51 +222,24 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Finstack company-data package
-        run: pip install "finstack[company]"
+      - name: Install only the Finstack components used by the permitted-source pilot
+        run: python -m pip install --disable-pip-version-check "finstack==0.8.0" feedparser gdeltdoc
 
-      - name: Test Adani Ports financial data (read-only)
-        run: python finstack-test.py
+      - name: Compile isolated Finstack pilot
+        run: python -m py_compile finstack_validation.py
 
-  upstox-test:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'upstox_test' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install test dependency
-        run: pip install requests
-
-      - name: Test Upstox Company Fundamentals (read-only)
+      - name: Run permitted-source, read-only Finstack validation
         env:
-          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
-        run: python upstox-test.py
+          FINSTACK_POLICY: permitted
+        run: python finstack_validation.py
 
-  dalal-fincrux-test:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'dalal_fincrux_test' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Upload sanitized Finstack validation report
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          python-version: "3.11"
+          name: finstack-validation
+          path: finstack-validation.json
+          if-no-files-found: ignore
+          retention-days: 14
 
-      - name: Install test dependency
-        run: pip install requests
 
-      - name: Test DalalOS and Fincrux company financials (read-only)
-        env:
-          DALAL_API_KEY: ${{ secrets.DALAL_API_KEY }}
-          FINCRUX_API_KEY: ${{ secrets.FINCRUX_API_KEY }}
-        run: python fundamentals-api-test.py
