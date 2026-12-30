@@ -141,6 +141,14 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         self.assertIn("archive_rows.append(article)", body)
         self.assertIn("def record_news_article(article):", SOURCE)
         self.assertIn("matched_news_by_code = {}", body)
+        self.assertLess(
+            body.index("record_news_articles_batch(archive_rows, chunk_size=100)"),
+            body.index("for stock in stocks:")
+        )
+        self.assertLess(
+            body.index("record_news_articles_batch(archive_rows, chunk_size=100)"),
+            body.index("analyze_weekly_stock_change(")
+        )
 
 class MainWatchlistPriorityRetryTests(unittest.TestCase):
     def test_ai_failure_retries_priority_event_within_seven_days(self):
