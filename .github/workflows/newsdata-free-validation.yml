@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      NEWSDATA_API_KEY: \${{ secrets.NEWSDATA_API_KEY || secrets.NEWS_DATA_API_KEY }}
+      NEWSDATA_API_KEY: ${{ secrets.NEWSDATA_API_KEY || secrets.NEWS_DATA_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,7 +34,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/stock-intel/newsdata-quota.sqlite3
-          key: newsdata-validation-quota-\${{ github.run_id }}
+          key: newsdata-validation-quota-${{ github.run_id }}
           restore-keys: |
             newsdata-validation-quota-
       - name: Compile adapter, probe and tests
