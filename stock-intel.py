@@ -732,23 +732,27 @@ def _log_news_provider_usage_summary():
 
 
 # Tavily free-tier budget: keep 50 of 1,000 credits unallocated.
-# Monthly allocation: 700 MainWatchlist + 100 Watchlist + 150 shared reserve.
+# Advanced trigger searches cost 2 credits each. In search-count terms the
+# 700/100/150 credit split supports 350 MainWatchlist, 50 Watchlist and
+# 75 shared-reserve searches per month (475 total).
 TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT = 950
 MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION = 700
 WATCHLIST_TAVILY_MONTHLY_ALLOCATION = 100
 TAVILY_MONTHLY_RESERVE = 150
+TAVILY_ADVANCED_SEARCH_CREDITS = 2
 
-# Daily burst guards supplement (but do not replace) the monthly budget.
-MAINWATCHLIST_TAVILY_DAILY_LIMIT = 30
-WATCHLIST_TAVILY_DAILY_LIMIT = 10
+# Daily burst guards are measured in credits, not requests. These preserve
+# the previous maxima of 30 MainWatchlist and 10 Watchlist searches per day.
+MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 60
+WATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 20
 
 
-def reserve_provider_credit(provider_name, purpose):
-    """Reserve one provider credit in Apps Script before making an external call.
+def reserve_provider_credit(provider_name, purpose, credits=1):
+    """Atomically reserve provider credits in Apps Script before an external call.
 
-    The Apps Script ScriptProperties ledger is shared by scheduled runs and
-    enforces purpose allocations, a shared reserve, a monthly hard cap, and
-    per-purpose daily burst guards. Fail closed when the quota endpoint is unavailable.
+    Tavily trigger searches reserve two credits per Advanced Search. NewsData
+    requests retain their one-request/one-credit reservation. The shared
+    ledger enforces monthly allocations, reserve, hard cap and daily burst guards.
     """
     api_url = os.getenv("ALERT_WEB_APP_URL")
     api_secret = os.getenv("ALERT_API_SECRET")
@@ -767,6 +771,7 @@ def reserve_provider_credit(provider_name, purpose):
                 "type": "provider_usage_reserve",
                 "provider": provider_name,
                 "purpose": purpose,
+                "credits": credits,
             },
             timeout=20,
         )
@@ -774,13 +779,15 @@ def reserve_provider_credit(provider_name, purpose):
         result = response.json()
         if not result.get("success") or not result.get("allowed"):
             logging.info(
-                "%s search skipped by shared monthly/daily credit gate: purpose=%s used=%s limit=%s",
-                provider_name, purpose, result.get("used"), result.get("limit")
+                "%s search skipped by shared monthly/daily credit gate: "
+                "purpose=%s credits=%s used=%s limit=%s",
+                provider_name, purpose, credits, result.get("used"), result.get("limit")
             )
             return False
         logging.info(
-            "%s credit reserved: purpose=%s used=%s monthly_remaining=%s daily_remaining=%s charged_bucket=%s",
-            provider_name, purpose, result.get("used"),
+            "%s credits reserved: purpose=%s reserved=%s used=%s "
+            "monthly_remaining=%s daily_remaining=%s charged_bucket=%s",
+            provider_name, purpose, credits, result.get("used"),
             result.get("remaining"), result.get("dailyRemaining"),
             result.get("chargedBucket")
         )
@@ -1699,31 +1706,56 @@ def search_tavily_stock_news(
     aliases="",
     purpose="watchlist_alert",
     time_range="week",
+    movement_change=None,
+    movement_window="day",
+    return_answer=False,
 ):
-    """Search recent stock-specific news, charging one Basic Tavily credit."""
+    """Run one Advanced Tavily search and optionally return its generated answer.
+
+    Every trigger search costs two credits. The default list return is retained
+    for compatibility with any existing helper callers; trigger paths request
+    the structured result containing both articles and Tavily's answer.
+    """
+    def finish(articles, answer="", credits=0):
+        if return_answer:
+            return {
+                "articles": articles,
+                "answer": answer,
+                "credits": credits,
+            }
+        return articles
 
     if _news_provider_is_disabled("Tavily"):
-        return []
+        return finish([])
     api_key = os.getenv("TAVILY_API_KEY")
     if not api_key:
         logging.warning("Tavily API key is not configured.")
-        return []
+        return finish([])
 
-    # Every Tavily call, including the existing Watchlist alert path, reserves
-    # from the same Apps Script monthly ledger. Basic Search is fixed at one
-    # credit; automatic upgrades and Advanced Search remain disabled.
-    if not reserve_provider_credit("Tavily", purpose):
+    if not reserve_provider_credit(
+        "Tavily", purpose, credits=TAVILY_ADVANCED_SEARCH_CREDITS
+    ):
         _news_usage_entry("Tavily")["skipped"] += 1
-        NEWS_PROVIDER_DISABLED["Tavily"] = "Shared daily credit reservation denied or unavailable."
-        return []
+        NEWS_PROVIDER_DISABLED["Tavily"] = (
+            "Shared daily credit reservation denied or unavailable."
+        )
+        return finish([])
 
     identity = company_name or stock_name
+    movement_text = (
+        f"{movement_window} price change {float(movement_change):+.2f}%"
+        if movement_change is not None
+        else f"{movement_window} price decline"
+    )
     query = (
-        f'"{identity}" {stock_code} '
-        f'NSE BSE shares stock latest news announcement'
+        f'"{identity}" {stock_code} NSE BSE Indian shares stock '
+        f"{movement_text}. What recent company-specific announcements, "
+        "exchange disclosures, regulatory actions, sector developments or "
+        "market events may explain this fall? Prioritise recent reliable "
+        "sources and distinguish reported facts from possible explanations."
     )
     if aliases:
-        query += f" {aliases}"
+        query += f" Company aliases: {aliases}"
 
     try:
         _news_usage_entry("Tavily")["attempts"] += 1
@@ -1736,11 +1768,11 @@ def search_tavily_stock_news(
             json={
                 "query": query,
                 "topic": "news",
-                "search_depth": "basic",
+                "search_depth": "advanced",
                 "time_range": time_range,
                 "filter_by_published_date": True,
                 "max_results": 5,
-                "include_answer": False,
+                "include_answer": "basic",
                 "include_raw_content": False,
                 "auto_parameters": False,
                 "include_usage": True,
@@ -1749,18 +1781,38 @@ def search_tavily_stock_news(
         )
 
         response.raise_for_status()
-        _news_usage_entry("Tavily")["successes"] += 1
         payload = response.json()
-        usage = payload.get("usage") if isinstance(payload, dict) else {}
-        actual_credits = usage.get("credits", 1) if isinstance(usage, dict) else 1
+        if not isinstance(payload, dict):
+            raise ValueError("Tavily returned an invalid response shape.")
+        _news_usage_entry("Tavily")["successes"] += 1
+        usage = payload.get("usage")
+        actual_credits = usage.get("credits") if isinstance(usage, dict) else None
         logging.info(
-            "TAVILY_USAGE purpose=%s search_depth=basic credits=%s request_id=%s",
-            purpose, actual_credits, payload.get("request_id", "unavailable")
+            "TAVILY_USAGE purpose=%s search_depth=advanced reserved_credits=%s "
+            "actual_credits=%s request_id=%s",
+            purpose, TAVILY_ADVANCED_SEARCH_CREDITS, actual_credits,
+            payload.get("request_id", "unavailable")
         )
+        if actual_credits is not None:
+            try:
+                if int(actual_credits) > TAVILY_ADVANCED_SEARCH_CREDITS:
+                    NEWS_PROVIDER_DISABLED["Tavily"] = (
+                        "Unexpected Tavily usage above the two-credit reservation."
+                    )
+                    logging.error(
+                        "Tavily reported %s credits for a two-credit Advanced Search; "
+                        "disabling further Tavily calls for this run.",
+                        actual_credits
+                    )
+            except (TypeError, ValueError):
+                logging.warning("Tavily returned a non-numeric usage.credits value.")
 
         articles = []
         excluded_non_news = 0
         for result in payload.get("results", []):
+            if not isinstance(result, dict):
+                excluded_non_news += 1
+                continue
             title = str(result.get("title", "")).strip()
             link = str(result.get("url", "")).strip()
             published = str(result.get("published_date") or "").strip()
@@ -1806,7 +1858,11 @@ def search_tavily_stock_news(
             "excluded %s profile, undated or invalid results",
             len(articles), stock_name, stock_code, excluded_non_news
         )
-        return articles
+        return finish(
+            articles,
+            str(payload.get("answer") or "").strip(),
+            actual_credits or TAVILY_ADVANCED_SEARCH_CREDITS
+        )
 
     except Exception as error:
         stats = _news_usage_entry("Tavily")
@@ -1816,7 +1872,45 @@ def search_tavily_stock_news(
             "Tavily search failed for %s (%s): %s",
             stock_name, stock_code, error
         )
-        return []
+        return finish([])
+
+
+def format_tavily_trigger_summary(search_result, max_chars=320):
+    """Return a short, attributed Tavily summary with one source reference."""
+    result = search_result if isinstance(search_result, dict) else {}
+    answer = re.sub(r"\s+", " ", str(result.get("answer") or "")).strip()
+    if not answer:
+        if result.get("credits"):
+            answer = (
+                "Tavily returned search results but no generated explanation."
+            )
+        else:
+            answer = (
+                "No Tavily-generated explanation was available for this trigger."
+            )
+
+    limit = max(80, int(max_chars))
+    if len(answer) > limit:
+        clipped = answer[:limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
+        answer = (clipped or answer[:limit - 1]) + "…"
+
+    articles = result.get("articles") or []
+    source = ""
+    if articles and isinstance(articles[0], dict):
+        title = re.sub(r"\s+", " ", str(articles[0].get("title") or "")).strip()
+        published = str(articles[0].get("published") or "").strip()
+        if title:
+            if len(title) > 110:
+                title = title[:107].rsplit(" ", 1)[0].rstrip() + "…"
+            source = f"\nSource: {title}"
+            if published:
+                source += f" ({published[:10]})"
+
+    return (
+        "Possible catalyst from Tavily (not proof of cause): "
+        + answer
+        + source
+    )
 
 AI_RETRYABLE_STATUS_CODES = {408, 425, 500, 502, 503, 504}
 AI_MAX_RETRY_ATTEMPTS = 2
@@ -4116,17 +4210,18 @@ def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days
 
 
 def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
-    """Use the small free-tier Tavily allowance for missing direct company news."""
+    """Search only fresh weekly -20% priority events, never normal rotation stocks."""
+    explanations = {}
     if not os.getenv("TAVILY_API_KEY") or not stocks:
-        return daily_news
+        return daily_news, explanations
 
-    # The shared ScriptProperties ledger enforces monthly allocations and a
-    # 30-search daily burst guard for this MainWatchlist run. Fresh priority
-    # crossings/retries are considered before ordinary rotation stocks.
-    ordered_stocks = sorted(
-        list(stocks),
-        key=lambda row: not bool(row.get("_fresh_weekly_crossing", False))
-    )
+    # A two-credit Advanced Search is charged per trigger, not per crossed
+    # threshold. The existing 30-search daily guard is now expressed in credits.
+    max_searches = MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT // TAVILY_ADVANCED_SEARCH_CREDITS
+    priority_stocks = [
+        stock for stock in stocks
+        if bool(stock.get("_fresh_weekly_crossing", False))
+    ]
     seen_urls = {
         canonicalize_news_url(str(article.get("link", "")))
         for article in daily_news
@@ -4135,35 +4230,33 @@ def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
     searched = 0
     added = 0
 
-    for stock in ordered_stocks:
-        if searched >= MAINWATCHLIST_TAVILY_DAILY_LIMIT:
+    for stock in priority_stocks:
+        if searched >= max_searches:
+            logging.warning(
+                "MainWatchlist Tavily daily burst cap reached; %s priority "
+                "trigger(s) remain without Tavily enrichment.",
+                len(priority_stocks) - searched
+            )
             break
         code = str(stock.get("CODE", "")).strip()
         name = str(stock.get("STOCK", code)).strip()
         if not code:
             continue
 
-        existing_matches = get_daily_stock_news(stock, daily_news)
-        direct_match = any(
-            item.get("daily_relevance") == "DIRECT_COMPANY"
-            for item in existing_matches
-        )
-        is_priority = bool(stock.get("_fresh_weekly_crossing", False))
-        if direct_match and not is_priority:
-            continue
-
-        results = search_tavily_stock_news(
+        search_result = search_tavily_stock_news(
             stock_name=name,
             stock_code=code,
             company_name=str(stock.get("COMPANY", "")).strip(),
             aliases=str(stock.get("ALIASES", "")).strip(),
             purpose="mainwatchlist_daily",
-            time_range="day",
+            time_range="week",
+            movement_change=stock.get("_priority_crossing_value"),
+            movement_window="week",
+            return_answer=True,
         )
-        # Count every reserved query, including a zero-result response, against
-        # the MainWatchlist daily burst guard. Stop after a denied reservation
-        # or provider circuit-breaker instead of iterating through more stocks.
         searched += 1
+        explanations[code] = format_tavily_trigger_summary(search_result)
+        results = search_result.get("articles", [])
         if _news_provider_is_disabled("Tavily"):
             break
 
@@ -4182,11 +4275,12 @@ def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
             added += 1
 
     logging.info(
-        "MainWatchlist Tavily enrichment completed: searched=%s daily_max=%s "
-        "new_recent_articles=%s; priority stocks considered first.",
-        searched, MAINWATCHLIST_TAVILY_DAILY_LIMIT, added
+        "MainWatchlist trigger-only Tavily searches completed: priority_triggers=%s "
+        "searched=%s daily_max=%s new_recent_articles=%s; normal rotation uses "
+        "no Tavily credits.",
+        len(priority_stocks), searched, max_searches, added
     )
-    return daily_news
+    return daily_news, explanations
 
 
 def run_daily_mainwatchlist_batch():
@@ -4291,9 +4385,12 @@ def run_daily_mainwatchlist_batch():
         MAINWATCHLIST_ROTATION_DAYS
     )
 
-    # Selective Tavily enrichment is limited to the selected AI queue, with
-    # fresh -20% crossings/retries first and a maximum of 30 daily searches.
-    daily_news = enrich_mainwatchlist_news_with_tavily(stocks, daily_news)
+    # Tavily Advanced Search is reserved exclusively for fresh weekly
+    # -20% crossings and their eligible completion retries; normal rotation
+    # stocks never spend this trigger-only allocation.
+    daily_news, tavily_explanations = enrich_mainwatchlist_news_with_tavily(
+        stocks, daily_news
+    )
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
     # News_History is an archive; sentiment inference is not run over the
@@ -4470,6 +4567,11 @@ def run_daily_mainwatchlist_batch():
                     message += (
                         f"\nVolume vs 20-day average: {average_multiple:.2f}x"
                     )
+                tavily_summary = tavily_explanations.get(code) or (
+                    "No Tavily explanation was available (quota, provider or "
+                    "response limit)."
+                )
+                message += f"\n\n🔎 TAVILY EXPLANATION\n{tavily_summary}"
                 message += f"\n\n📰 AI NEWS ANALYSIS\n{analysis}"
 
                 send_telegram_message(message)
@@ -4818,24 +4920,26 @@ def run_watchlist_monitor():
             )
             continue
 
-        # Search Tavily only for newly triggered -5% or -10% alerts.
-        tavily_news = []
-        major_drop_triggered = any(
-            level in ("-5%", "-10%")
-            for _, level in new_levels
+        # One Advanced Tavily Search per newly triggered stock event, even
+        # when multiple thresholds are crossed in the same monitoring run.
+        # All Watchlist levels (-2%, -5%, -10%) receive the same explanation.
+        tavily_result = search_tavily_stock_news(
+            stock_name=stock_name,
+            stock_code=stock,
+            company_name=str(
+                stock_row.get("COMPANY", "")
+            ).strip(),
+            aliases=str(
+                stock_row.get("ALIASES", "")
+            ).strip(),
+            purpose="watchlist_alert",
+            time_range="week",
+            movement_change=price_change,
+            movement_window="day",
+            return_answer=True,
         )
-
-        if major_drop_triggered:
-            tavily_news = search_tavily_stock_news(
-                stock_name=stock_name,
-                stock_code=stock,
-                company_name=str(
-                    stock_row.get("COMPANY", "")
-                ).strip(),
-                aliases=str(
-                    stock_row.get("ALIASES", "")
-                ).strip()
-            )
+        tavily_news = tavily_result.get("articles", [])
+        tavily_summary = format_tavily_trigger_summary(tavily_result)
 
         # Send one consolidated message if several levels
         # were crossed between scheduled scans.
@@ -4891,6 +4995,8 @@ def run_watchlist_monitor():
             "Watchlist price threshold; no cause has been verified."
         )
         message += (
+            "\n\n🔎 TAVILY EXPLANATION\n"
+            f"{tavily_summary}"
             "\n\n📰 AI NEWS ANALYSIS\n"
             f"{ai_placeholder}"
         )
