@@ -50,26 +50,45 @@ function reserveProviderCredit(data) {
     const properties = PropertiesService.getScriptProperties();
 
     if (provider === "TAVILY") {
-      const DAILY_LIMIT = 8;
+      const purpose = String(data.purpose || "").trim().toUpperCase();
+      let dailyLimit = 0;
+      let bucket = "";
+
+      // Protect both use cases: keep five daily credits for MainWatchlist
+      // enrichment and three for the higher-priority intraday Watchlist alerts.
+      if (purpose === "MAINWATCHLIST_DAILY") {
+        dailyLimit = 5;
+        bucket = "MAINWATCHLIST";
+      } else if (purpose === "WATCHLIST_ALERT") {
+        dailyLimit = 3;
+        bucket = "WATCHLIST";
+      } else {
+        return jsonResponse({
+          success: false,
+          allowed: false,
+          error: "Unsupported Tavily purpose."
+        });
+      }
+
       const dateKey = Utilities.formatDate(
         new Date(),
         "Asia/Kolkata",
         "yyyyMMdd"
       );
-      const propertyKey = "TAVILY_DAILY_CREDITS_" + dateKey;
+      const propertyKey = "TAVILY_DAILY_CREDITS_" + bucket + "_" + dateKey;
       const used = Number(properties.getProperty(propertyKey) || 0);
 
       if (!Number.isFinite(used) || used < 0) {
         throw new Error("Invalid saved Tavily daily usage counter.");
       }
-      if (used >= DAILY_LIMIT) {
+      if (used >= dailyLimit) {
         return jsonResponse({
           success: true,
           allowed: false,
           provider: "Tavily",
-          purpose: String(data.purpose || ""),
+          purpose: purpose,
           used: used,
-          limit: DAILY_LIMIT,
+          limit: dailyLimit,
           remaining: 0
         });
       }
@@ -80,10 +99,11 @@ function reserveProviderCredit(data) {
         success: true,
         allowed: true,
         provider: "Tavily",
-        purpose: String(data.purpose || ""),
+        purpose: purpose,
         used: reserved,
-        limit: DAILY_LIMIT,
-        remaining: DAILY_LIMIT - reserved
+        limit: dailyLimit,
+        remaining: dailyLimit - reserved,
+        projectDailyLimit: 8
       });
     }
 
