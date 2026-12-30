@@ -217,12 +217,12 @@ class TavilyDailyQuotaTests(unittest.TestCase):
                         except (ValueError, TypeError):
                             pass
         self.assertEqual(assignments["TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT"], 950)
-        self.assertEqual(assignments["MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION"], 700)
-        self.assertEqual(assignments["WATCHLIST_TAVILY_MONTHLY_ALLOCATION"], 100)
+        self.assertEqual(assignments["MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION"], 300)
+        self.assertEqual(assignments["WATCHLIST_TAVILY_MONTHLY_ALLOCATION"], 500)
         self.assertEqual(assignments["TAVILY_MONTHLY_RESERVE"], 150)
         self.assertEqual(assignments["TAVILY_ADVANCED_SEARCH_CREDITS"], 2)
-        self.assertEqual(assignments["MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT"], 60)
-        self.assertEqual(assignments["WATCHLIST_TAVILY_DAILY_CREDIT_LIMIT"], 20)
+        self.assertEqual(assignments["MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT"], 30)
+        self.assertEqual(assignments["WATCHLIST_TAVILY_DAILY_CREDIT_LIMIT"], 50)
         self.assertEqual(
             assignments["TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT"],
             assignments["MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION"]
