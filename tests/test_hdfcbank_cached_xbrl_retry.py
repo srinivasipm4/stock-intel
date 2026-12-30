@@ -59,6 +59,9 @@ class HdfcBankCachedXbrlRetryTests(unittest.TestCase):
         self.assertEqual(report["issuer_and_period_status"], "passed", report)
         self.assertEqual(report["overall_status"], "passed")
         self.assertEqual(report["financial_reconciliation_status"], "not_attempted")
+        self.assertGreater(report["fact_catalog_count"], 0)
+        self.assertIn("revenuefromoperations", {item["concept"] for item in report["fact_catalog"]})
+        self.assertEqual(report["period_context_count"], 1)
         self.assertFalse(report["filing_index_evidence"]["index_requeried"])
 
     def test_wrong_entity_fails_closed(self):
