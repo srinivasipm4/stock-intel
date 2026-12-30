@@ -50,5 +50,9 @@ jobs:
         run: python -m pip install --disable-pip-version-check requests
       - name: Compile NewsData adapter
         run: python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
+      - name: Syntax-check Apps Script quota and bulk-archive patch
+        run: |
+          cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
+          node --check /tmp/NewsBatchUsagePatch.js
       - name: Run NewsData, Tavily quota and bulk-archive tests
         run: PYTHONPATH=. python -m unittest discover -s tests -p "test_news*.py" -v
