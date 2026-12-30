@@ -2661,8 +2661,9 @@ def analyze_stock_drop(
     stock_context = format_stock_context(
         sector, volume_metrics, daily_change, weekly_change
     )
-    market_snapshot = str(market_snapshot or format_market_snapshot(
-        {"Change": daily_change}
+    market_snapshot = str(market_snapshot or (
+        f"Day Change: {daily_change:+.2f}%"
+        if daily_change is not None else "Market price and valuation metrics are unavailable."
     )).strip()
     external_catalyst_summary = str(external_catalyst_summary or "").strip()
 
@@ -4803,7 +4804,10 @@ def run_daily_mainwatchlist_batch():
                 message = (
                     f"STOCK ALERT: {name}\n"
                     f"{format_market_snapshot(stock, daily_change)}\n"
-                    f"Weekly Change: {weekly_change:+.2f}%\n"
+                    f"Current weekly % change: {weekly_change:+.2f}%\n"
+                    f"Original -20% crossing: "
+                    f"{stock.get('_priority_crossing_value') if stock.get('_priority_crossing_value') is not None else weekly_change:.2f}% "
+                    f"on {stock.get('_priority_crossing_date') or run_date}\n"
                 )
                 message += (
                     f"Volume vs Previous Session: {day_volume_change:+.1f}%\n"
