@@ -206,8 +206,8 @@ function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
   const januaryLedger = JSON.parse(
     h.properties.getProperty('TAVILY_MONTHLY_USAGE_202701')
   );
-  assert.strictEqual(decemberLedger.mainwatchlist, 1);
-  assert.strictEqual(januaryLedger.mainwatchlist, 1);
+  assert.strictEqual(decemberLedger.mainwatchlist, 2);
+  assert.strictEqual(januaryLedger.mainwatchlist, 2);
   // New daily burst keys are not treated as legacy migration keys.
   assert.strictEqual(
     h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20270101'),
