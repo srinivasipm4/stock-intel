@@ -125,7 +125,7 @@ class NewsDataPaginationTests(unittest.TestCase):
         session = SimpleNamespace(get=Mock(side_effect=[
             response(page1), response(page2), response(page3)
         ]))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(session.get.call_count, 3)
         self.assertEqual(report["request_count"], 3)
         self.assertEqual(report["credits_used"], 3)
@@ -195,7 +195,7 @@ class NewsDataPaginationTests(unittest.TestCase):
         session = SimpleNamespace(get=Mock(return_value=response({
             "status": "success", "results": [article()], "nextPage": "more"
         })))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW, max_requests=1)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, max_requests=1, request_interval_seconds=0)
         self.assertEqual(session.get.call_count, 1)
         self.assertEqual(report["stop_reason"], "request_budget_reached")
 
@@ -212,6 +212,71 @@ class NewsDataPaginationTests(unittest.TestCase):
         report = fetch_latest_business_news("", session=session, now=NOW)
         session.get.assert_not_called()
         self.assertEqual(report["request_status"], "skipped_no_api_key")
+
+
+    def test_paces_each_request_and_resumes_from_same_day_checkpoint(self):
+        import tempfile
+        from pathlib import Path
+
+        clock = {"now": 0.0}
+        sleeps = []
+
+        def monotonic():
+            return clock["now"]
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            clock["now"] += seconds
+
+        pages = [
+            response({"status": "success", "results": [article(article_id=f"p{i}", link=f"https://p.example/{i}")], "nextPage": f"token-{i}"})
+            for i in range(1, 3)
+        ]
+        pages.append(response({"status": "success", "results": [article(article_id="p3", link="https://p.example/3")]}))
+        session = SimpleNamespace(get=Mock(side_effect=pages))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint = Path(tmp) / "newsdata-checkpoint.json"
+            first = fetch_latest_business_news(
+                "test-key", session=session, now=NOW, max_requests=2,
+                request_interval_seconds=32, sleep_fn=sleep,
+                monotonic_fn=monotonic, checkpoint_path=checkpoint,
+                checkpoint_every_pages=1,
+            )
+            self.assertEqual(first["stop_reason"], "request_budget_reached")
+            self.assertEqual(first["checkpoint_status"], "incomplete")
+            self.assertEqual(first["article_count"], 2)
+            self.assertEqual(sleeps, [32.0])
+
+            second_session = SimpleNamespace(get=Mock(return_value=pages[2]))
+            second = fetch_latest_business_news(
+                "test-key", session=second_session, now=NOW, max_requests=3,
+                request_interval_seconds=0, checkpoint_path=checkpoint,
+            )
+            self.assertEqual(second_session.get.call_count, 1)
+            self.assertEqual(second["request_count"], 3)
+            self.assertEqual(second["credits_used_this_invocation"], 1)
+            self.assertEqual(second["article_count"], 3)
+            self.assertEqual(second["checkpoint_status"], "complete")
+
+            third_session = SimpleNamespace(get=Mock())
+            third = fetch_latest_business_news(
+                "test-key", session=third_session, now=NOW,
+                checkpoint_path=checkpoint,
+            )
+            third_session.get.assert_not_called()
+            self.assertEqual(third["stop_reason"], "reused_completed_checkpoint")
+            self.assertEqual(third["article_count"], 3)
+
+    def test_fails_closed_when_daily_credit_reservation_is_unavailable(self):
+        session = SimpleNamespace(get=Mock())
+        report = fetch_latest_business_news(
+            "test-key", session=session, now=NOW, request_interval_seconds=0,
+            before_request=lambda: False,
+        )
+        session.get.assert_not_called()
+        self.assertEqual(report["request_status"], "request_failed_no_retry")
+        self.assertEqual(report["stop_reason"], "provider_daily_credit_budget_reached")
 
 
 if __name__ == "__main__":
