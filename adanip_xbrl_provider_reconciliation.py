@@ -321,8 +321,8 @@ def reconcile_provider_sample(result: dict) -> dict:
     ]
 
     balance_sheet = {
-        "total_assets": _find_fact(result, ("totalassets",), EXPECTED_INSTANT),
-        "total_liabilities": _find_fact(result, ("totalliabilities",), EXPECTED_INSTANT),
+        "total_assets": _find_fact(result, ("assets", "totalassets"), EXPECTED_INSTANT),
+        "total_liabilities": _find_fact(result, ("liabilities", "totalliabilities"), EXPECTED_INSTANT),
         "cash": _find_fact(
             result,
             ("cashequivalentsandbankbalances", "cashandcashequivalents", "cashandcash_equivalents"),
