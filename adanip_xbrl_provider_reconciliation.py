@@ -575,6 +575,23 @@ def run_probe(session=None) -> dict:
         context.get("period_class", "")
         for context in facts.get("contexts", {}).values()
     })
+    # Include only selected instant-fact names/values for balance-sheet taxonomy
+    # inspection; no raw provider payload, credentials or full XML is emitted.
+    report["instant_fact_concept_catalog"] = [
+        {
+            "concept": fact.get("concept"),
+            "normalized_value": fact.get("normalized_value"),
+            "unit": fact.get("unit"),
+            "is_dimensioned": fact.get("is_dimensioned"),
+            "dimensions": fact.get("dimensions", []),
+        }
+        for fact in facts.get("facts", [])
+        if (fact.get("period") or {}).get("instant") == "2026-09-30"
+        and any(
+            token in str(fact.get("concept") or "").casefold()
+            for token in ("asset", "liabilit", "cash", "borrow", "equity")
+        )
+    ][:80]
 
     valid, reason = validate_xbrl_result(
         facts,
