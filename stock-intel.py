@@ -4189,6 +4189,18 @@ def run_daily_mainwatchlist_batch():
     )
     daily_news = collect_daily_batch_news(all_stocks)
 
+    # News collection is intentionally long-paced to use the free-tier daily
+    # NewsData allowance. Refresh the MainWatchlist snapshot after collection
+    # so weekly -20% crossings, price context and the AI priority queue use
+    # post-market values rather than the pre-collection snapshot.
+    all_stocks = prioritise_main_watchlist_stocks(
+        get_main_watchlist_stocks(spreadsheet)
+    )
+    logging.info(
+        "Refreshed MainWatchlist snapshot after news collection: %s stocks.",
+        len(all_stocks)
+    )
+
     # Reuse existing sheet data. Daily_Batch_Log is the per-stock daily record;
     # News_History archives evidence; Volume_History enriches priority alerts.
     progress_records = get_all_daily_batch_progress(spreadsheet)
