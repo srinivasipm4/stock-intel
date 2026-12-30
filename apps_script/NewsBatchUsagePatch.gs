@@ -82,7 +82,9 @@ function reserveProviderCredit(data) {
         "Asia/Kolkata",
         "yyyyMMdd"
       );
-      const dailyKey = "TAVILY_DAILY_CREDITS_" + bucket + "_" + dailyDateKey;
+      // Use a new namespace so the next month's legacy migration cannot
+      // re-import daily burst counters written by this monthly-ledger version.
+      const dailyKey = "TAVILY_BURST_CREDITS_" + bucket + "_" + dailyDateKey;
 
       function validatedCounter(value, label) {
         const parsed = Number(value);
