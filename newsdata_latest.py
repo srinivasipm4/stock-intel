@@ -2,7 +2,7 @@
 
 This adapter is called only by the scheduled MainWatchlist daily news scan.
 It uses the v1 Latest endpoint (not the general historical News endpoint),
-makes one request, never paginates or retries, and returns normalized records
+paginates up to a strict per-run credit budget, never retries, and returns normalized records
 for the existing deterministic stock/sector relevance pipeline.
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ import requests
 NEWSDATA_LATEST_URL = "https://newsdata.io/api/1/latest"
 IST = ZoneInfo("Asia/Kolkata")
 MAX_RESULTS_FREE = 10
+MAX_REQUESTS_PER_RUN = 20  # 20 credits = up to 200 raw articles; reserve 180 daily credits.
 LATEST_WINDOW_HOURS = 48
 
 
@@ -198,8 +199,13 @@ def fetch_latest_business_news(
     *,
     session=None,
     now: datetime | None = None,
+    max_requests: int = MAX_REQUESTS_PER_RUN,
 ) -> dict[str, Any]:
-    """Fetch one page of latest Indian English business news; no retries."""
+    """Fetch paginated latest Indian English business news within a strict credit budget.
+
+    The free tier permits 10 articles per request. Each page costs one credit;
+    pagination is bounded by max_requests and never retries a failed page.
+    """
     key = str(api_key or "").strip()
     if not key:
         return {
@@ -210,8 +216,7 @@ def fetch_latest_business_news(
             "counters": {},
         }
 
-    # The Latest endpoint itself is the breaking/latest-news feed. Free users
-    # receive at most 10 articles; the endpoint itself limits the latest window to 48 hours.
+    request_limit = max(1, min(int(max_requests), MAX_REQUESTS_PER_RUN))
     params = {
         "category": "business",
         "country": "in",
@@ -221,67 +226,141 @@ def fetch_latest_business_news(
         "size": MAX_RESULTS_FREE,
     }
     active_session = session or requests.Session()
-    response = active_session.get(
-        NEWSDATA_LATEST_URL,
-        params=params,
-        headers={
-            "X-ACCESS-KEY": key,
-            "User-Agent": "IndianStockIntelligence/1.0 (daily breaking business news)",
-        },
-        timeout=25,
-    )
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = {}
+    accepted: list[dict[str, Any]] = []
+    seen_articles: set[str] = set()
+    seen_pages: set[str] = set()
+    aggregate = {
+        "received": 0,
+        "accepted": 0,
+        "rejected_metadata": 0,
+        "rejected_date": 0,
+        "rejected_duplicate": 0,
+        "rejected_provider_duplicate": 0,
+        "rejected_irrelevant_tag": 0,
+        "rejected_invalid": 0,
+        "date_samples": [],
+    }
+    request_count = 0
+    provider_total_results = 0
+    page_token: str | None = None
+    stop_reason = "no_more_pages"
+    last_http_status: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
 
-    if response.status_code != 200:
-        details = payload.get("results") if isinstance(payload, dict) else {}
-        if isinstance(details, list):
-            details = next((item for item in details if isinstance(item, dict)), {})
-        if not isinstance(details, dict):
-            details = {}
-        return {
-            "request_status": "request_failed_no_retry",
-            "coverage_status": "not_checked",
-            "request_count": 1,
-            "http_status": response.status_code,
-            "error_code": (
+    while request_count < request_limit:
+        page_params = dict(params)
+        if page_token:
+            page_params["page"] = page_token
+        try:
+            response = active_session.get(
+                NEWSDATA_LATEST_URL,
+                params=page_params,
+                headers={
+                    "X-ACCESS-KEY": key,
+                    "User-Agent": "IndianStockIntelligence/1.0 (daily breaking business news)",
+                },
+                timeout=25,
+            )
+        except requests.RequestException as error:
+            request_count += 1
+            stop_reason = "transport_error_no_retry"
+            error_message = str(error)[:240]
+            break
+
+        request_count += 1
+        last_http_status = response.status_code
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+
+        if response.status_code != 200:
+            details = payload.get("results") if isinstance(payload, dict) else {}
+            if isinstance(details, list):
+                details = next((item for item in details if isinstance(item, dict)), {})
+            if not isinstance(details, dict):
+                details = {}
+            error_code = (
                 (payload.get("code") if isinstance(payload, dict) else None)
                 or details.get("code")
-            ),
-            "error_message": str(
+            )
+            error_message = str(
                 (payload.get("message") if isinstance(payload, dict) else None)
                 or details.get("message")
                 or getattr(response, "text", "")[:240]
-            )[:240],
-            "articles": [],
-            "counters": {},
-            "sheets_accessed": False,
-            "telegram_accessed": False,
-        }
-    if not isinstance(payload, dict) or payload.get("status") != "success":
-        return {
-            "request_status": "invalid_response",
-            "coverage_status": "not_checked",
-            "request_count": 1,
-            "http_status": response.status_code,
-            "articles": [],
-            "counters": {},
-            "sheets_accessed": False,
-            "telegram_accessed": False,
-        }
+            )[:240]
+            stop_reason = "rate_limited_no_retry" if response.status_code == 429 else "http_error_no_retry"
+            break
 
-    articles, counters = normalize_latest_business_articles(payload, now=now)
-    total_results = payload.get("totalResults", payload.get("total_results", 0))
+        if not isinstance(payload, dict) or str(payload.get("status", "")).casefold() != "success":
+            stop_reason = "invalid_response_no_retry"
+            error_message = "NewsData.io returned a non-success response"
+            break
+
+        if request_count == 1:
+            try:
+                provider_total_results = int(payload.get("totalResults", payload.get("total_results", 0)) or 0)
+            except (TypeError, ValueError):
+                provider_total_results = 0
+
+        page_articles, page_counts = normalize_latest_business_articles(payload, now=now)
+        for key_name in aggregate:
+            if key_name == "date_samples":
+                remaining = max(0, 5 - len(aggregate["date_samples"]))
+                aggregate["date_samples"].extend(page_counts.get("date_samples", [])[:remaining])
+            else:
+                aggregate[key_name] += int(page_counts.get(key_name, 0) or 0)
+
+        for article in page_articles:
+            article_key = (
+                str(article.get("provider_article_id") or "").strip()
+                or str(article.get("link") or "").split("#", 1)[0].rstrip("/").casefold()
+            )
+            if article_key in seen_articles:
+                aggregate["rejected_duplicate"] += 1
+                continue
+            seen_articles.add(article_key)
+            accepted.append(article)
+
+        next_token = payload.get("nextPage") or payload.get("next_page")
+        if not next_token:
+            stop_reason = "no_more_pages"
+            break
+        next_token = str(next_token).strip()
+        if not next_token or next_token in seen_pages or next_token == page_token:
+            stop_reason = "repeated_page_token"
+            break
+        seen_pages.add(next_token)
+        page_token = next_token
+    else:
+        stop_reason = "request_budget_reached"
+
+    aggregate["accepted"] = len(accepted)
+    if request_count == 0:
+        request_status = "not_requested"
+    elif error_message and accepted:
+        request_status = "partial_success"
+    elif error_message:
+        request_status = "request_failed_no_retry"
+    else:
+        request_status = "success"
+
     return {
-        "request_status": "success",
-        "coverage_status": "articles_found" if articles else "no_eligible_articles",
-        "request_count": 1,
-        "total_results": int(total_results or 0),
-        "article_count": len(articles),
-        "counters": counters,
-        "articles": articles,
+        "request_status": request_status,
+        "coverage_status": "articles_found" if accepted else "no_eligible_articles",
+        "request_count": request_count,
+        "request_budget": request_limit,
+        "credits_used": request_count,
+        "max_articles_theoretical": request_count * MAX_RESULTS_FREE,
+        "stop_reason": stop_reason,
+        "http_status": last_http_status,
+        "error_code": error_code,
+        "error_message": error_message,
+        "total_results": provider_total_results,
+        "article_count": len(accepted),
+        "counters": aggregate,
+        "articles": accepted,
         "sheets_accessed": False,
         "telegram_accessed": False,
     }
