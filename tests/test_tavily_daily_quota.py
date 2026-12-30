@@ -58,8 +58,8 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         post = Mock(return_value=FakeResponse({
             "success": True,
             "allowed": False,
-            "used": 8,
-            "limit": 8,
+            "used": 950,
+            "limit": 950,
             "remaining": 0,
         }))
         ns, usage, disabled = self.load_functions(post)
@@ -76,7 +76,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
 
     def test_basic_news_search_uses_one_credit_and_reserves_first(self):
         post = Mock(side_effect=[
-            FakeResponse({"success": True, "allowed": True, "used": 1, "limit": 8, "remaining": 7}),
+            FakeResponse({"success": True, "allowed": True, "used": 1, "limit": 950, "remaining": 949, "dailyRemaining": 29, "chargedBucket": "MAINWATCHLIST"}),
             FakeResponse({
                 "request_id": "tavily-test",
                 "usage": {"credits": 1},
@@ -118,6 +118,30 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertEqual(result, [])
         self.assertEqual(post.call_count, 1)
         self.assertEqual(usage["Tavily"]["attempts"], 0)
+
+
+    def test_tavily_budget_constants_match_the_agreed_monthly_allocation(self):
+        assignments = {}
+        for node in TREE.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        try:
+                            assignments[target.id] = ast.literal_eval(node.value)
+                        except (ValueError, TypeError):
+                            pass
+        self.assertEqual(assignments["TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT"], 950)
+        self.assertEqual(assignments["MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION"], 700)
+        self.assertEqual(assignments["WATCHLIST_TAVILY_MONTHLY_ALLOCATION"], 100)
+        self.assertEqual(assignments["TAVILY_MONTHLY_RESERVE"], 150)
+        self.assertEqual(assignments["MAINWATCHLIST_TAVILY_DAILY_LIMIT"], 30)
+        self.assertEqual(assignments["WATCHLIST_TAVILY_DAILY_LIMIT"], 10)
+        self.assertEqual(
+            assignments["TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT"],
+            assignments["MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION"]
+            + assignments["WATCHLIST_TAVILY_MONTHLY_ALLOCATION"]
+            + assignments["TAVILY_MONTHLY_RESERVE"],
+        )
 
 
 if __name__ == "__main__":
