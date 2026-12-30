@@ -3488,11 +3488,16 @@ def collect_daily_batch_news(stocks):
                 for field in ("description", "summary", "entities", "company_names", "security_codes"):
                     if not existing.get(field) and article.get(field):
                         existing[field] = article[field]
-                for field in ("sector_hint_tags", "macro_event_tags"):
+                for field in ("sector_hint_tags", "macro_event_tags", "ai_tag", "category"):
                     merged_tags = set(existing.get(field, []) or [])
                     merged_tags.update(article.get(field, []) or [])
                     if merged_tags:
                         existing[field] = sorted(merged_tags)
+                for field in ("description", "summary", "provider_article_id", "sentiment"):
+                    if not existing.get(field) and article.get(field):
+                        existing[field] = article[field]
+                if article.get("breaking_news"):
+                    existing["breaking_news"] = True
                 duplicates_merged += 1
                 continue
             article_copy = dict(article)
