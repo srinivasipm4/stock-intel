@@ -488,7 +488,7 @@ def reconcile_provider_sample(result: dict) -> dict:
 
 def run_probe(session=None) -> dict:
     report = {
-        "mode": "read_only_nse_adan_ports_provider_sample_reconciliation",
+        "mode": "read_only_nse_adaniports_provider_sample_reconciliation",
         "listing_api_url": LISTING_API_URL,
         "expected_symbol": EXPECTED_SYMBOL,
         "expected_entity_id": EXPECTED_ENTITY_ID,
