@@ -731,6 +731,58 @@ def _log_news_provider_usage_summary():
         )
 
 
+TAVILY_DAILY_PROJECT_CREDIT_LIMIT = 8
+MAINWATCHLIST_TAVILY_DAILY_LIMIT = 5
+
+
+def reserve_provider_credit(provider_name, purpose):
+    """Reserve one provider credit in Apps Script before making an external call.
+
+    The Apps Script ScriptProperties ledger is shared by scheduled runs, so
+    Watchlist alerts and MainWatchlist enrichment share one daily ceiling.
+    Fail closed when the quota endpoint is unavailable.
+    """
+    api_url = os.getenv("ALERT_WEB_APP_URL")
+    api_secret = os.getenv("ALERT_API_SECRET")
+    if not api_url or not api_secret:
+        logging.warning(
+            "%s search skipped: provider-credit reservation endpoint is not configured.",
+            provider_name
+        )
+        return False
+
+    try:
+        response = requests.post(
+            api_url,
+            json={
+                "secret": api_secret,
+                "type": "provider_usage_reserve",
+                "provider": provider_name,
+                "purpose": purpose,
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("success") or not result.get("allowed"):
+            logging.info(
+                "%s search skipped by shared daily credit gate: purpose=%s used=%s limit=%s",
+                provider_name, purpose, result.get("used"), result.get("limit")
+            )
+            return False
+        logging.info(
+            "%s credit reserved: purpose=%s used=%s remaining=%s",
+            provider_name, purpose, result.get("used"), result.get("remaining")
+        )
+        return True
+    except Exception as error:
+        logging.warning(
+            "%s search skipped: could not reserve a free-tier credit safely: %s",
+            provider_name, error
+        )
+        return False
+
+
 def collect_marketaux_news(stocks):
     """Fetch one bounded, India-filtered Marketaux batch for MainWatchlist."""
     if _news_provider_is_disabled("Marketaux"):
@@ -1634,16 +1686,24 @@ def search_tavily_stock_news(
     stock_name,
     stock_code,
     company_name,
-    aliases=""
+    aliases="",
+    purpose="watchlist_alert",
+    time_range="week",
 ):
-    """Search recent news for one stock when a major price alert occurs."""
+    """Search recent stock-specific news, charging one Basic Tavily credit."""
 
     if _news_provider_is_disabled("Tavily"):
         return []
     api_key = os.getenv("TAVILY_API_KEY")
-
     if not api_key:
         logging.warning("Tavily API key is not configured.")
+        return []
+
+    # Every Tavily call, including the existing Watchlist alert path, reserves
+    # from the same Apps Script daily ledger. The ledger hard-caps the project
+    # at 8 credits/day (248 in a 31-day month), well below the 1,000/month free tier.
+    if not reserve_provider_credit("Tavily", purpose):
+        _news_usage_entry("Tavily")["skipped"] += 1
         return []
 
     identity = company_name or stock_name
@@ -1651,7 +1711,6 @@ def search_tavily_stock_news(
         f'"{identity}" {stock_code} '
         f'NSE BSE shares stock latest news announcement'
     )
-
     if aliases:
         query += f" {aliases}"
 
@@ -1667,10 +1726,13 @@ def search_tavily_stock_news(
                 "query": query,
                 "topic": "news",
                 "search_depth": "basic",
-                "days": 7,
+                "time_range": time_range,
+                "filter_by_published_date": True,
                 "max_results": 5,
                 "include_answer": False,
-                "include_raw_content": False
+                "include_raw_content": False,
+                "auto_parameters": False,
+                "include_usage": True,
             },
             timeout=30
         )
@@ -1678,10 +1740,15 @@ def search_tavily_stock_news(
         response.raise_for_status()
         _news_usage_entry("Tavily")["successes"] += 1
         payload = response.json()
+        usage = payload.get("usage") if isinstance(payload, dict) else {}
+        actual_credits = usage.get("credits", 1) if isinstance(usage, dict) else 1
+        logging.info(
+            "TAVILY_USAGE purpose=%s search_depth=basic credits=%s request_id=%s",
+            purpose, actual_credits, payload.get("request_id", "unavailable")
+        )
 
         articles = []
         excluded_non_news = 0
-
         for result in payload.get("results", []):
             title = str(result.get("title", "")).strip()
             link = str(result.get("url", "")).strip()
@@ -1701,9 +1768,6 @@ def search_tavily_stock_news(
                     searchable_result
                 ))
             )
-
-            # News results must have a publication date and must not be
-            # generic company profiles or search-provider knowledge pages.
             if is_profile_page or not published:
                 excluded_non_news += 1
                 continue
@@ -1721,18 +1785,16 @@ def search_tavily_stock_news(
                 "link": link,
                 "published": published,
                 "source": source,
-                "description": description
+                "description": description,
+                "provider": "Tavily",
+                "breaking_news": False,
             })
 
         logging.info(
             "Tavily returned %s usable news articles for %s (%s); "
             "excluded %s profile, undated or invalid results",
-            len(articles),
-            stock_name,
-            stock_code,
-            excluded_non_news
+            len(articles), stock_name, stock_code, excluded_non_news
         )
-
         return articles
 
     except Exception as error:
@@ -1741,12 +1803,9 @@ def search_tavily_stock_news(
             _record_news_provider_failure("Tavily", error)
         logging.warning(
             "Tavily search failed for %s (%s): %s",
-            stock_name,
-            stock_code,
-            error
+            stock_name, stock_code, error
         )
         return []
-
 
 AI_RETRYABLE_STATUS_CODES = {408, 425, 500, 502, 503, 504}
 AI_MAX_RETRY_ATTEMPTS = 2
@@ -3400,7 +3459,16 @@ def collect_newsdata_breaking_business_news():
     stats = _news_usage_entry(provider)
     try:
         stats["attempts"] += 1
-        report = fetch_latest_business_news(api_key)
+        checkpoint_path = os.getenv(
+            "NEWSDATA_CHECKPOINT_PATH",
+            ".cache/stock-intel/newsdata-checkpoint.json"
+        )
+        report = fetch_latest_business_news(
+            api_key,
+            max_requests=200,
+            request_interval_seconds=32,
+            checkpoint_path=checkpoint_path,
+        )
         if report.get("request_status") not in {"success", "partial_success"}:
             stats["failures"] += 1
             http_status = report.get("http_status")
