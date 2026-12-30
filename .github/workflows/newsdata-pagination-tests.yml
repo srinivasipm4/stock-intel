@@ -12,6 +12,7 @@ on:
       - "tests/test_newsdata_daily_integration.py"
       - "tests/test_news_batch_archiving.py"
       - "tests/test_tavily_daily_quota.py"
+      - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
       - "tests/test_news_batch_archiving.py"
       - "tests/test_tavily_daily_quota.py"
@@ -54,5 +55,10 @@ jobs:
         run: |
           cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
           node --check /tmp/NewsBatchUsagePatch.js
-      - name: Run NewsData, Tavily quota and bulk-archive tests
+          node --check tests/news_batch_quota_harness.js
+      - name: Exercise Apps Script quota ledger behaviour
+        run: node tests/news_batch_quota_harness.js
+      - name: Run NewsData and bulk-archive tests
         run: PYTHONPATH=. python -m unittest discover -s tests -p "test_news*.py" -v
+      - name: Run Tavily API parameter and quota-client tests
+        run: PYTHONPATH=. python -m unittest discover -s tests -p "test_tavily_daily_quota.py" -v
