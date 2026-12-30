@@ -37,6 +37,52 @@ HEADERS = {
 }
 
 
+
+def _reporting_period_catalog(facts: dict) -> tuple[list[dict], dict]:
+    """Capture compact fact/context detail for the verified Q2 filing period."""
+    period_end = EXPECTED_PERIOD["enddate"]
+    contexts = facts.get("contexts", {})
+    context_catalog = {
+        context_ref: {
+            "entity": context.get("entity"),
+            "entity_scheme": context.get("entity_scheme"),
+            "period": context.get("period", {}),
+            "period_class": context.get("period_class"),
+            "dimensions": context.get("dimensions", []),
+        }
+        for context_ref, context in contexts.items()
+        if (
+            (context.get("period") or {}).get("enddate") == period_end
+            or (context.get("period") or {}).get("instant") == period_end
+        )
+    }
+    catalog = []
+    for fact in facts.get("facts", []):
+        if fact.get("context_ref") not in context_catalog:
+            continue
+        catalog.append({
+            "concept": fact.get("concept"),
+            "concept_qname": fact.get("concept_qname"),
+            "context_ref": fact.get("context_ref"),
+            "normalized_value": fact.get("normalized_value"),
+            "unit": fact.get("unit", []),
+            "unit_is_divide": bool(fact.get("unit_is_divide")),
+            "unit_numerator": fact.get("unit_numerator", []),
+            "unit_denominator": fact.get("unit_denominator", []),
+            "period_class": fact.get("period_class"),
+            "period": fact.get("period", {}),
+            "dimensions": fact.get("dimensions", []),
+            "decimals": fact.get("decimals", ""),
+            "normalization_error": fact.get("normalization_error", ""),
+        })
+    catalog.sort(key=lambda item: (
+        str(item.get("concept") or ""),
+        str(item.get("context_ref") or ""),
+        json.dumps(item.get("dimensions", []), sort_keys=True),
+    ))
+    return catalog, context_catalog
+
+
 def run_probe(session=None) -> dict:
     report = {
         "mode": "read_only_hdfcbank_cached_nse_xbrl_retry",
@@ -147,6 +193,16 @@ def run_probe(session=None) -> dict:
         "status": "verified_in_index_not_present_in_raw_xml",
     }
 
+    report["fact_catalog_scope"] = (
+        "all numeric facts whose reporting period ends on 2026-09-30, "
+        "including dimensioned facts; values remain in their XBRL units"
+    )
+    report["fact_catalog"], report["period_context_catalog"] = (
+        _reporting_period_catalog(facts)
+    )
+    report["fact_catalog_count"] = len(report["fact_catalog"])
+    report["period_context_count"] = len(report["period_context_catalog"])
+
     valid, reason = validate_xbrl_result(
         facts,
         {EXPECTED_ENTITY_ID},
@@ -172,6 +228,15 @@ if __name__ == "__main__":
     output = Path("hdfcbank-cached-xbrl-retry.json")
     output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2))
+    if result.get("fact_catalog"):
+        print(
+            "HDFCBANK_FACT_CATALOG="
+            + json.dumps({
+                "file_sha256": result.get("file_sha256"),
+                "facts": result["fact_catalog"],
+                "contexts": result["period_context_catalog"],
+            }, separators=(",", ":"))
+        )
     for key in (
         "transport_status",
         "parser_status",
