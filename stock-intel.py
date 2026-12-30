@@ -406,7 +406,7 @@ def _format_percentage_metric(value):
     raw = str(value).strip()
     if "%" in raw:
         try:
-            return f"{float(raw.replace('%', '').replace(',', '').strip()):+.2f}%"
+            return f"{float(raw.replace('%', '').replace(',', '').strip()):.2f}%"
         except ValueError:
             return raw
     number = _market_number(raw)
@@ -427,7 +427,7 @@ def _format_market_price(value):
         number = float(raw.replace(",", "").replace("INR", "").strip())
     except (TypeError, ValueError):
         return f"₹{raw}"
-    return f"₹{number:,.2f}"
+    return f"₹{number:.2f}"
 
 
 def _format_pe_ratio(value):
