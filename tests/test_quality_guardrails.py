@@ -116,7 +116,7 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         body = SOURCE[start:end]
         collection = body.index("daily_news = collect_daily_batch_news(all_stocks)")
         refresh = body.index(
-            "all_stocks = prioritise_mainwatchlist_stocks(",
+            "all_stocks = prioritise_main_watchlist_stocks(",
             collection
         )
         priority_check = body.index("has_new_weekly_decline_crossing(", refresh)
