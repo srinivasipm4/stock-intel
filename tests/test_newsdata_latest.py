@@ -65,6 +65,19 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(counts["rejected_duplicate"], 2)
 
+    def test_rejects_provider_duplicates_and_non_market_entertainment_tags(self):
+        rows, counts = normalize_latest_business_articles(
+            {"status": "success", "results": [
+                article(article_id="dup", duplicate=True),
+                article(article_id="movie", ai_tag=["movies", "awards and recognitions"]),
+                article(article_id="valid", ai_tag=["financial markets"]),
+            ]},
+            now=NOW,
+        )
+        self.assertEqual([row["provider_article_id"] for row in rows], ["valid"])
+        self.assertEqual(counts["rejected_provider_duplicate"], 1)
+        self.assertEqual(counts["rejected_irrelevant_tag"], 1)
+
     def test_rejects_missing_metadata_and_bad_urls(self):
         rows, counts = normalize_latest_business_articles(
             {"status": "success", "results": [
