@@ -46,7 +46,6 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         namespace = {
             "os": SimpleNamespace(getenv=lambda key: env.get(key)),
             "requests": SimpleNamespace(post=post_mock),
-            "logging": logging,
             "re": re,
             "TAVILY_ADVANCED_SEARCH_CREDITS": 2,
             "MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT": 60,
@@ -143,7 +142,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
     def test_tavily_answer_is_compact_and_includes_one_source(self):
         ns, _, _ = self.load_functions(Mock())
         summary = ns["format_tavily_trigger_summary"]({
-            "answer": "  Possible cause one.\\nPossible cause two. ",
+            "answer": "  Possible cause one.\nPossible cause two. ",
             "credits": 2,
             "articles": [{
                 "title": "A relevant company announcement with context",
