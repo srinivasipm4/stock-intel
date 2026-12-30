@@ -389,6 +389,34 @@ def _is_unavailable_market_value(value):
     }
 
 
+def _market_number(value):
+    if _is_unavailable_market_value(value):
+        return None
+    try:
+        return float(
+            str(value).replace(",", "").replace("₹", "").replace("INR", "").strip()
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def _format_percentage_metric(value):
+    if _is_unavailable_market_value(value):
+        return "Not available"
+    raw = str(value).strip()
+    if "%" in raw:
+        try:
+            return f"{float(raw.replace('%', '').replace(',', '').strip()):+.2f}%"
+        except ValueError:
+            return raw
+    number = _market_number(raw)
+    if number is None:
+        return raw
+    if -1 < number < 1:
+        number *= 100
+    return f"{number:+.2f}%"
+
+
 def _format_market_price(value):
     if _is_unavailable_market_value(value):
         return "Not available"
@@ -415,8 +443,8 @@ def _format_pe_ratio(value):
     return f"{number:,.2f}x"
 
 
-def format_market_snapshot(stock):
-    """Build consistent current-price and P/E lines from available sheet fields."""
+def format_market_snapshot(stock, day_change=None):
+    """Format current price, daily move, P/E, 52-week range and SMA from sheet values."""
     current_price = _get_market_field(
         stock,
         (
@@ -424,6 +452,10 @@ def format_market_snapshot(stock):
             "Last Price", "LTP", "CMP", "Price", "Close", "Closing Price"
         ),
     )
+    if day_change is None:
+        day_change = _get_market_field(
+            stock, ("Day Change", "Day Change %", "Change", "Change %", "% Change")
+        )
     pe_ratio = _get_market_field(
         stock,
         (
@@ -431,11 +463,54 @@ def format_market_snapshot(stock):
             "Trailing P/E", "P/E (TTM)", "PE (TTM)", "P/E", "PE"
         ),
     )
-    return (
-        f"Current price: {_format_market_price(current_price)}\\n"
-        f"P/E Ratio: {_format_pe_ratio(pe_ratio)}"
+    week_low = _get_market_field(
+        stock,
+        (
+            "52-Week Low", "52 Week Low", "52W Low", "52 Week Low Price",
+            "52W Low Price", "Year Low", "52 Week Min"
+        ),
     )
+    week_high = _get_market_field(
+        stock,
+        (
+            "52-Week High", "52 Week High", "52W High", "52 Week High Price",
+            "52W High Price", "Year High", "52 Week Max"
+        ),
+    )
+    sma_value = _get_market_field(
+        stock,
+        (
+            "SMA", "SMA %", "SMA Deviation", "SMA Deviation %",
+            "Price vs SMA", "SMA Distance %", "SMA Change %",
+            "SMA 20D %", "SMA 20 Day %"
+        ),
+    )
+    sma_label = "SMA"
+    if _is_unavailable_market_value(sma_value):
+        sma_price = _get_market_field(
+            stock,
+            (
+                "20 Day SMA", "20-Day SMA", "SMA 20", "SMA20",
+                "50 Day SMA", "50-Day SMA", "SMA 50", "SMA50",
+                "200 Day SMA", "200-Day SMA", "SMA 200", "SMA200"
+            ),
+        )
+        current_num = _market_number(current_price)
+        sma_num = _market_number(sma_price)
+        if current_num is not None and sma_num not in (None, 0):
+            sma_value = (current_num - sma_num) / sma_num * 100
+            sma_label = "SMA deviation"
+        else:
+            sma_value = None
 
+    return (
+        f"Current Price: {_format_market_price(current_price)}\n"
+        f"Day Change: {_format_percentage_metric(day_change)}\n"
+        f"P/E Ratio: {_format_pe_ratio(pe_ratio)}\n"
+        f"52-Week Low/High: {_format_market_price(week_low)} - "
+        f"{_format_market_price(week_high)}\n"
+        f"{sma_label}: {_format_percentage_metric(sma_value)}"
+    )
 
 
 # --------------------------------------------------
@@ -1951,8 +2026,8 @@ def search_tavily_stock_news(
         return finish([])
 
 
-def format_tavily_trigger_summary(search_result, max_chars=220):
-    """Extract a brief explanation; provider/source attribution stays out of Telegram."""
+def format_tavily_trigger_summary(search_result, max_chars=180):
+    """Extract a brief catalyst explanation without source/provider attribution."""
     result = search_result if isinstance(search_result, dict) else {}
     answer = re.sub(r"\s+", " ", str(result.get("answer") or "")).strip()
     if not answer:
@@ -1965,8 +2040,8 @@ def format_tavily_trigger_summary(search_result, max_chars=220):
     return answer
 
 
-def format_trigger_explanation(tavily_summary, ai_analysis, max_ai_chars=1100):
-    """Combine catalyst context and assessment without naming their providers."""
+def format_trigger_explanation(tavily_summary, ai_analysis, max_ai_chars=850):
+    """Combine the independent catalyst summary and AI assessment concisely."""
     catalyst = re.sub(r"\s+", " ", str(tavily_summary or "")).strip()
     assessment = re.sub(r"\n{3,}", "\n\n", str(ai_analysis or "")).strip()
     assessment = re.sub(
@@ -1975,20 +2050,30 @@ def format_trigger_explanation(tavily_summary, ai_analysis, max_ai_chars=1100):
         assessment,
     ).strip()
 
+    # Remove any provider names/diagnostic references from user-facing text.
+    assessment = re.sub(
+        r"(?im)^.*(?:backup ai|nvidia nim|gemini|groq|openrouter|cloudflare workers ai).*$",
+        "",
+        assessment,
+    )
+    assessment = re.sub(r"\n{3,}", "\n\n", assessment).strip()
     if len(assessment) > max_ai_chars:
         assessment = (
             assessment[:max_ai_chars - 3].rsplit(" ", 1)[0].rstrip()
             + "..."
         )
 
-    sections = []
-    if catalyst:
-        sections.append(f"Possible catalyst (not confirmed): {catalyst}")
-    if assessment:
-        sections.append(f"Assessment: {assessment}")
-    if not sections:
-        return "No reliable explanation could be established from the available information."
-    return "\n".join(sections)
+    if not catalyst:
+        catalyst = "No specific recent catalyst was identified in the available information."
+    if not assessment:
+        assessment = "The reason for the decline remains unverified."
+
+    return (
+        f"Drop Catalyst / News: {catalyst}\n"
+        f"Valuation & Technical Context: {assessment}\n"
+        "Actionable Advice: Alert — monitor further disclosures and price/volume confirmation; "
+        "this alert is not a buy or sell recommendation."
+    )
 
 
 AI_RETRYABLE_STATUS_CODES = {408, 425, 500, 502, 503, 504}
@@ -4639,30 +4724,24 @@ def run_daily_mainwatchlist_batch():
                 )
                 daily_change = parse_percentage(stock.get("Change"))
                 message = (
-                    "🚨 MAINWATCHLIST WEEKLY DECLINE ALERT\\n\\n"
-                    f"Stock: {name}\\n"
-                    f"Code: {code}\\n"
-                    f"{format_market_snapshot(stock)}\\n"
-                    f"Current weekly % change: {weekly_change:.2f}%\\n"
-                    f"Original -20% crossing: {stock.get('_priority_crossing_value') if stock.get('_priority_crossing_value') is not None else weekly_change:.2f}% "
-                    f"on {stock.get('_priority_crossing_date') or run_date}\\n"
+                    f"STOCK ALERT: {name}\n"
+                    f"{format_market_snapshot(stock, daily_change)}\n"
+                    f"Weekly Change: {weekly_change:+.2f}%\n"
                 )
-                if daily_change is not None:
-                    message += f"Today's price change: {daily_change:+.2f}%\\n"
                 message += (
-                    f"Volume vs previous session: {day_volume_change:+.1f}%\\n"
+                    f"Volume vs Previous Session: {day_volume_change:+.1f}%\n"
                     if day_volume_change is not None
-                    else "Volume vs previous session: Not available\\n"
+                    else "Volume vs Previous Session: Not available\n"
                 )
                 message += (
-                    f"Volume vs 20-day average: {average_multiple:.2f}x"
+                    f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
                     if average_multiple is not None
-                    else "Volume vs 20-day average: Not available"
+                    else "Volume vs 20-Day Average: Not available\n"
                 )
                 explanation = format_trigger_explanation(
                     tavily_explanations.get(code), analysis
                 )
-                message += f"\\n\\nPOSSIBLE REASONS / ANALYSIS\\n{explanation}"
+                message += f"\n{explanation}\n"
 
                 send_telegram_message(message)
                 telegram_sent = True
@@ -5052,41 +5131,28 @@ def run_watchlist_monitor():
         # Deliver the price alert immediately. AI analysis is optional
         # enrichment and runs only after the notification is confirmed.
         message = (
-            "🚨 INDIAN STOCK PRICE ALERT\\n\\n"
-            f"Stock: {stock_name}\\n"
-            f"Code: {stock}\\n"
-            f"{format_market_snapshot(stock_row)}\\n"
-            f"Today's price change: {price_change:.2f}%\\n"
-            f"New threshold(s) crossed: {', '.join(breached_levels)}\\n"
+            f"STOCK ALERT: {stock_name}\n"
+            f"{format_market_snapshot(stock_row, price_change)}\n"
+            f"New Threshold(s) Crossed: {', '.join(breached_levels)}\n"
         )
 
         if day_volume_change is not None:
-            message += (
-                f"\nVolume vs previous session: "
-                f"{day_volume_change:+.1f}%"
-            )
+            message += f"Volume vs Previous Session: {day_volume_change:+.1f}%\n"
         else:
-            message += (
-                "\nVolume vs previous session: Not available"
-            )
+            message += "Volume vs Previous Session: Not available\n"
 
         if average_multiple is not None:
-            message += (
-                f"\nVolume vs 20-day average: "
-                f"{average_multiple:.2f}x"
-            )
+            message += f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
         else:
-            message += (
-                "\nVolume vs 20-day average: "
-                "Not enough history"
-            )
+            message += "Volume vs 20-Day Average: Not available\n"
 
         explanation_placeholder = (
             "Analysis pending. The alert is based on the detected price movement."
         )
         message += (
-            "\\n\\nPOSSIBLE REASONS / ANALYSIS\\n"
-            f"{explanation_placeholder}"
+            f"\nDrop Catalyst / News: {explanation_placeholder}\n"
+            "Valuation & Technical Context: Analysis pending.\n"
+            "Actionable Advice: Alert.\n"
         )
 
         try:
@@ -5130,7 +5196,8 @@ def run_watchlist_monitor():
         pending_ai_updates.append({
             "message_id": telegram_message_id,
             "message": message,
-            "explanation_placeholder": explanation_placeholder,\n            "tavily_summary": tavily_summary,
+            "explanation_placeholder": explanation_placeholder,
+            "tavily_summary": tavily_summary,
             "stock_name": stock_name,
             "stock": stock,
             "company_name": company_name,
@@ -5187,7 +5254,6 @@ def run_watchlist_monitor():
             alert["stock"]
         )
 
-        )
 
     logging.info(
         "Agent completed. Notifications sent: %s",
