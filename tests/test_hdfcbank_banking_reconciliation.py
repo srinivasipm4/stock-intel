@@ -1,6 +1,7 @@
 import copy
 import json
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 from hdfcbank_banking_reconciliation import reconcile_hdfcbank_facts
