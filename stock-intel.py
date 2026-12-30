@@ -731,17 +731,24 @@ def _log_news_provider_usage_summary():
         )
 
 
-TAVILY_DAILY_PROJECT_CREDIT_LIMIT = 8
-MAINWATCHLIST_TAVILY_DAILY_LIMIT = 5
-WATCHLIST_TAVILY_DAILY_LIMIT = 3
+# Tavily free-tier budget: keep 50 of 1,000 credits unallocated.
+# Monthly allocation: 700 MainWatchlist + 100 Watchlist + 150 shared reserve.
+TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT = 950
+MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION = 700
+WATCHLIST_TAVILY_MONTHLY_ALLOCATION = 100
+TAVILY_MONTHLY_RESERVE = 150
+
+# Daily burst guards supplement (but do not replace) the monthly budget.
+MAINWATCHLIST_TAVILY_DAILY_LIMIT = 30
+WATCHLIST_TAVILY_DAILY_LIMIT = 10
 
 
 def reserve_provider_credit(provider_name, purpose):
     """Reserve one provider credit in Apps Script before making an external call.
 
-    The Apps Script ScriptProperties ledger is shared by scheduled runs, so
-    Watchlist alerts and MainWatchlist enrichment share one daily ceiling.
-    Fail closed when the quota endpoint is unavailable.
+    The Apps Script ScriptProperties ledger is shared by scheduled runs and
+    enforces purpose allocations, a shared reserve, a monthly hard cap, and
+    per-purpose daily burst guards. Fail closed when the quota endpoint is unavailable.
     """
     api_url = os.getenv("ALERT_WEB_APP_URL")
     api_secret = os.getenv("ALERT_API_SECRET")
@@ -767,13 +774,15 @@ def reserve_provider_credit(provider_name, purpose):
         result = response.json()
         if not result.get("success") or not result.get("allowed"):
             logging.info(
-                "%s search skipped by shared daily credit gate: purpose=%s used=%s limit=%s",
+                "%s search skipped by shared monthly/daily credit gate: purpose=%s used=%s limit=%s",
                 provider_name, purpose, result.get("used"), result.get("limit")
             )
             return False
         logging.info(
-            "%s credit reserved: purpose=%s used=%s remaining=%s",
-            provider_name, purpose, result.get("used"), result.get("remaining")
+            "%s credit reserved: purpose=%s used=%s monthly_remaining=%s daily_remaining=%s charged_bucket=%s",
+            provider_name, purpose, result.get("used"),
+            result.get("remaining"), result.get("dailyRemaining"),
+            result.get("chargedBucket")
         )
         return True
     except Exception as error:
@@ -1701,8 +1710,8 @@ def search_tavily_stock_news(
         return []
 
     # Every Tavily call, including the existing Watchlist alert path, reserves
-    # from the same Apps Script daily ledger. The ledger hard-caps the project
-    # at 8 credits/day (248 in a 31-day month), well below the 1,000/month free tier.
+    # from the same Apps Script monthly ledger. Basic Search is fixed at one
+    # credit; automatic upgrades and Advanced Search remain disabled.
     if not reserve_provider_credit("Tavily", purpose):
         _news_usage_entry("Tavily")["skipped"] += 1
         NEWS_PROVIDER_DISABLED["Tavily"] = "Shared daily credit reservation denied or unavailable."
@@ -4111,9 +4120,9 @@ def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
     if not os.getenv("TAVILY_API_KEY") or not stocks:
         return daily_news
 
-    # The shared ScriptProperties ledger reserves at most 8 Basic searches/day
-    # across both Watchlist alerts and this MainWatchlist enrichment path.
-    # MainWatchlist itself may use at most five, and priority stocks go first.
+    # The shared ScriptProperties ledger enforces monthly allocations and a
+    # 30-search daily burst guard for this MainWatchlist run. Fresh priority
+    # crossings/retries are considered before ordinary rotation stocks.
     ordered_stocks = sorted(
         list(stocks),
         key=lambda row: not bool(row.get("_fresh_weekly_crossing", False))
@@ -4151,9 +4160,12 @@ def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
             purpose="mainwatchlist_daily",
             time_range="day",
         )
-        # Count every query, including a zero-result response, against the
-        # MainWatchlist allowance. The shared daily ledger is the global cap.
+        # Count every reserved query, including a zero-result response, against
+        # the MainWatchlist daily burst guard. Stop after a denied reservation
+        # or provider circuit-breaker instead of iterating through more stocks.
         searched += 1
+        if _news_provider_is_disabled("Tavily"):
+            break
 
         for article in results:
             if not is_within_news_window(article, hours=48):
@@ -4170,7 +4182,7 @@ def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
             added += 1
 
     logging.info(
-        "MainWatchlist Tavily enrichment completed: searched=%s max=%s "
+        "MainWatchlist Tavily enrichment completed: searched=%s daily_max=%s "
         "new_recent_articles=%s; priority stocks considered first.",
         searched, MAINWATCHLIST_TAVILY_DAILY_LIMIT, added
     )
@@ -4280,7 +4292,7 @@ def run_daily_mainwatchlist_batch():
     )
 
     # Selective Tavily enrichment is limited to the selected AI queue, with
-    # fresh -20% crossings/retries first and a maximum of five daily searches.
+    # fresh -20% crossings/retries first and a maximum of 30 daily searches.
     daily_news = enrich_mainwatchlist_news_with_tavily(stocks, daily_news)
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
