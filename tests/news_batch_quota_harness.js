@@ -137,6 +137,70 @@ function testMonthlyTavilyAllocationsAndHardCap() {
   );
 }
 
+function testWatchlistCanUseTheSharedReserve() {
+  const h = createHarness(dayOfDecember(1));
+
+  // MainWatchlist consumes its protected base allocation.
+  for (let day = 1; day <= 23; day += 1) {
+    h.setNow(dayOfDecember(day));
+    for (let n = 0; n < 30; n += 1) {
+      assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
+    }
+  }
+  h.setNow(dayOfDecember(24));
+  for (let n = 0; n < 10; n += 1) {
+    assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
+  }
+
+  // Watchlist first uses its 100-credit base allocation, then the shared
+  // 150-credit reserve. The 10-per-day burst guard remains active.
+  for (let day = 1; day <= 25; day += 1) {
+    h.setNow(dayOfDecember(day));
+    let last;
+    for (let n = 0; n < 10; n += 1) {
+      last = h.reserve(TAVILY_WATCH);
+      assert.strictEqual(last.allowed, true);
+    }
+    if (day > 10) {
+      assert.strictEqual(last.chargedBucket, 'RESERVE');
+    }
+  }
+
+  const blocked = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(blocked.allowed, false);
+  assert.strictEqual(blocked.used, 950);
+  const ledger = JSON.parse(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'));
+  assert.deepStrictEqual(
+    {
+      mainwatchlist: ledger.mainwatchlist,
+      watchlist: ledger.watchlist,
+      reserve: ledger.reserve
+    },
+    { mainwatchlist: 700, watchlist: 100, reserve: 150 }
+  );
+}
+
+function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
+  const h = createHarness(Date.UTC(2026, 11, 31, 23, 59, 0));
+  const december = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(december.allowed, true);
+  assert.strictEqual(december.used, 1);
+
+  h.setNow(Date.UTC(2027, 0, 1, 0, 1, 0));
+  const january = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(january.allowed, true);
+  assert.strictEqual(january.used, 1);
+
+  const decemberLedger = JSON.parse(
+    h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612')
+  );
+  const januaryLedger = JSON.parse(
+    h.properties.getProperty('TAVILY_MONTHLY_USAGE_202701')
+  );
+  assert.strictEqual(decemberLedger.mainwatchlist, 1);
+  assert.strictEqual(januaryLedger.mainwatchlist, 1);
+}
+
 function testTavilyDailyBurstCaps() {
   const h = createHarness(dayOfDecember(1));
   for (let i = 0; i < 30; i += 1) {
@@ -220,12 +284,14 @@ function testNewsDataMalformedLedgerFailsClosed() {
 
 function run() {
   testMonthlyTavilyAllocationsAndHardCap();
+  testWatchlistCanUseTheSharedReserve();
+  testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary();
   testTavilyDailyBurstCaps();
   testLegacyTavilyCountersMigrateWithoutResettingUsage();
   testTavilyCorruptLedgerAndLockFailuresFailClosed();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
-  process.stdout.write('Apps Script quota harness: 6 scenarios passed\\n');
+  process.stdout.write('Apps Script quota harness: 8 scenarios passed\\n');
 }
 
 run();
