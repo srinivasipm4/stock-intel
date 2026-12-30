@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import gspread
 import requests
 from rss_cache import fetch_feed, canonicalize_url
+from newsdata_latest import fetch_latest_business_news
 import hashlib
 import time
 from google import genai
@@ -3386,6 +3387,44 @@ def canonicalize_news_url(value):
     return canonicalize_url(value)
 
 
+def collect_newsdata_breaking_business_news():
+    """Fetch one India/English business-breaking-news page for the daily batch only."""
+    provider = "NewsData.io"
+    if _news_provider_is_disabled(provider):
+        return []
+    api_key = os.getenv("NEWSDATA_API_KEY") or os.getenv("NEWS_DATA_API_KEY")
+    if not api_key:
+        logging.info("NewsData.io skipped: NEWSDATA_API_KEY is not configured.")
+        return []
+
+    stats = _news_usage_entry(provider)
+    try:
+        stats["attempts"] += 1
+        report = fetch_latest_business_news(api_key)
+        stats["successes"] += 1
+        counters = report.get("counters", {})
+        articles = report.get("articles", [])
+        logging.info(
+            "NEWSDATA_LATEST request_status=%s coverage_status=%s total_results=%s "
+            "accepted=%s rejected_metadata=%s rejected_date=%s rejected_duplicate=%s "
+            "request_count=%s",
+            report.get("request_status"),
+            report.get("coverage_status"),
+            report.get("total_results", 0),
+            counters.get("accepted", len(articles)),
+            counters.get("rejected_metadata", 0),
+            counters.get("rejected_date", 0),
+            counters.get("rejected_duplicate", 0),
+            report.get("request_count", 0),
+        )
+        return articles
+    except Exception as error:
+        if stats["attempts"] > stats["successes"] + stats["failures"]:
+            _record_news_provider_failure(provider, error)
+        logging.warning("NewsData.io latest business-news collection failed safely: %s", error)
+        return []
+
+
 def collect_daily_batch_news(stocks):
     """Collect recent RSS and one Marketaux batch for MainWatchlist."""
     all_news = []
@@ -3395,6 +3434,12 @@ def collect_daily_batch_news(stocks):
         collect_media_rss,
         collect_government_rss,
     ]
+    # NewsData.io is called only in this daily MainWatchlist collection path.
+    # Keep the dynamic lookup so focused AST-based tests can load this function
+    # without importing optional provider integrations.
+    newsdata_collector = globals().get("collect_newsdata_breaking_business_news")
+    if callable(newsdata_collector):
+        collectors.append(newsdata_collector)
     seen_urls = {}
 
     def add_recent_articles(articles, collector_name):
