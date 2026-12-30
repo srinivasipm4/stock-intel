@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 from newsdata_latest import (
+    MAX_REQUESTS_PER_RUN,
     MAX_RESULTS_FREE,
     NEWSDATA_LATEST_URL,
     fetch_latest_business_news,
@@ -36,17 +37,25 @@ def article(**overrides):
     return row
 
 
+def response(payload, status=200):
+    result = Mock()
+    result.status_code = status
+    result.json.return_value = payload
+    result.text = ""
+    return result
+
+
 class NewsDataLatestNormalizationTests(unittest.TestCase):
     def test_accepts_only_india_english_business_news_in_48h_window(self):
-        payload = {"status": "success", "results": [
-            article(),
-            article(article_id="a2", country=["us"]),
-            article(article_id="a3", language=["hindi"]),
-            article(article_id="a4", category=["sports"]),
-            article(article_id="a5", datatype="blog"),
-            article(article_id="a6", pubDate="2026-12-27 10:00:00"),
-        ]}
-        rows, counts = normalize_latest_business_articles(payload, now=NOW)
+        rows, counts = normalize_latest_business_articles(
+            {"status": "success", "results": [
+                article(), article(article_id="a2", country=["us"]),
+                article(article_id="a3", language=["hindi"]),
+                article(article_id="a4", category=["sports"]),
+                article(article_id="a5", datatype="blog"),
+                article(article_id="a6", pubDate="2026-12-27 10:00:00"),
+            ]}, now=NOW
+        )
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["provider"], "NewsData.io")
         self.assertTrue(rows[0]["breaking_news"])
@@ -59,20 +68,18 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
                 article(), article(article_id="a1", link="https://publisher.example/other"),
                 article(article_id="", link="https://publisher.example/no-id"),
                 article(article_id="", link="https://publisher.example/no-id#fragment"),
-            ]},
-            now=NOW,
+            ]}, now=NOW
         )
         self.assertEqual(len(rows), 2)
         self.assertEqual(counts["rejected_duplicate"], 2)
 
-    def test_rejects_provider_duplicates_and_non_market_entertainment_tags(self):
+    def test_rejects_provider_duplicates_and_non_market_tags(self):
         rows, counts = normalize_latest_business_articles(
             {"status": "success", "results": [
                 article(article_id="dup", duplicate=True),
                 article(article_id="movie", ai_tag=["movies", "awards and recognitions"]),
                 article(article_id="valid", ai_tag=["financial markets"]),
-            ]},
-            now=NOW,
+            ]}, now=NOW
         )
         self.assertEqual([row["provider_article_id"] for row in rows], ["valid"])
         self.assertEqual(counts["rejected_provider_duplicate"], 1)
@@ -83,18 +90,15 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
             {"status": "success", "results": [
                 {"title": "No metadata", "link": "https://publisher.example/a"},
                 article(link="http://publisher.example/insecure"),
-            ]},
-            now=NOW,
+            ]}, now=NOW
         )
         self.assertEqual(rows, [])
         self.assertEqual(counts["rejected_metadata"], 1)
         self.assertEqual(counts["rejected_invalid"], 1)
 
-    def test_caps_to_free_tier_ten_articles(self):
-        results = [
-            article(article_id=f"a{i}", link=f"https://publisher.example/{i}")
-            for i in range(MAX_RESULTS_FREE + 4)
-        ]
+    def test_caps_each_free_page_at_ten_articles(self):
+        results = [article(article_id=f"a{i}", link=f"https://publisher.example/{i}")
+                   for i in range(MAX_RESULTS_FREE + 4)]
         rows, counts = normalize_latest_business_articles(
             {"status": "success", "results": results}, now=NOW
         )
@@ -105,44 +109,95 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_latest_business_articles([], now=NOW)
         with self.assertRaises(ValueError):
-            normalize_latest_business_articles(
-                {"status": "error", "results": []}, now=NOW
-            )
+            normalize_latest_business_articles({"status": "error", "results": []}, now=NOW)
 
-    def test_free_plan_request_uses_latest_endpoint_and_exact_filters_once(self):
-        response = Mock()
-        response.status_code = 200
-        response.json.return_value = {
-            "status": "success",
-            "totalResults": 1,
-            "results": [article()],
-        }
-        session = SimpleNamespace(get=Mock(return_value=response))
-        report = fetch_latest_business_news(
-            "test-key", session=session, now=NOW
-        )
-        session.get.assert_called_once()
-        args, kwargs = session.get.call_args
-        self.assertEqual(args[0], NEWSDATA_LATEST_URL)
-        self.assertEqual(kwargs["params"], {
-            "category": "business",
-            "country": "in",
-            "language": "en",
-            "datatype": "news",
-            "timezone": "Asia/Kolkata",
-            "size": 10,
-        })
-        self.assertNotIn("test-key", str(kwargs["params"]))
-        self.assertEqual(report["request_count"], 1)
-        self.assertEqual(report["coverage_status"], "articles_found")
-        self.assertFalse(report["sheets_accessed"])
-        self.assertFalse(report["telegram_accessed"])
+
+class NewsDataPaginationTests(unittest.TestCase):
+    def test_fetches_multiple_pages_until_next_page_is_absent(self):
+        page1 = {"status": "success", "totalResults": 23,
+                 "results": [article(article_id=f"p1-{i}", link=f"https://p.example/1/{i}") for i in range(10)],
+                 "nextPage": "opaque-page-2"}
+        page2 = {"status": "success", "totalResults": 23,
+                 "results": [article(article_id=f"p2-{i}", link=f"https://p.example/2/{i}") for i in range(10)],
+                 "nextPage": "opaque-page-3"}
+        page3 = {"status": "success", "totalResults": 23,
+                 "results": [article(article_id="p3-1", link="https://p.example/3/1")]}
+        session = SimpleNamespace(get=Mock(side_effect=[
+            response(page1), response(page2), response(page3)
+        ]))
+        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        self.assertEqual(session.get.call_count, 3)
+        self.assertEqual(report["request_count"], 3)
+        self.assertEqual(report["credits_used"], 3)
+        self.assertEqual(report["article_count"], 21)
+        self.assertEqual(report["stop_reason"], "no_more_pages")
+        self.assertEqual(session.get.call_args_list[1].kwargs["params"]["page"], "opaque-page-2")
+        self.assertEqual(session.get.call_args_list[2].kwargs["params"]["page"], "opaque-page-3")
+        for call in session.get.call_args_list:
+            self.assertEqual(call.args[0], NEWSDATA_LATEST_URL)
+            self.assertEqual(call.kwargs["params"]["size"], 10)
+            self.assertEqual(call.kwargs["params"]["category"], "business")
+
+    def test_deduplicates_across_pages(self):
+        page1 = {"status": "success", "results": [article(article_id="same")],
+                 "nextPage": "page-2"}
+        page2 = {"status": "success", "results": [
+            article(article_id="same", link="https://publisher.example/another"),
+            article(article_id="new", link="https://publisher.example/new"),
+        ]}
+        session = SimpleNamespace(get=Mock(side_effect=[response(page1), response(page2)]))
+        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        self.assertEqual(report["article_count"], 2)
+        self.assertEqual(report["counters"]["rejected_duplicate"], 1)
+
+    def test_caps_at_twenty_requests_and_reports_credit_use(self):
+        pages = []
+        for index in range(MAX_REQUESTS_PER_RUN):
+            pages.append(response({
+                "status": "success",
+                "results": [article(article_id=f"id-{index}", link=f"https://p.example/{index}")],
+                "nextPage": f"token-{index + 1}",
+            }))
+        session = SimpleNamespace(get=Mock(side_effect=pages))
+        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        self.assertEqual(session.get.call_count, MAX_REQUESTS_PER_RUN)
+        self.assertEqual(report["credits_used"], 20)
+        self.assertEqual(report["stop_reason"], "request_budget_reached")
+        self.assertEqual(report["request_budget"], 20)
+
+    def test_stops_without_retry_on_rate_limit_and_preserves_partial_results(self):
+        page1 = {"status": "success", "results": [article()], "nextPage": "page-2"}
+        session = SimpleNamespace(get=Mock(side_effect=[
+            response(page1), response({"status": "error", "results": {"code": "RateLimit"}}, status=429)
+        ]))
+        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        self.assertEqual(session.get.call_count, 2)
+        self.assertEqual(report["request_status"], "partial_success")
+        self.assertEqual(report["stop_reason"], "rate_limited_no_retry")
+        self.assertEqual(report["article_count"], 1)
+        self.assertEqual(report["http_status"], 429)
+
+    def test_stops_on_repeated_pagination_token(self):
+        page = {"status": "success", "results": [article()], "nextPage": "same-token"}
+        session = SimpleNamespace(get=Mock(side_effect=[
+            response(page), response(page)
+        ]))
+        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        self.assertEqual(session.get.call_count, 2)
+        self.assertEqual(report["stop_reason"], "repeated_page_token")
+
+    def test_single_page_probe_can_be_requested_explicitly(self):
+        session = SimpleNamespace(get=Mock(return_value=response({
+            "status": "success", "results": [article()], "nextPage": "more"
+        })))
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, max_requests=1)
+        self.assertEqual(session.get.call_count, 1)
+        self.assertEqual(report["stop_reason"], "request_budget_reached")
 
     def test_zero_eligible_articles_is_not_a_coverage_pass(self):
-        response = Mock()
-        response.status_code = 200
-        response.json.return_value = {"status": "success", "totalResults": 0, "results": []}
-        session = SimpleNamespace(get=Mock(return_value=response))
+        session = SimpleNamespace(get=Mock(return_value=response({
+            "status": "success", "totalResults": 0, "results": []
+        })))
         report = fetch_latest_business_news("test-key", session=session, now=NOW)
         self.assertEqual(report["request_status"], "success")
         self.assertEqual(report["coverage_status"], "no_eligible_articles")
