@@ -15,6 +15,9 @@ if __name__ == "__main__":
         encoding="utf-8",
     )
     print("NEWSDATA_LATEST_REQUEST_STATUS=" + str(report.get("request_status")))
+    print("NEWSDATA_LATEST_HTTP_STATUS=" + str(report.get("http_status", "n/a")))
+    print("NEWSDATA_LATEST_ERROR_CODE=" + str(report.get("error_code", "n/a")))
+    print("NEWSDATA_LATEST_ERROR_MESSAGE=" + str(report.get("error_message", "n/a"))[:240])
     print("NEWSDATA_LATEST_COVERAGE_STATUS=" + str(report.get("coverage_status")))
     print("NEWSDATA_LATEST_ARTICLE_COUNT=" + str(report.get("article_count", 0)))
     print("NEWSDATA_LATEST_COUNTERS=" + json.dumps(report.get("counters", {}), sort_keys=True))
