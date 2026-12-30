@@ -43,4 +43,4 @@ jobs:
       - name: Compile NewsData adapter
         run: python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
       - name: Run NewsData adapter and daily-batch tests
-        run: python -m unittest discover -s tests -p "test_newsdata*.py" -v
+        run: PYTHONPATH=. python -m unittest discover -s tests -p "test_newsdata*.py" -v
