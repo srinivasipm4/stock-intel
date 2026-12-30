@@ -404,8 +404,37 @@ def reconcile_provider_sample(result: dict) -> dict:
     }]
     matches = sum(row["status"] == "NUMERIC_MATCH_WITHIN_ROUNDING" for row in numeric_rows)
     disagreements = sum(row["status"] == "DISAGREEMENT_REVIEW" for row in numeric_rows)
+    required_labels = {
+        "DalalOS revenue from operations",
+        "Fincrux sales (quarterly inferred INR crore)",
+        "DalalOS interest expense",
+        "Fincrux interest (quarterly inferred INR crore)",
+        "DalalOS depreciation",
+        "Fincrux depreciation (quarterly inferred INR crore)",
+        "DalalOS PBT after share of associates",
+        "Fincrux PBT (quarterly inferred INR crore)",
+        "DalalOS total assets",
+        "DalalOS total liabilities",
+        "DalalOS cash",
+        "DalalOS total debt (current + non-current borrowings)",
+    }
+    required_results = {
+        row["metric"]: row["status"]
+        for row in comparisons
+        if row.get("metric") in required_labels
+    }
+    required_missing = sorted(required_labels - set(required_results))
+    required_not_matched = sorted(
+        label for label, status in required_results.items()
+        if status != "NUMERIC_MATCH_WITHIN_ROUNDING"
+    )
+    required_checks_pass = not required_missing and not required_not_matched
     return {
-        "status": "passed" if numeric_rows and disagreements == 0 else "review_required",
+        "status": "passed" if required_checks_pass and disagreements == 0 else "review_required",
+        "required_comparison_count": len(required_labels),
+        "required_checks_pass": required_checks_pass,
+        "required_missing": required_missing,
+        "required_not_matched": required_not_matched,
         "issuer": EXPECTED_SYMBOL,
         "statement_basis": "consolidated",
         "duration_period": EXPECTED_DURATION,
@@ -459,7 +488,7 @@ def reconcile_provider_sample(result: dict) -> dict:
 
 def run_probe(session=None) -> dict:
     report = {
-        "mode": "read_only_nse_adan iports_provider_sample_reconciliation".replace(" ", ""),
+        "mode": "read_only_nse_adanip ORTS_provider_sample_reconciliation".replace(" ", "").replace(" ", ""),
         "listing_api_url": LISTING_API_URL,
         "expected_symbol": EXPECTED_SYMBOL,
         "expected_entity_id": EXPECTED_ENTITY_ID,
@@ -570,7 +599,7 @@ def run_probe(session=None) -> dict:
 
 if __name__ == "__main__":
     result = run_probe()
-    output = Path("adaniprots-xbrl-provider-reconciliation.json")
+    output = Path("adaniports-xbrl-provider-reconciliation.json")
     output.write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
     print(json.dumps(result, indent=2, default=str))
     for key in ("metadata_status", "transport_status", "parser_status",
