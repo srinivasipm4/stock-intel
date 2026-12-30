@@ -435,12 +435,12 @@ def _format_pe_ratio(value):
         return "Not available"
     raw = str(value).strip()
     if raw.lower().endswith("x"):
-        return raw
+        raw = raw[:-1].strip()
     try:
         number = float(raw.replace(",", "").strip())
     except (TypeError, ValueError):
         return raw
-    return f"{number:,.2f}x"
+    return f"{number:,.2f}"
 
 
 def format_market_snapshot(stock, day_change=None):
@@ -2041,38 +2041,69 @@ def format_tavily_trigger_summary(search_result, max_chars=180):
 
 
 def format_trigger_explanation(tavily_summary, ai_analysis, max_ai_chars=850):
-    """Combine the independent catalyst summary and AI assessment concisely."""
-    catalyst = re.sub(r"\s+", " ", str(tavily_summary or "")).strip()
-    assessment = re.sub(r"\n{3,}", "\n\n", str(ai_analysis or "")).strip()
+    """Render catalyst, valuation/technical assessment and alert action without provider names."""
+    assessment = re.sub(r"\r\n?", "\n", str(ai_analysis or "")).strip()
+    assessment = re.sub(
+        r"(?i)\b(?:Tavily|Gemini|Groq|OpenRouter|NVIDIA NIM|Nemotron|Cloudflare Workers AI)\b",
+        "available research",
+        assessment,
+    )
     assessment = re.sub(
         r"(?im)^\s*(?:AI NEWS ANALYSIS|TAVILY EXPLANATION)\s*:?\s*",
         "",
         assessment,
     ).strip()
 
-    # Remove any provider names/diagnostic references from user-facing text.
-    assessment = re.sub(
-        r"(?im)^.*(?:backup ai|nvidia nim|gemini|groq|openrouter|cloudflare workers ai).*$",
-        "",
+    def extract_section(text, heading, next_headings):
+        stop = "|".join(re.escape(item) for item in next_headings)
+        pattern = (
+            r"(?ims)^\s*" + re.escape(heading) + r"\s*:\s*(.*?)"
+            + (r"(?=^\s*(?:" + stop + r")\s*:|\Z)" if stop else r"\Z")
+        )
+        match = re.search(pattern, text)
+        return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
+
+    ai_catalyst = extract_section(
         assessment,
+        "Drop Catalyst / News",
+        ("Valuation & Technical Context", "Actionable Advice"),
     )
-    assessment = re.sub(r"\n{3,}", "\n\n", assessment).strip()
-    if len(assessment) > max_ai_chars:
-        assessment = (
-            assessment[:max_ai_chars - 3].rsplit(" ", 1)[0].rstrip()
-            + "..."
+    valuation = extract_section(
+        assessment,
+        "Valuation & Technical Context",
+        ("Actionable Advice",),
+    )
+    if not valuation:
+        # Backward-compatible handling for progress records saved by an older run.
+        legacy = re.sub(r"(?im)^\s*(?:NEWS SCAN|RELEVANT DEVELOPMENTS|POSSIBLE IMPACT|ASSESSMENT)\s*:?\s*", "", assessment)
+        legacy = re.sub(r"\s+", " ", legacy).strip()
+        valuation = (
+            legacy[:max_ai_chars].rstrip()
+            if legacy else
+            "P/E, 52-week range, SMA and volume metrics are shown above; "
+            "interpret them alongside sector and earnings context."
         )
 
+    catalyst = re.sub(r"\s+", " ", str(tavily_summary or "")).strip()
     if not catalyst:
-        catalyst = "No specific recent catalyst was identified in the available information."
-    if not assessment:
-        assessment = "The reason for the decline remains unverified."
+        catalyst = ai_catalyst
+    elif ai_catalyst and ai_catalyst.lower() not in catalyst.lower():
+        catalyst = f"{catalyst} {ai_catalyst}"
+
+    if not catalyst:
+        catalyst = "No specific recent catalyst was identified; the reason for the decline remains unverified."
+    if len(catalyst) > 360:
+        catalyst = catalyst[:357].rsplit(" ", 1)[0].rstrip() + "..."
+
+    valuation = re.sub(r"\s+", " ", valuation).strip()
+    if len(valuation) > max_ai_chars:
+        valuation = valuation[:max_ai_chars - 3].rsplit(" ", 1)[0].rstrip() + "..."
 
     return (
         f"Drop Catalyst / News: {catalyst}\n"
-        f"Valuation & Technical Context: {assessment}\n"
-        "Actionable Advice: Alert — monitor further disclosures and price/volume confirmation; "
-        "this alert is not a buy or sell recommendation."
+        f"Valuation & Technical Context: {valuation}\n"
+        "Actionable Advice: Alert — monitor further disclosures and price/volume "
+        "confirmation; this is not a buy or sell recommendation."
     )
 
 
