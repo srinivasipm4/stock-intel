@@ -33,12 +33,17 @@ class ProviderQuotaLedgerTests(unittest.TestCase):
             ledger.reserve("dalalos", 1)
 
     def test_rate_limit_opens_breaker_for_remaining_window(self):
-        self.assertTrue(self.ledger.record_http_outcome("fincrux", 429))
-        self.assertTrue(self.ledger.is_open("fincrux"))
+        # Pin both sides of the midnight boundary. Do not depend on the
+        # calendar date on which CI happens to execute this regression.
+        before_midnight = datetime(2026, 12, 29, 23, 59, tzinfo=IST)
+        after_midnight = datetime(2026, 12, 30, 0, 1, tzinfo=IST)
+        self.assertTrue(
+            self.ledger.record_http_outcome("fincrux", 429, now=before_midnight)
+        )
+        self.assertTrue(self.ledger.is_open("fincrux", now=before_midnight))
         with self.assertRaises(CircuitOpen):
-            self.ledger.reserve("fincrux")
-        tomorrow = datetime(2026, 12, 30, 0, 1, tzinfo=IST)
-        self.assertFalse(self.ledger.is_open("fincrux", now=tomorrow))
+            self.ledger.reserve("fincrux", now=before_midnight)
+        self.assertFalse(self.ledger.is_open("fincrux", now=after_midnight))
 
     def test_auth_and_plan_limit_open_breaker_but_server_error_does_not(self):
         self.assertTrue(self.ledger.record_http_outcome("dalalos", 402))
