@@ -155,7 +155,7 @@ class NewsDataPaginationTests(unittest.TestCase):
         self.assertEqual(report["article_count"], 2)
         self.assertEqual(report["counters"]["rejected_duplicate"], 1)
 
-    def test_caps_at_twenty_requests_and_reports_credit_use(self):
+    def test_caps_at_two_hundred_daily_requests_and_reports_credit_use(self):
         pages = []
         for index in range(MAX_REQUESTS_PER_RUN):
             pages.append(response({
@@ -166,9 +166,9 @@ class NewsDataPaginationTests(unittest.TestCase):
         session = SimpleNamespace(get=Mock(side_effect=pages))
         report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(session.get.call_count, MAX_REQUESTS_PER_RUN)
-        self.assertEqual(report["credits_used"], 20)
+        self.assertEqual(report["credits_used"], 200)
         self.assertEqual(report["stop_reason"], "request_budget_reached")
-        self.assertEqual(report["request_budget"], 20)
+        self.assertEqual(report["request_budget"], 200)
 
     def test_stops_without_retry_on_rate_limit_and_preserves_partial_results(self):
         page1 = {"status": "success", "results": [article()], "nextPage": "page-2"}
