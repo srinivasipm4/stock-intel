@@ -1,7 +1,6 @@
 import ast
 import logging
 import unittest
-from unittest.mock import Mock
 from datetime import datetime
 from pathlib import Path
 
@@ -62,9 +61,7 @@ class NewsDataDailyBatchIntegrationTests(unittest.TestCase):
             "collect_exchange_rss": lambda: [],
             "collect_media_rss": lambda: [],
             "collect_government_rss": lambda: [],
-            "collect_newsdata_breaking_business_news": unittest.mock.Mock(
-                side_effect=RuntimeError("provider unavailable")
-            ),
+            "collect_newsdata_breaking_business_news": (lambda: (_ for _ in ()).throw(RuntimeError("provider unavailable"))),
             "collect_marketaux_news": unittest.mock.Mock(return_value=[]),
         }
         exec(compile(ast.Module(body=[NODE], type_ignores=[]), "stock-intel.py", "exec"), namespace)
