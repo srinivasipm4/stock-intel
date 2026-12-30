@@ -126,7 +126,7 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
 
     def test_zero_eligible_articles_is_not_a_coverage_pass(self):
         response = Mock()
-        response.raise_for_status.return_value = None
+        response.status_code = 200
         response.json.return_value = {"status": "success", "totalResults": 0, "results": []}
         session = SimpleNamespace(get=Mock(return_value=response))
         report = fetch_latest_business_news("test-key", session=session, now=NOW)
