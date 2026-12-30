@@ -695,7 +695,7 @@ NEWS_PROVIDER_DISABLED = {}
 
 def _news_usage_entry(provider_name):
     return NEWS_PROVIDER_USAGE.setdefault(provider_name, {
-        "attempts": 0, "successes": 0, "failures": 0,
+        "attempts": 0, "requests": 0, "successes": 0, "failures": 0,
         "rate_limited": 0, "skipped": 0
     })
 
@@ -726,8 +726,8 @@ def _log_news_provider_usage_summary():
     for provider_name in sorted(NEWS_PROVIDER_USAGE):
         stats = NEWS_PROVIDER_USAGE[provider_name]
         logging.info(
-            "NEWS_USAGE provider=%s attempts=%s successes=%s failures=%s rate_limited=%s skipped_after_breaker=%s",
-            provider_name, stats["attempts"], stats["successes"], stats["failures"], stats["rate_limited"], stats["skipped"]
+            "NEWS_USAGE provider=%s attempts=%s requests=%s successes=%s failures=%s rate_limited=%s skipped_after_breaker=%s",
+            provider_name, stats["attempts"], stats.get("requests", 0), stats["successes"], stats["failures"], stats["rate_limited"], stats["skipped"]
         )
 
 
@@ -1704,6 +1704,7 @@ def search_tavily_stock_news(
     # at 8 credits/day (248 in a 31-day month), well below the 1,000/month free tier.
     if not reserve_provider_credit("Tavily", purpose):
         _news_usage_entry("Tavily")["skipped"] += 1
+        NEWS_PROVIDER_DISABLED["Tavily"] = "Shared daily credit reservation denied or unavailable."
         return []
 
     identity = company_name or stock_name
