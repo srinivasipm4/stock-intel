@@ -92,31 +92,23 @@ function dayOfDecember(day) {
 function testMonthlyTavilyAllocationsAndHardCap() {
   const h = createHarness(dayOfDecember(1));
 
-  // MainWatchlist: 11 days x 30 Advanced searches (660 credits), then 20
-  // searches (40 credits) to exhaust its protected 700-credit allocation.
-  for (let day = 1; day <= 11; day += 1) {
+  // MainWatchlist base: 15 Advanced searches/day x 10 days = 300 credits.
+  // Watchlist base: 25 Advanced searches/day x 10 days = 500 credits.
+  for (let day = 1; day <= 10; day += 1) {
     h.setNow(dayOfDecember(day));
-    for (let n = 0; n < 30; n += 1) {
+    for (let n = 0; n < 15; n += 1) {
       assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
     }
-  }
-  h.setNow(dayOfDecember(12));
-  for (let n = 0; n < 20; n += 1) {
-    assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
-  }
-
-  // Protect the Watchlist base allocation: 50 Advanced searches = 100 credits.
-  for (let day = 1; day <= 5; day += 1) {
-    h.setNow(dayOfDecember(day));
-    for (let n = 0; n < 10; n += 1) {
+    for (let n = 0; n < 25; n += 1) {
       assert.strictEqual(h.reserve(TAVILY_WATCH).allowed, true);
     }
   }
 
-  // MainWatchlist uses the shared 150-credit reserve after its base 700.
-  for (let day = 13; day <= 15; day += 1) {
+  // MainWatchlist can use the 75-search shared reserve after its 300-credit
+  // base allocation; daily burst remains 15 searches / 30 credits.
+  for (let day = 11; day <= 15; day += 1) {
     h.setNow(dayOfDecember(day));
-    for (let n = 0; n < 25; n += 1) {
+    for (let n = 0; n < 15; n += 1) {
       assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
     }
   }
@@ -134,45 +126,38 @@ function testMonthlyTavilyAllocationsAndHardCap() {
       watchlist: ledger.watchlist,
       reserve: ledger.reserve
     },
-    { mainwatchlist: 700, watchlist: 100, reserve: 150 }
+    { mainwatchlist: 300, watchlist: 500, reserve: 150 }
   );
 }
 
 function testWatchlistCanUseTheSharedReserve() {
   const h = createHarness(dayOfDecember(1));
 
-  // MainWatchlist consumes its protected 700-credit base allocation.
-  for (let day = 1; day <= 11; day += 1) {
+  // MainWatchlist consumes its protected 300-credit base allocation.
+  for (let day = 1; day <= 10; day += 1) {
     h.setNow(dayOfDecember(day));
-    for (let n = 0; n < 30; n += 1) {
+    for (let n = 0; n < 15; n += 1) {
       assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
     }
   }
-  h.setNow(dayOfDecember(12));
-  for (let n = 0; n < 20; n += 1) {
-    assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
-  }
 
-  // Watchlist first uses its 100-credit base allocation, then 150 reserve.
-  // Daily limit is 20 credits = 10 Advanced Search calls.
-  for (let day = 13; day <= 17; day += 1) {
+  // Watchlist consumes its 500-credit base allocation: 25 searches/day
+  // over ten days. It then borrows all 75 searches from the shared reserve.
+  for (let day = 11; day <= 20; day += 1) {
     h.setNow(dayOfDecember(day));
-    for (let n = 0; n < 10; n += 1) {
+    for (let n = 0; n < 25; n += 1) {
       assert.strictEqual(h.reserve(TAVILY_WATCH).allowed, true);
     }
   }
-  for (let day = 18; day <= 24; day += 1) {
+  for (let day = 21; day <= 23; day += 1) {
     h.setNow(dayOfDecember(day));
-    let last;
-    for (let n = 0; n < 10; n += 1) {
-      last = h.reserve(TAVILY_WATCH);
-      assert.strictEqual(last.allowed, true);
+    for (let n = 0; n < 25; n += 1) {
+      const result = h.reserve(TAVILY_WATCH);
+      assert.strictEqual(result.allowed, true);
+      if (n === 0) {
+        assert.strictEqual(result.chargedBucket, 'RESERVE');
+      }
     }
-    assert.strictEqual(last.chargedBucket, 'RESERVE');
-  }
-  h.setNow(dayOfDecember(25));
-  for (let n = 0; n < 5; n += 1) {
-    assert.strictEqual(h.reserve(TAVILY_WATCH).allowed, true);
   }
 
   const blocked = h.reserve(TAVILY_MAIN);
@@ -185,7 +170,7 @@ function testWatchlistCanUseTheSharedReserve() {
       watchlist: ledger.watchlist,
       reserve: ledger.reserve
     },
-    { mainwatchlist: 700, watchlist: 100, reserve: 150 }
+    { mainwatchlist: 300, watchlist: 500, reserve: 150 }
   );
 }
 
@@ -221,21 +206,23 @@ function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
 
 function testTavilyDailyBurstCaps() {
   const h = createHarness(dayOfDecember(1));
-  for (let i = 0; i < 30; i += 1) {
+  // 30 MainWatchlist credits = 15 Advanced Search requests per day.
+  for (let i = 0; i < 15; i += 1) {
     assert.strictEqual(h.reserve(TAVILY_MAIN).allowed, true);
   }
   const mainDenied = h.reserve(TAVILY_MAIN);
   assert.strictEqual(mainDenied.allowed, false);
-  assert.strictEqual(mainDenied.dailyLimit, 60);
-  assert.strictEqual(mainDenied.dailyUsed, 60);
+  assert.strictEqual(mainDenied.dailyLimit, 30);
+  assert.strictEqual(mainDenied.dailyUsed, 30);
 
-  for (let i = 0; i < 10; i += 1) {
+  // 50 Watchlist credits = 25 Advanced Search requests per day.
+  for (let i = 0; i < 25; i += 1) {
     assert.strictEqual(h.reserve(TAVILY_WATCH).allowed, true);
   }
   const watchDenied = h.reserve(TAVILY_WATCH);
   assert.strictEqual(watchDenied.allowed, false);
-  assert.strictEqual(watchDenied.dailyLimit, 20);
-  assert.strictEqual(watchDenied.dailyUsed, 20);
+  assert.strictEqual(watchDenied.dailyLimit, 50);
+  assert.strictEqual(watchDenied.dailyUsed, 50);
 }
 
 function testLegacyTavilyCountersMigrateWithoutResettingUsage() {
@@ -275,7 +262,7 @@ function testTavilyCorruptLedgerAndLockFailuresFailClosed() {
 function testAdvancedSearchReservesTwoCreditsAcrossBaseAndReserve() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
-    mainwatchlist: 699,
+    mainwatchlist: 299,
     watchlist: 0,
     reserve: 0
   }));
@@ -283,14 +270,14 @@ function testAdvancedSearchReservesTwoCreditsAcrossBaseAndReserve() {
   const result = h.reserve(TAVILY_MAIN);
   assert.strictEqual(result.allowed, true);
   assert.strictEqual(result.requestedCredits, 2);
-  assert.strictEqual(result.used, 701);
+  assert.strictEqual(result.used, 301);
   assert.strictEqual(result.chargedBucket, 'BASE+RESERVE');
   assert.strictEqual(result.chargedBaseCredits, 1);
   assert.strictEqual(result.chargedReserveCredits, 1);
   const ledger = JSON.parse(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'));
   assert.deepStrictEqual(
     { mainwatchlist: ledger.mainwatchlist, reserve: ledger.reserve },
-    { mainwatchlist: 700, reserve: 1 }
+    { mainwatchlist: 300, reserve: 1 }
   );
   assert.strictEqual(
     h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201'),
@@ -301,17 +288,17 @@ function testAdvancedSearchReservesTwoCreditsAcrossBaseAndReserve() {
 function testAdvancedSearchIsDeniedWithoutPartialReservation() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
-    mainwatchlist: 700,
+    mainwatchlist: 300,
     watchlist: 0,
     reserve: 149
   }));
 
   const result = h.reserve(TAVILY_MAIN);
   assert.strictEqual(result.allowed, false);
-  assert.strictEqual(result.used, 849);
+  assert.strictEqual(result.used, 449);
   assert.strictEqual(
     h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'),
-    JSON.stringify({ mainwatchlist: 700, watchlist: 0, reserve: 149 })
+    JSON.stringify({ mainwatchlist: 300, watchlist: 0, reserve: 149 })
   );
   assert.strictEqual(
     h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201'),
@@ -323,12 +310,12 @@ function testAdvancedSearchDoesNotExceedDailyCreditCap() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty(
     'TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201',
-    '59'
+    '29'
   );
   const result = h.reserve(TAVILY_MAIN);
   assert.strictEqual(result.allowed, false);
-  assert.strictEqual(result.dailyUsed, 59);
-  assert.strictEqual(result.dailyLimit, 60);
+  assert.strictEqual(result.dailyUsed, 29);
+  assert.strictEqual(result.dailyLimit, 30);
   assert.strictEqual(
     h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'),
     null
