@@ -137,6 +137,11 @@ class NewsDataPaginationTests(unittest.TestCase):
             self.assertEqual(call.args[0], NEWSDATA_LATEST_URL)
             self.assertEqual(call.kwargs["params"]["size"], 10)
             self.assertEqual(call.kwargs["params"]["category"], "business")
+            self.assertEqual(call.kwargs["params"]["country"], "in")
+            self.assertEqual(call.kwargs["params"]["language"], "en")
+            self.assertEqual(call.kwargs["params"]["datatype"], "news")
+            self.assertEqual(call.kwargs["params"]["timezone"], "Asia/Kolkata")
+            self.assertEqual(call.kwargs["headers"]["X-ACCESS-KEY"], "test-key")
 
     def test_deduplicates_across_pages(self):
         page1 = {"status": "success", "results": [article(article_id="same")],
