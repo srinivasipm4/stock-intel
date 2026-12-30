@@ -1,0 +1,85 @@
+name: Isolated XBRL Facts Validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "financial_facts.py"
+      - "xbrl_source_probe.py"
+      - "reliance_xbrl_live_probe.py"
+      - "infosys_xbrl_live_probe.py"
+      - "adanip_xbrl_provider_reconciliation.py"
+      - "hdfcbank_xbrl_live_probe.py"
+      - "tests/test_financial_facts.py"
+      - "tests/test_infosys_xbrl_live_probe.py"
+      - "tests/test_adanip_xbrl_provider_reconciliation.py"
+      - "tests/test_hdfcbank_xbrl_live_probe.py"
+      - "tests/test_xbrl_source_probe.py"
+      - ".github/workflows/xbrl-facts-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  xbrl-facts-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install live-smoke HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile XBRL parser, source probes and tests
+        run: python -m py_compile financial_facts.py xbrl_source_probe.py reliance_xbrl_live_probe.py infosys_xbrl_live_probe.py adanip_xbrl_provider_reconciliation.py hdfcbank_xbrl_live_probe.py tests/test_financial_facts.py tests/test_xbrl_source_probe.py tests/test_infosys_xbrl_live_probe.py tests/test_adanip_xbrl_provider_reconciliation.py tests/test_hdfcbank_xbrl_live_probe.py
+      - name: Run XBRL fact regression tests
+        run: python -m unittest discover -s tests -p "test_financial_facts.py" -v
+      - name: Run safe raw-instance discovery tests
+        run: python -m unittest discover -s tests -p "test_xbrl_source_probe.py" -v
+      - name: Run Infosys XBRL probe regression tests
+        run: python -m unittest discover -s tests -p "test_infosys_xbrl_live_probe.py" -v
+      - name: Run ADANIPORTS provider/XBRL reconciliation tests
+        run: python -m unittest discover -s tests -p "test_adanip_xbrl_provider_reconciliation.py" -v
+      - name: Run HDFC Bank XBRL probe regression tests
+        run: python -m unittest discover -s tests -p "test_hdfcbank_xbrl_live_probe.py" -v
+      - name: Probe the official Reliance raw XBRL instance and reconcile statements (read-only)
+        run: python reliance_xbrl_live_probe.py
+      - name: Upload Reliance XBRL validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliance-xbrl-live-validation
+          path: reliance-xbrl-live-validation.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Probe the official Infosys raw XBRL instance and reconcile statements (read-only)
+        run: python infosys_xbrl_live_probe.py
+      - name: Upload Infosys XBRL validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: infosys-xbrl-live-validation
+          path: infosys-xbrl-live-validation.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Probe NSE ADANIPORTS XBRL and reconcile saved provider sample (read-only)
+        run: python adanip_xbrl_provider_reconciliation.py
+      - name: Upload ADANIPORTS provider/XBRL reconciliation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adaniports-xbrl-provider-reconciliation
+          path: adaniports-xbrl-provider-reconciliation.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Probe official HDFC Bank NSE raw XBRL instance (read-only parser validation)
+        run: python hdfcbank_xbrl_live_probe.py
+      - name: Upload HDFC Bank XBRL parser validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hdfcbank-xbrl-live-validation
+          path: hdfcbank-xbrl-live-validation.json
+          if-no-files-found: ignore
+          retention-days: 14

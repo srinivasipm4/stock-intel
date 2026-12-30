@@ -1,0 +1,945 @@
+{
+  "fixture_version": 1,
+  "source": {
+    "issuer": "HDFC Bank Limited",
+    "symbol": "HDFCBANK",
+    "scrip_code": "500180",
+    "isin": "INE040A01034",
+    "basis": "Consolidated",
+    "quarter_period": {
+      "startdate": "2026-07-01",
+      "enddate": "2026-09-30"
+    },
+    "half_year_period": {
+      "startdate": "2026-04-01",
+      "enddate": "2026-09-30"
+    },
+    "balance_sheet_instant": "2026-09-30",
+    "official_nse_url": "https://nsearchives.nseindia.in/corporate/xbrl/INTEGRATED_FILING_BANKING_1740913_17102026054812_WEB.xml",
+    "sha256": "41840bebf50eacb915fe9ddd2d7cd2bace3d6fffdaa0898a482bd56ddd94aa3b",
+    "downloaded_bytes": 80749,
+    "capture_workflow_run_id": 52778417367,
+    "capture_date": "2026-12-30",
+    "fixture_note": "49 dimensionless, INR-denominated facts extracted from the raw official NSE XBRL instance. Values remain in native INR. The reporting basis, issuer, period and taxonomy were validated before capture."
+  },
+  "facts": [
+    {
+      "concept": "interestearned",
+      "normalized_value": "951316300000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestonbalanceswithreservebankofindiaandotherinterbankfunds",
+      "normalized_value": "15604600000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestordiscountonadvancesorbills",
+      "normalized_value": "700495300000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "revenueoninvestments",
+      "normalized_value": "221014200000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "otherinterest",
+      "normalized_value": "14202200000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "otherincome",
+      "normalized_value": "342270600000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "income",
+      "normalized_value": "1293586900000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestexpended",
+      "normalized_value": "506674300000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "operatingexpenses",
+      "normalized_value": "458197200000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "expenditureexcludingprovisionsandcontingencies",
+      "normalized_value": "964871500000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "provisionsotherthantaxandcontingencies",
+      "normalized_value": "42090000000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-7",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "exceptionalitems",
+      "normalized_value": "-8370600000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "profitlossfromordinaryactivitiesbeforetax",
+      "normalized_value": "278254800000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "taxexpense",
+      "normalized_value": "71254500000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "profitlossfortheperiod",
+      "normalized_value": "207000300000",
+      "context_ref": "OneD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-07-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "THREE_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestearned",
+      "normalized_value": "1857069600000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestonbalanceswithreservebankofindiaandotherinterbankfunds",
+      "normalized_value": "31598300000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestordiscountonadvancesorbills",
+      "normalized_value": "1364560400000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "revenueoninvestments",
+      "normalized_value": "428545800000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "otherinterest",
+      "normalized_value": "32365100000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "otherincome",
+      "normalized_value": "767620900000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "income",
+      "normalized_value": "2624690500000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "interestexpended",
+      "normalized_value": "982930600000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "operatingexpenses",
+      "normalized_value": "1003084500000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "expenditureexcludingprovisionsandcontingencies",
+      "normalized_value": "1986015100000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "provisionsotherthantaxandcontingencies",
+      "normalized_value": "80118400000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "exceptionalitems",
+      "normalized_value": "-19750400000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "profitlossfromordinaryactivitiesbeforetax",
+      "normalized_value": "538806600000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "taxexpense",
+      "normalized_value": "139359200000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "profitlossfortheperiod",
+      "normalized_value": "399447400000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "assets",
+      "normalized_value": "51658415800000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "capitalandliabilities",
+      "normalized_value": "51658415800000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "advances",
+      "normalized_value": "33160575400000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "cashandbalanceswithreservebankofindia",
+      "normalized_value": "1751561100000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "balanceswithbanksandmoneyatcallandshortnotice",
+      "normalized_value": "886440400000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "investments",
+      "normalized_value": "13568504800000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "fixedassets",
+      "normalized_value": "164305300000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "otherassets",
+      "normalized_value": "2127028800000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "capital",
+      "normalized_value": "15418600000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "reservesandsurplus",
+      "normalized_value": "6019271900000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "deposits",
+      "normalized_value": "33241463600000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "borrowings",
+      "normalized_value": "5941435400000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "otherliabilitiesandprovisions",
+      "normalized_value": "6440826300000",
+      "context_ref": "OneI",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "instant": "2026-09-30"
+      },
+      "period_class": "INSTANT",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "cashflowsfromusedinoperatingactivities",
+      "normalized_value": "-344954700000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "cashflowsfromusedininvestingactivities",
+      "normalized_value": "-13207300000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "cashflowsfromusedinfinancingactivities",
+      "normalized_value": "-124372500000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "increasedecreaseincashandcashequivalentsbeforeeffectofexchangeratechanges",
+      "normalized_value": "-482534500000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "effectofexchangeratechangesoncashandcashequivalents",
+      "normalized_value": "1275500000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-5",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    },
+    {
+      "concept": "increasedecreaseincashandcashequivalents",
+      "normalized_value": "-481259000000",
+      "context_ref": "FourD",
+      "entity": "500180",
+      "entity_scheme": "http://www.sebi.gov.in/in-capmkt/ScripCode",
+      "period": {
+        "startdate": "2026-04-01",
+        "enddate": "2026-09-30"
+      },
+      "period_class": "SIX_MONTH_DURATION",
+      "unit": [
+        "iso4217:INR"
+      ],
+      "dimensions": [],
+      "decimals": "-6",
+      "is_dimensioned": false,
+      "normalization_error": ""
+    }
+  ]
+}

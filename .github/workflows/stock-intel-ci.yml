@@ -16,7 +16,9 @@ jobs:
           python-version: "3.11"
       - name: Install test dependencies
         run: pip install -r requirements.txt
-      - name: Compile stock monitor
-        run: python -m py_compile stock-intel.py
-      - name: Run rotation tests
+      - name: Compile stock monitor and HDFC Bank XBRL reconciler
+        run: python -m py_compile stock-intel.py hdfcbank_banking_reconciliation.py tests/test_hdfcbank_banking_reconciliation.py
+      - name: Run HDFC bank-specific XBRL reconciliation tests
+        run: python -m unittest discover -s tests -p "test_hdfcbank_banking_reconciliation.py" -v
+      - name: Run full repository unit tests
         run: python -m unittest discover -s tests -v
