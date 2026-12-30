@@ -114,8 +114,10 @@ def normalize_latest_business_articles(
             counters["rejected_metadata"] += 1
             continue
 
+        # In the v1 response pubDateTZ is the timezone label (e.g.
+        # "Asia/Kolkata"), not a timestamp. pubDate contains the date/time.
         published_text = str(
-            raw.get("pubDateTZ") or raw.get("pubDate") or raw.get("published_at") or ""
+            raw.get("pubDate") or raw.get("published_at") or ""
         ).strip()
         published_dt = _parse_published(published_text)
         if published_dt is None:
