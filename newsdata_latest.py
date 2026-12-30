@@ -66,7 +66,7 @@ def normalize_latest_business_articles(
     *,
     now: datetime | None = None,
     max_age_hours: int = LATEST_WINDOW_HOURS,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Fail closed on missing/mismatched India, English, business or news tags."""
     if not isinstance(payload, dict) or str(payload.get("status", "")).casefold() != "success":
         raise ValueError("NewsData.io latest response has an invalid status")
@@ -85,6 +85,7 @@ def normalize_latest_business_articles(
         "rejected_date": 0,
         "rejected_duplicate": 0,
         "rejected_invalid": 0,
+        "date_samples": [],
     }
     accepted: list[dict[str, Any]] = []
     seen = set()
@@ -119,10 +120,22 @@ def normalize_latest_business_articles(
         published_dt = _parse_published(published_text)
         if published_dt is None:
             counters["rejected_date"] += 1
+            if len(counters["date_samples"]) < 5:
+                counters["date_samples"].append({
+                    "pubDateTZ": str(raw.get("pubDateTZ") or "")[:100],
+                    "pubDate": str(raw.get("pubDate") or "")[:100],
+                    "reason": "unparseable",
+                })
             continue
         age = current - published_dt.astimezone(IST)
         if age < timedelta(0) or age > timedelta(hours=max_age_hours):
             counters["rejected_date"] += 1
+            if len(counters["date_samples"]) < 5:
+                counters["date_samples"].append({
+                    "published": published_text[:100],
+                    "age_hours": round(age.total_seconds() / 3600, 2),
+                    "reason": "future" if age < timedelta(0) else "older_than_48h",
+                })
             continue
 
         article_id = str(raw.get("article_id") or raw.get("id") or "").strip()
