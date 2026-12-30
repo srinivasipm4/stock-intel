@@ -2,7 +2,6 @@ import unittest
 
 from adanip_xbrl_provider_reconciliation import (
     EXPECTED_COMPANY,
-    EXPECTED_RAW_URL if False else EXPECTED_SYMBOL,
     reconcile_provider_sample,
     run_probe,
 )
