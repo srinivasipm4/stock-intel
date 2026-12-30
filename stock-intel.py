@@ -3102,6 +3102,91 @@ def record_news_article(article):
         result.get("duplicate", False)
     )
 
+def record_news_articles_batch(articles, chunk_size=100):
+    """Archive MainWatchlist articles in bounded Apps Script batches.
+
+    The single-article record_news_article() remains unchanged for the
+    frequent Watchlist path. Apps Script's news_batch route must be deployed
+    before this MainWatchlist bulk writer is enabled.
+    """
+    if not articles:
+        return {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+
+    batch_size = max(1, min(int(chunk_size), 100))
+    total = {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+    collected_date = datetime.now(IST).strftime("%Y-%m-%d")
+
+    for start in range(0, len(articles), batch_size):
+        payload_articles = []
+        for article in articles[start:start + batch_size]:
+            try:
+                published_dt = parse_news_datetime(article["published"])
+            except (KeyError, TypeError, ValueError) as error:
+                logging.warning(
+                    "Skipping MainWatchlist archive item with invalid publication date: %s (%s)",
+                    article.get("title", "Unknown"), error
+                )
+                continue
+
+            article_url = str(article.get("link", "")).strip()
+            title = str(article.get("title", "")).strip()
+            source = str(article.get("source", "")).strip()
+            if not article_url.startswith(("https://", "http://")) or not title or not source:
+                logging.warning(
+                    "Skipping invalid MainWatchlist archive item: %s",
+                    title or article_url or "missing title/URL"
+                )
+                continue
+
+            payload_articles.append({
+                "publishedDate": published_dt.strftime("%Y-%m-%d"),
+                "publishedTimestamp": published_dt.isoformat(),
+                "collectedDate": collected_date,
+                "headline": title,
+                "source": source,
+                "articleUrl": article_url,
+                "matchedStockCodes": str(article.get("matched_stock_codes", "")),
+                "matchedStockNames": str(article.get("matched_stock_names", "")),
+                "relevanceScore": article.get("relevance_score", 0),
+                "alertStatus": article.get("alert_status", "COLLECTED"),
+                "lastAnalysedDate": "",
+            })
+
+        if not payload_articles:
+            continue
+
+        response = requests.post(
+            ALERT_WEB_APP_URL,
+            json={
+                "secret": ALERT_API_SECRET,
+                "type": "news_batch",
+                "articles": payload_articles,
+            },
+            timeout=60,
+            allow_redirects=True,
+        )
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as error:
+            raise RuntimeError("News batch archive returned an unreadable response.") from error
+        if not result.get("success"):
+            raise RuntimeError(f"News batch archive rejected a chunk: {result}")
+
+        total["submitted"] += len(payload_articles)
+        total["appended"] += int(result.get("appended", 0) or 0)
+        total["merged"] += int(result.get("merged", 0) or 0)
+        logging.info(
+            "MainWatchlist news archive batch %s: submitted=%s appended=%s merged=%s",
+            (start // batch_size) + 1,
+            len(payload_articles),
+            result.get("appended", 0),
+            result.get("merged", 0),
+        )
+
+    return total
+
+
 def record_news_sentiment(article, sentiment, sentiment_score):
     response = requests.post(
         ALERT_WEB_APP_URL,
@@ -3459,6 +3544,7 @@ def collect_newsdata_breaking_business_news():
     stats = _news_usage_entry(provider)
     try:
         stats["attempts"] += 1
+        stats.setdefault("requests", 0)
         checkpoint_path = os.getenv(
             "NEWSDATA_CHECKPOINT_PATH",
             ".cache/stock-intel/newsdata-checkpoint.json"
@@ -3469,6 +3555,7 @@ def collect_newsdata_breaking_business_news():
             request_interval_seconds=32,
             checkpoint_path=checkpoint_path,
         )
+        stats["requests"] += int(report.get("requests_this_invocation", 0) or 0)
         if report.get("request_status") not in {"success", "partial_success"}:
             stats["failures"] += 1
             http_status = report.get("http_status")
@@ -3494,7 +3581,8 @@ def collect_newsdata_breaking_business_news():
         logging.info(
             "NEWSDATA_LATEST request_status=%s coverage_status=%s total_results=%s "
             "accepted=%s rejected_metadata=%s rejected_date=%s rejected_duplicate=%s "
-            "request_count=%s credits_used=%s stop_reason=%s",
+            "request_count_total=%s credits_used_total=%s requests_this_run=%s "
+            "checkpoint=%s resumed=%s stop_reason=%s",
             report.get("request_status"),
             report.get("coverage_status"),
             report.get("total_results", 0),
@@ -3504,6 +3592,9 @@ def collect_newsdata_breaking_business_news():
             counters.get("rejected_duplicate", 0),
             report.get("request_count", 0),
             report.get("credits_used", report.get("request_count", 0)),
+            report.get("requests_this_invocation", 0),
+            report.get("checkpoint_status", "not_configured"),
+            report.get("resumed_from_checkpoint", False),
             report.get("stop_reason", "unknown"),
         )
         return articles
@@ -4010,6 +4101,77 @@ def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days
     return 0 < age_days <= int(lookback_days)
 
 
+def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
+    """Use the small free-tier Tavily allowance for missing direct company news."""
+    if not os.getenv("TAVILY_API_KEY") or not stocks:
+        return daily_news
+
+    # The shared ScriptProperties ledger reserves at most 8 Basic searches/day
+    # across both Watchlist alerts and this MainWatchlist enrichment path.
+    # MainWatchlist itself may use at most five, and priority stocks go first.
+    ordered_stocks = sorted(
+        list(stocks),
+        key=lambda row: not bool(row.get("_fresh_weekly_crossing", False))
+    )
+    seen_urls = {
+        canonicalize_news_url(str(article.get("link", "")))
+        for article in daily_news
+        if str(article.get("link", "")).strip()
+    }
+    searched = 0
+    added = 0
+
+    for stock in ordered_stocks:
+        if searched >= MAINWATCHLIST_TAVILY_DAILY_LIMIT:
+            break
+        code = str(stock.get("CODE", "")).strip()
+        name = str(stock.get("STOCK", code)).strip()
+        if not code:
+            continue
+
+        existing_matches = get_daily_stock_news(stock, daily_news)
+        direct_match = any(
+            item.get("daily_relevance") == "DIRECT_COMPANY"
+            for item in existing_matches
+        )
+        is_priority = bool(stock.get("_fresh_weekly_crossing", False))
+        if direct_match and not is_priority:
+            continue
+
+        results = search_tavily_stock_news(
+            stock_name=name,
+            stock_code=code,
+            company_name=str(stock.get("COMPANY", "")).strip(),
+            aliases=str(stock.get("ALIASES", "")).strip(),
+            purpose="mainwatchlist_daily",
+            time_range="day",
+        )
+        # Count every query, including a zero-result response, against the
+        # MainWatchlist allowance. The shared daily ledger is the global cap.
+        searched += 1
+
+        for article in results:
+            if not is_within_news_window(article, hours=48):
+                continue
+            url = str(article.get("link", "")).strip()
+            canonical = canonicalize_news_url(url)
+            if not url or not canonical or canonical in seen_urls:
+                continue
+            seen_urls.add(canonical)
+            article_copy = dict(article)
+            article_copy["provider"] = "Tavily"
+            article_copy["breaking_news"] = False
+            daily_news.append(article_copy)
+            added += 1
+
+    logging.info(
+        "MainWatchlist Tavily enrichment completed: searched=%s max=%s "
+        "new_recent_articles=%s; priority stocks considered first.",
+        searched, MAINWATCHLIST_TAVILY_DAILY_LIMIT, added
+    )
+    return daily_news
+
+
 def run_daily_mainwatchlist_batch():
     """Update every MainWatchlist stock daily; Telegram only on a -20% weekly crossing."""
 
@@ -4099,6 +4261,10 @@ def run_daily_mainwatchlist_batch():
         len(all_stocks),
         MAINWATCHLIST_ROTATION_DAYS
     )
+
+    # Selective Tavily enrichment is limited to the selected AI queue, with
+    # fresh -20% crossings/retries first and a maximum of five daily searches.
+    daily_news = enrich_mainwatchlist_news_with_tavily(stocks, daily_news)
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
     # News_History is an archive; sentiment inference is not run over the
@@ -4297,19 +4463,27 @@ def run_daily_mainwatchlist_batch():
             except Exception:
                 logging.exception("Could not save failure status for %s (%s)", name, code)
 
-    # Reuse News_History and the existing sentiment updater; no duplicate tabs.
+    # Archive the complete matched-news set in batches of at most 100 articles.
+    # Watchlist alert archiving continues to use the established single-row route.
+    archive_rows = []
     for article in articles_to_archive.values():
         article["matched_stock_codes"] = ", ".join(sorted(article["matched_stock_codes"]))
         article["matched_stock_names"] = ", ".join(sorted(article["matched_stock_names"]))
-        article_url = str(article.get("link", "")).strip()
-        try:
-            record_news_article(article)
-        except Exception as error:
-            logging.warning(
-                "Could not archive MainWatchlist article '%s': %s",
-                article.get("title", "Unknown"), error
-            )
-            continue
+        archive_rows.append(article)
+
+    try:
+        archive_result = record_news_articles_batch(archive_rows, chunk_size=100)
+        logging.info(
+            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s",
+            archive_result.get("submitted", 0),
+            archive_result.get("appended", 0),
+            archive_result.get("merged", 0),
+        )
+    except Exception as error:
+        logging.exception(
+            "MainWatchlist bulk News_History archive failed; %s article(s) may need replay: %s",
+            len(archive_rows), error
+        )
 
         # Preserve the article archive without running broad sentiment AI.
         # Provider quota is reserved for fresh-crossing stock analysis first,
