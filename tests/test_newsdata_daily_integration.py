@@ -1,6 +1,7 @@
 import ast
 import logging
 import unittest
+from unittest.mock import Mock
 from datetime import datetime
 from pathlib import Path
 
@@ -37,10 +38,10 @@ class NewsDataDailyBatchIntegrationTests(unittest.TestCase):
             "collect_exchange_rss": lambda: [],
             "collect_media_rss": lambda: [],
             "collect_government_rss": lambda: [],
-            "collect_newsdata_breaking_business_news": unittest.mock.Mock(return_value=newsdata),
+            "collect_newsdata_breaking_business_news": Mock(return_value=newsdata),
             "collect_marketaux_news": unittest.mock.Mock(return_value=[]),
         }
-        collect = compile(NODE, "stock-intel.py", "exec")
+        collect = compile(ast.Module(body=[NODE], type_ignores=[]), "stock-intel.py", "exec")
         exec(collect, namespace)
         result = namespace["collect_daily_batch_news"]([{"CODE": "NSE:RELIANCE"}])
 
@@ -67,7 +68,7 @@ class NewsDataDailyBatchIntegrationTests(unittest.TestCase):
             ),
             "collect_marketaux_news": unittest.mock.Mock(return_value=[]),
         }
-        exec(compile(NODE, "stock-intel.py", "exec"), namespace)
+        exec(compile(ast.Module(body=[NODE], type_ignores=[]), "stock-intel.py", "exec"), namespace)
         result = namespace["collect_daily_batch_news"]([])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["title"], "Existing RSS headline")
