@@ -84,6 +84,8 @@ def normalize_latest_business_articles(
         "rejected_metadata": 0,
         "rejected_date": 0,
         "rejected_duplicate": 0,
+        "rejected_provider_duplicate": 0,
+        "rejected_irrelevant_tag": 0,
         "rejected_invalid": 0,
         "date_samples": [],
     }
@@ -99,6 +101,24 @@ def normalize_latest_business_articles(
         parsed_url = urlparse(link)
         if not title or parsed_url.scheme != "https" or not parsed_url.netloc:
             counters["rejected_invalid"] += 1
+            continue
+
+        provider_duplicate = (
+            raw.get("duplicate") is True
+            or str(raw.get("duplicate") or "").strip().casefold() in {"true", "1", "yes"}
+        )
+        if provider_duplicate:
+            counters["rejected_provider_duplicate"] += 1
+            continue
+
+        raw_ai_tags = raw.get("ai_tag") or raw.get("ai_tags") or []
+        ai_tags = _as_values(raw_ai_tags)
+        non_market_tags = {
+            "movies", "sports", "entertainment", "celebrity", "music",
+            "television", "gaming"
+        }
+        if ai_tags & non_market_tags:
+            counters["rejected_irrelevant_tag"] += 1
             continue
 
         country = raw.get("country")
