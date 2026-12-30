@@ -176,7 +176,7 @@ def fetch_latest_business_news(
         }
 
     # The Latest endpoint itself is the breaking/latest-news feed. Free users
-    # receive at most 10 articles; timeframe=48 is supported by this endpoint.
+    # receive at most 10 articles; the endpoint itself limits the latest window to 48 hours.
     params = {
         "category": "business",
         "country": "in",
