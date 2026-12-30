@@ -22,6 +22,7 @@ def article(**overrides):
         "link": "https://publisher.example/story",
         "source_name": "Publisher",
         "pubDate": "2026-12-30 12:00:00",
+        "pubDateTZ": "Asia/Kolkata",
         "description": "A business update in India.",
         "country": ["india"],
         "language": ["english"],
