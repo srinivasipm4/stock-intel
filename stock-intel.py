@@ -414,7 +414,7 @@ def _format_percentage_metric(value):
         return raw
     if -1 < number < 1:
         number *= 100
-    return f"{number:+.2f}%"
+    return f"{number:.2f}%"
 
 
 def _format_market_price(value):
@@ -2498,8 +2498,10 @@ def analyze_stock_drop(
     volume_metrics=None,
     sector="",
     daily_change=None,
-    weekly_change=None
-):    
+    weekly_change=None,
+    market_snapshot="",
+    external_catalyst_summary=""
+):
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
     global GEMINI_QUOTA_EXHAUSTED
 
@@ -2623,6 +2625,10 @@ def analyze_stock_drop(
     stock_context = format_stock_context(
         sector, volume_metrics, daily_change, weekly_change
     )
+    market_snapshot = str(market_snapshot or format_market_snapshot(
+        {"Change": daily_change}
+    )).strip()
+    external_catalyst_summary = str(external_catalyst_summary or "").strip()
 
     if include_daily_context or include_watchlist_context:
         news_text = "\n\n".join(
@@ -2654,6 +2660,10 @@ Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 {stock_context}
+Market price and valuation metrics from the stock sheet:
+{market_snapshot}
+Additional possible catalyst summary to assess:
+{external_catalyst_summary or "No separate catalyst summary is available."}
 
 The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
@@ -2747,6 +2757,10 @@ Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 {stock_context}
+Market price and valuation metrics from the stock sheet:
+{market_snapshot}
+Additional possible catalyst summary to assess:
+{external_catalyst_summary or "No separate catalyst summary is available."}
 
 The following articles were selected because they appear relevant
 to this company. Relevance does not prove causation.
@@ -2786,6 +2800,25 @@ Never mention which AI provider or model generated the response, or
 that a backup provider was used.
 Do not use Markdown bold markers or asterisks.
 Keep the response concise.
+"""
+
+    prompt += """
+Return the final alert analysis under these exact headings, in English:
+Drop Catalyst / News: State the strongest evidence-supported possible
+explanation. Incorporate the additional catalyst summary only where it
+agrees with or is supported by the supplied news. Clearly mark uncertain
+explanations as possible, not confirmed. If no catalyst is established,
+say so briefly.
+Valuation & Technical Context: Briefly interpret only the supplied P/E,
+52-week low/high, SMA, price-change and volume figures. Do not call a
+stock cheap, fairly valued, undervalued or a buying opportunity from P/E
+alone; do not invent a peer comparison or missing technical value.
+Actionable Advice: Use "Alert" and give a short monitoring instruction.
+Do not issue a personalised buy/sell recommendation.
+Do not name any search service, AI provider, model or fallback provider.
+Keep the entire response concise and remove provider/source-attribution
+labels. Retain a source name/link only when it directly supports a
+specific factual claim.
 """
 
     test_openrouter_only = os.getenv("TEST_OPENROUTER_ONLY") == "true"
@@ -2937,7 +2970,9 @@ def analyze_weekly_stock_change(
     news_items,
     volume_metrics=None,
     sector="",
-    daily_change=None
+    daily_change=None,
+    market_snapshot="",
+    external_catalyst_summary=""
 ):
     """Analyse a stock using its Weekly % Change and matched news."""
 
@@ -2952,7 +2987,9 @@ def analyze_weekly_stock_change(
         include_daily_context=True,
         volume_metrics=volume_metrics,
         sector=sector,
-        daily_change=daily_change
+        daily_change=daily_change,
+        market_snapshot=market_snapshot,
+        external_catalyst_summary=external_catalyst_summary
     )
 
 def analyze_news_sentiment(article):
@@ -4684,7 +4721,11 @@ def run_daily_mainwatchlist_batch():
                         weekly_change, matched_news,
                         volume_metrics=calculate_volume_metrics(volume_rows, code),
                         sector=str(stock.get("Sector", "")).strip(),
-                        daily_change=parse_percentage(stock.get("Change"))
+                        daily_change=parse_percentage(stock.get("Change")),
+                        market_snapshot=format_market_snapshot(
+                            stock, parse_percentage(stock.get("Change"))
+                        ),
+                        external_catalyst_summary=tavily_explanations.get(code, "")
                     )
                 )
                 if not analysis or "AI analysis unavailable" in analysis:
@@ -5198,6 +5239,7 @@ def run_watchlist_monitor():
             "message": message,
             "explanation_placeholder": explanation_placeholder,
             "tavily_summary": tavily_summary,
+            "stock_row": dict(stock_row),
             "stock_name": stock_name,
             "stock": stock,
             "company_name": company_name,
@@ -5228,7 +5270,11 @@ def run_watchlist_monitor():
                 include_watchlist_context=True,
                 volume_metrics=alert["volume_metrics"],
                 sector=alert["sector"],
-                weekly_change=alert["weekly_change"]
+                weekly_change=alert["weekly_change"],
+                market_snapshot=format_market_snapshot(
+                    alert["stock_row"], alert["price_change"]
+                ),
+                external_catalyst_summary=alert.get("tavily_summary", "")
             )
         except Exception:
             logging.exception(
