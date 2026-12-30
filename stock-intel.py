@@ -733,6 +733,7 @@ def _log_news_provider_usage_summary():
 
 TAVILY_DAILY_PROJECT_CREDIT_LIMIT = 8
 MAINWATCHLIST_TAVILY_DAILY_LIMIT = 5
+WATCHLIST_TAVILY_DAILY_LIMIT = 3
 
 
 def reserve_provider_credit(provider_name, purpose):
