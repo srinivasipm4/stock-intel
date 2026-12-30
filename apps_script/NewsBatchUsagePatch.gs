@@ -23,9 +23,9 @@
  * Atomically reserves one Tavily Basic-search credit for the current IST day.
  *
  * Shared by the 10-minute Watchlist alert job and the evening MainWatchlist
- * enrichment. Daily project ceiling = 8 Basic credits; 5 of those are the
- * maximum MainWatchlist request count. This keeps worst-case use to 248
- * credits in a 31-day month, below the 1,000-credit free monthly allowance.
+ * enrichment. Daily project ceiling = 8 Basic credits: five reserved for
+ * MainWatchlist and three for intraday Watchlist alerts. This keeps worst-case
+ * use to 248 credits in a 31-day month, below the 1,000-credit free allowance.
  */
 function reserveProviderCredit(data) {
   const provider = String(data.provider || "").trim().toUpperCase();
