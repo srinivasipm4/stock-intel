@@ -1889,7 +1889,7 @@ def format_tavily_trigger_summary(search_result, max_chars=320):
                 "No Tavily-generated explanation was available for this trigger."
             )
 
-    limit = max(80, int(max_chars))
+    limit = max(40, int(max_chars))
     if len(answer) > limit:
         clipped = answer[:limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
         answer = (clipped or answer[:limit - 1]) + "…"
