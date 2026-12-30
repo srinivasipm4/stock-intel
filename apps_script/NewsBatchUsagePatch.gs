@@ -23,9 +23,10 @@
  * Atomically reserves provider credits before an external request.
  *
  * Tavily trigger searches use Advanced Search and reserve 2 credits per call.
- * The 950-credit monthly hard cap is allocated as 700 MainWatchlist, 100
+ * The 950-credit monthly hard cap is allocated as 300 MainWatchlist, 500
  * Watchlist and 150 shared reserve; 50 of the free allowance stays untouched.
- * Daily burst guards are measured in credits, not request counts.
+ * Daily burst guards are 30 MainWatchlist credits (15 searches) and 50
+ * Watchlist credits (25 searches), measured in credits rather than requests.
  *
  * NewsData.io remains one request per reservation, with 200 requests in any
  * rolling 24-hour window, shared across overlapping/manual runs.
@@ -77,12 +78,12 @@ function reserveProviderCredit(data) {
 
       if (purpose === "MAINWATCHLIST_DAILY") {
         bucket = "MAINWATCHLIST";
-        monthlyAllocation = 700;
-        dailyLimit = 60;
+        monthlyAllocation = 300;
+        dailyLimit = 30;
       } else if (purpose === "WATCHLIST_ALERT") {
         bucket = "WATCHLIST";
-        monthlyAllocation = 100;
-        dailyLimit = 20;
+        monthlyAllocation = 500;
+        dailyLimit = 50;
       } else {
         return jsonResponse({
           success: false,
@@ -266,9 +267,9 @@ function reserveProviderCredit(data) {
         chargedBaseCredits: baseCharge,
         chargedReserveCredits: reserveCharge,
         mainwatchlistUsed: ledger.mainwatchlist,
-        mainwatchlistLimit: 700,
+        mainwatchlistLimit: 300,
         watchlistUsed: ledger.watchlist,
-        watchlistLimit: 100,
+        watchlistLimit: 500,
         reserveUsed: ledger.reserve,
         reserveLimit: reserveLimit,
         dailyUsed: nextDailyUsed,
