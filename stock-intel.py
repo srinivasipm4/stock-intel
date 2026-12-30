@@ -4322,6 +4322,33 @@ def run_daily_mainwatchlist_batch():
             if archive_company:
                 articles_to_archive[article_url]["matched_stock_names"].add(archive_company)
 
+    # Archive the complete matched-news set in batches of at most 100 articles.
+    # Watchlist alert archiving continues to use the established single-row route.
+    archive_rows = []
+    for article in articles_to_archive.values():
+        article["matched_stock_codes"] = ", ".join(sorted(article["matched_stock_codes"]))
+        article["matched_stock_names"] = ", ".join(sorted(article["matched_stock_names"]))
+        archive_rows.append(article)
+
+    try:
+        archive_result = record_news_articles_batch(archive_rows, chunk_size=100)
+        logging.info(
+            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s",
+            archive_result.get("submitted", 0),
+            archive_result.get("appended", 0),
+            archive_result.get("merged", 0),
+        )
+    except Exception as error:
+        logging.exception(
+            "MainWatchlist bulk News_History archive failed; %s article(s) may need replay: %s",
+            len(archive_rows), error
+        )
+
+        # Preserve the article archive without running broad sentiment AI.
+        # Provider quota is reserved for fresh-crossing stock analysis first,
+        # followed by the selected fortnightly stock-analysis rotation.
+
+
     processed = 0
     skipped = 0
     sent = 0
@@ -4479,32 +4506,6 @@ def run_daily_mainwatchlist_batch():
                 )
             except Exception:
                 logging.exception("Could not save failure status for %s (%s)", name, code)
-
-    # Archive the complete matched-news set in batches of at most 100 articles.
-    # Watchlist alert archiving continues to use the established single-row route.
-    archive_rows = []
-    for article in articles_to_archive.values():
-        article["matched_stock_codes"] = ", ".join(sorted(article["matched_stock_codes"]))
-        article["matched_stock_names"] = ", ".join(sorted(article["matched_stock_names"]))
-        archive_rows.append(article)
-
-    try:
-        archive_result = record_news_articles_batch(archive_rows, chunk_size=100)
-        logging.info(
-            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s",
-            archive_result.get("submitted", 0),
-            archive_result.get("appended", 0),
-            archive_result.get("merged", 0),
-        )
-    except Exception as error:
-        logging.exception(
-            "MainWatchlist bulk News_History archive failed; %s article(s) may need replay: %s",
-            len(archive_rows), error
-        )
-
-        # Preserve the article archive without running broad sentiment AI.
-        # Provider quota is reserved for fresh-crossing stock analysis first,
-        # followed by the selected fortnightly stock-analysis rotation.
 
     logging.info(
         "Daily MainWatchlist batch finished. Processed=%s Skipped=%s Telegram sent=%s Failed=%s",
