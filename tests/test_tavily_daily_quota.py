@@ -16,7 +16,16 @@ NODES = [
         "reserve_provider_credit",
         "search_tavily_stock_news",
         "format_tavily_trigger_summary",
+        "format_trigger_explanation",
         "enrich_mainwatchlist_news_with_tavily",
+        "_normalise_market_field_name",
+        "_get_market_field",
+        "_is_unavailable_market_value",
+        "_market_number",
+        "_format_percentage_metric",
+        "_format_market_price",
+        "_format_pe_ratio",
+        "format_market_snapshot",
     }
 ]
 
@@ -206,6 +215,64 @@ class TavilyDailyQuotaTests(unittest.TestCase):
             2
         )
 
+
+    def test_market_snapshot_matches_requested_stock_alert_fields(self):
+        ns, _, _ = self.load_functions(Mock())
+        snapshot = ns["format_market_snapshot"]({
+            "Current Price": 11593.0,
+            "P/E Ratio": 13.89,
+            "52 Week Low": 8588.0,
+            "52 Week High": 12899.0,
+            "SMA": 2.79,
+        }, day_change=-6.0)
+
+        self.assertIn("Current Price: ₹11593.00", snapshot)
+        self.assertIn("Day Change: -6.00%", snapshot)
+        self.assertIn("P/E Ratio: 13.89", snapshot)
+        self.assertIn("52-Week Low/High: ₹8588.00 - ₹12899.00", snapshot)
+        self.assertIn("SMA: 2.79%", snapshot)
+        self.assertNotIn("Tavily", snapshot)
+        self.assertNotIn("AI", snapshot)
+
+    def test_market_snapshot_computes_sma_deviation_from_price_and_sma(self):
+        ns, _, _ = self.load_functions(Mock())
+        snapshot = ns["format_market_snapshot"]({
+            "Current Price": 11593.0,
+            "P/E Ratio": 13.89,
+            "52 Week Low": 8588.0,
+            "52 Week High": 12899.0,
+            "20 Day SMA": 11278.5,
+        }, day_change=-6.0)
+        self.assertIn("SMA deviation: 2.79%", snapshot)
+
+    def test_market_snapshot_marks_missing_market_values_unavailable(self):
+        ns, _, _ = self.load_functions(Mock())
+        snapshot = ns["format_market_snapshot"]({"CODE": "NSE:TEST"}, day_change=-2.5)
+        self.assertIn("Current Price: Not available", snapshot)
+        self.assertIn("P/E Ratio: Not available", snapshot)
+        self.assertIn("52-Week Low/High: Not available - Not available", snapshot)
+        self.assertIn("SMA: Not available", snapshot)
+
+    def test_combined_alert_explanation_has_requested_headings_without_provider_names(self):
+        ns, _, _ = self.load_functions(Mock())
+        message = ns["format_trigger_explanation"](
+            "Quarterly margins fell and the company delayed a major project award.",
+            (
+                "Drop Catalyst / News: A recent filing also reported slower order execution.\\n"
+                "Valuation & Technical Context: P/E is 13.89; price remains below "
+                "its 52-week high, while SMA is positive.\\n"
+                "Actionable Advice: Watch the next filing."
+            ),
+        )
+        self.assertIn("Drop Catalyst / News:", message)
+        self.assertIn("Quarterly margins fell", message)
+        self.assertIn("Valuation & Technical Context:", message)
+        self.assertIn("P/E is 13.89", message)
+        self.assertIn("Actionable Advice: Alert", message)
+        self.assertNotIn("Tavily", message)
+        self.assertNotIn("AI provider", message)
+        self.assertNotIn("Gemini", message)
+        self.assertNotIn("OpenRouter", message)
 
     def test_tavily_budget_constants_match_the_agreed_monthly_allocation(self):
         assignments = {}
