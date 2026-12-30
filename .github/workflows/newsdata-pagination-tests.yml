@@ -9,7 +9,7 @@ on:
       - "newsdata_latest_live_probe.py"
       - "stock-intel.py"
       - "tests/test_newsdata_latest.py"
-      - "tests/test_newsdata_daily_batch.py"
+      - "tests/test_newsdata_daily_integration.py"
       - ".github/workflows/newsdata-pagination-tests.yml"
   pull_request:
     branches:
@@ -19,7 +19,7 @@ on:
       - "newsdata_latest_live_probe.py"
       - "stock-intel.py"
       - "tests/test_newsdata_latest.py"
-      - "tests/test_newsdata_daily_batch.py"
+      - "tests/test_newsdata_daily_integration.py"
       - ".github/workflows/newsdata-pagination-tests.yml"
 
 permissions:
