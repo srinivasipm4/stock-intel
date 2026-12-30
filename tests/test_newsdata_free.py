@@ -143,8 +143,13 @@ class NewsDataAdapterTests(unittest.TestCase):
         self.assertFalse(result["telegram_accessed"])
 
     def test_every_query_group_is_sent_when_budget_allows(self):
-        names = ["Alpha Holdings", "Beta Industries", "Gamma Corporation", "Delta Systems"]
-        groups = build_query_groups(names, max_chars=35)
+        names = [
+            "Alpha Holdings International Financial Services Group",
+            "Beta Industrial Manufacturing and Infrastructure Corporation",
+            "Gamma Consumer Products and Technology Holdings Limited",
+            "Delta Energy Engineering and Logistics Industries",
+        ]
+        groups = build_query_groups(names)
         session = FakeSession([FakeResponse() for _ in groups])
         guard = NewsDataRunGuard(max_requests=len(groups))
         result = search_newsdata_once(
@@ -274,7 +279,10 @@ class NewsDataAdapterTests(unittest.TestCase):
         self.assertEqual(self.ledger.usage(now=self.now)["daily_used"], 1)
 
     def test_duplicate_articles_across_groups_are_merged_by_canonical_url(self):
-        names = ["Reliance Industries", "Reliance Industries Ltd"]
+        names = [
+            "Reliance Industries",
+            "Reliance Industries Group Holdings and Financial Services Corporation",
+        ]
         shared = article("Reliance Industries results", "https://publisher.example/story?utm_source=x")
         session = FakeSession([
             FakeResponse(200, payload(shared)),
