@@ -20,12 +20,14 @@
  */
 
 /**
- * Atomically reserves one Tavily Basic-search credit for the current IST day.
+ * Atomically reserves one provider credit before an external request.
  *
- * Shared by the 10-minute Watchlist alert job and the evening MainWatchlist
- * enrichment. Daily project ceiling = 8 Basic credits: five reserved for
- * MainWatchlist and three for intraday Watchlist alerts. This keeps worst-case
- * use to 248 credits in a 31-day month, below the 1,000-credit free allowance.
+ * Tavily: 950-credit monthly hard cap; 700 MainWatchlist allocation,
+ * 100 Watchlist allocation, and a shared 150-credit reserve. Keep 50 credits
+ * of the 1,000-credit free allowance untouched. Daily caps are burst guards.
+ *
+ * NewsData.io: 200 requests in any rolling 24-hour window, shared across
+ * overlapping/manual runs and protected by the same Apps Script lock.
  */
 function reserveProviderCredit(data) {
   const provider = String(data.provider || "").trim().toUpperCase();
@@ -51,17 +53,18 @@ function reserveProviderCredit(data) {
 
     if (provider === "TAVILY") {
       const purpose = String(data.purpose || "").trim().toUpperCase();
-      let dailyLimit = 0;
       let bucket = "";
+      let monthlyAllocation = 0;
+      let dailyLimit = 0;
 
-      // Protect both use cases: keep five daily credits for MainWatchlist
-      // enrichment and three for the higher-priority intraday Watchlist alerts.
       if (purpose === "MAINWATCHLIST_DAILY") {
-        dailyLimit = 5;
         bucket = "MAINWATCHLIST";
+        monthlyAllocation = 700;
+        dailyLimit = 30;
       } else if (purpose === "WATCHLIST_ALERT") {
-        dailyLimit = 3;
         bucket = "WATCHLIST";
+        monthlyAllocation = 100;
+        dailyLimit = 10;
       } else {
         return jsonResponse({
           success: false,
@@ -70,68 +73,219 @@ function reserveProviderCredit(data) {
         });
       }
 
-      const dateKey = Utilities.formatDate(
+      const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
+      const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
+      const hardMonthlyLimit = 950;
+      const reserveLimit = 150;
+      const dailyDateKey = Utilities.formatDate(
         new Date(),
         "Asia/Kolkata",
         "yyyyMMdd"
       );
-      const propertyKey = "TAVILY_DAILY_CREDITS_" + bucket + "_" + dateKey;
-      const used = Number(properties.getProperty(propertyKey) || 0);
+      const dailyKey = "TAVILY_DAILY_CREDITS_" + bucket + "_" + dailyDateKey;
 
-      if (!Number.isFinite(used) || used < 0) {
-        throw new Error("Invalid saved Tavily daily usage counter.");
+      function validatedCounter(value, label) {
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 0) {
+          throw new Error("Invalid saved Tavily counter: " + label);
+        }
+        return parsed;
       }
-      if (used >= dailyLimit) {
+
+      let ledger;
+      const storedLedger = properties.getProperty(usageKey);
+      if (storedLedger === null) {
+        // One-time migration preserves this month's legacy per-day usage.
+        const existingProperties = properties.getProperties();
+        let legacyMain = 0;
+        let legacyWatch = 0;
+        Object.keys(existingProperties).forEach(key => {
+          const match = key.match(
+            /^TAVILY_DAILY_CREDITS_(MAINWATCHLIST|WATCHLIST)_(\d{8})$/
+          );
+          if (!match || match[2].slice(0, 6) !== monthKey) {
+            return;
+          }
+          const amount = validatedCounter(existingProperties[key], key);
+          if (match[1] === "MAINWATCHLIST") {
+            legacyMain += amount;
+          } else {
+            legacyWatch += amount;
+          }
+        });
+        ledger = {
+          mainwatchlist: legacyMain,
+          watchlist: legacyWatch,
+          reserve: 0
+        };
+      } else {
+        let parsedLedger;
+        try {
+          parsedLedger = JSON.parse(storedLedger);
+        } catch (error) {
+          throw new Error("Tavily monthly ledger is unreadable; fail closed.");
+        }
+        if (
+          !parsedLedger ||
+          typeof parsedLedger !== "object" ||
+          Array.isArray(parsedLedger)
+        ) {
+          throw new Error("Tavily monthly ledger has an invalid shape; fail closed.");
+        }
+        ledger = {
+          mainwatchlist: validatedCounter(parsedLedger.mainwatchlist, "mainwatchlist"),
+          watchlist: validatedCounter(parsedLedger.watchlist, "watchlist"),
+          reserve: validatedCounter(parsedLedger.reserve, "reserve")
+        };
+      }
+
+      let monthlyUsed =
+        ledger.mainwatchlist + ledger.watchlist + ledger.reserve;
+      if (!Number.isSafeInteger(monthlyUsed)) {
+        throw new Error("Tavily monthly ledger total is invalid; fail closed.");
+      }
+
+      const storedDaily = properties.getProperty(dailyKey);
+      const dailyUsed = validatedCounter(
+        storedDaily === null ? 0 : storedDaily,
+        dailyKey
+      );
+      if (monthlyUsed > hardMonthlyLimit) {
         return jsonResponse({
           success: true,
           allowed: false,
           provider: "Tavily",
           purpose: purpose,
-          used: used,
-          limit: dailyLimit,
-          remaining: 0
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: 0,
+          error: "Saved monthly usage is already above the hard cap."
+        });
+      }
+      if (dailyUsed >= dailyLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: hardMonthlyLimit - monthlyUsed,
+          dailyUsed: dailyUsed,
+          dailyLimit: dailyLimit,
+          dailyRemaining: 0
+        });
+      }
+      if (monthlyUsed >= hardMonthlyLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: 0,
+          dailyUsed: dailyUsed,
+          dailyLimit: dailyLimit,
+          dailyRemaining: dailyLimit - dailyUsed
         });
       }
 
-      const reserved = used + 1;
-      properties.setProperty(propertyKey, String(reserved));
+      let chargedBucket = bucket;
+      const ledgerField = bucket.toLowerCase();
+      if (ledger[ledgerField] >= monthlyAllocation) {
+        chargedBucket = "RESERVE";
+        if (ledger.reserve >= reserveLimit) {
+          return jsonResponse({
+            success: true,
+            allowed: false,
+            provider: "Tavily",
+            purpose: purpose,
+            used: monthlyUsed,
+            limit: hardMonthlyLimit,
+            remaining: hardMonthlyLimit - monthlyUsed,
+            dailyUsed: dailyUsed,
+            dailyLimit: dailyLimit,
+            dailyRemaining: dailyLimit - dailyUsed,
+            reserveUsed: ledger.reserve,
+            reserveLimit: reserveLimit,
+            error: "Purpose allocation and shared reserve are exhausted."
+          });
+        }
+      }
+
+      ledger[chargedBucket === "RESERVE" ? "reserve" : ledgerField] += 1;
+      monthlyUsed += 1;
+      const nextDailyUsed = dailyUsed + 1;
+
+      properties.setProperty(usageKey, JSON.stringify(ledger));
+      properties.setProperty(dailyKey, String(nextDailyUsed));
+
       return jsonResponse({
         success: true,
         allowed: true,
         provider: "Tavily",
         purpose: purpose,
-        used: reserved,
-        limit: dailyLimit,
-        remaining: dailyLimit - reserved,
-        projectDailyLimit: 8
+        used: monthlyUsed,
+        limit: hardMonthlyLimit,
+        remaining: hardMonthlyLimit - monthlyUsed,
+        chargedBucket: chargedBucket,
+        mainwatchlistUsed: ledger.mainwatchlist,
+        mainwatchlistLimit: 700,
+        watchlistUsed: ledger.watchlist,
+        watchlistLimit: 100,
+        reserveUsed: ledger.reserve,
+        reserveLimit: reserveLimit,
+        dailyUsed: nextDailyUsed,
+        dailyLimit: dailyLimit,
+        dailyRemaining: dailyLimit - nextDailyUsed
       });
     }
 
-    // NewsData's daily credit allocation is protected with a rolling 24-hour
-    // window, avoiding assumptions about the provider's calendar-day timezone.
-    // Python's own run cap is also 200. This shared ledger protects retries and
-    // overlapping/manual runs if a GitHub Actions cache cannot be restored.
+    // NewsData is protected by a rolling 24-hour ledger, not just a per-run
+    // limit. This prevents overlapping/manual runs from exceeding 200 calls.
     const NEWS_DATA_LIMIT = 200;
     const WINDOW_MS = 24 * 60 * 60 * 1000;
     const propertyKey = "NEWSDATA_CREDIT_TIMESTAMPS";
     const initializedKey = "NEWSDATA_CREDIT_LEDGER_INITIALIZED";
     const now = Date.now();
+    const storedTimestamps = properties.getProperty(propertyKey);
+    const needsInitialization = properties.getProperty(initializedKey) !== "true";
     let timestamps = [];
 
-    try {
-      const stored = JSON.parse(properties.getProperty(propertyKey) || "[]");
-      timestamps = Array.isArray(stored)
-        ? stored.map(Number).filter(value => Number.isFinite(value) && value > now - WINDOW_MS)
-        : [];
-    } catch (error) {
-      throw new Error("NewsData credit ledger is unreadable; fail closed.");
+    if (storedTimestamps !== null) {
+      let parsedTimestamps;
+      try {
+        parsedTimestamps = JSON.parse(storedTimestamps);
+      } catch (error) {
+        throw new Error("NewsData credit ledger is unreadable; fail closed.");
+      }
+      if (!Array.isArray(parsedTimestamps)) {
+        throw new Error("NewsData credit ledger has an invalid shape; fail closed.");
+      }
+      timestamps = parsedTimestamps.map((value, index) => {
+        const parsed = Number(value);
+        if (
+          !Number.isSafeInteger(parsed) ||
+          parsed <= 0 ||
+          parsed > now + 60000
+        ) {
+          throw new Error(
+            "NewsData credit ledger contains an invalid timestamp at index " + index + "."
+          );
+        }
+        return parsed;
+      }).filter(value => value > now - WINDOW_MS);
     }
 
-    // The isolated validation smoke test already consumed one NewsData credit
-    // on 2026-12-30. Seed its conservative completion timestamp once, but only
-    // while it is still inside the rolling 24-hour window. This avoids a
-    // first-deployment 201st request when the patch is installed the same day.
-    if (properties.getProperty(initializedKey) !== "true") {
+    if (timestamps.length > NEWS_DATA_LIMIT) {
+      throw new Error("NewsData credit ledger exceeds its hard limit; fail closed.");
+    }
+
+    // Seed the one real NewsData smoke-test request once, only while it remains
+    // inside the rolling window. This prevents an accidental 201st call if the
+    // additive Apps Script patch is deployed during that period.
+    if (needsInitialization) {
       const priorSmokeCreditAt = Date.parse("2026-12-30T15:55:19Z");
       if (
         Number.isFinite(priorSmokeCreditAt) &&
@@ -141,12 +295,14 @@ function reserveProviderCredit(data) {
       ) {
         timestamps.push(priorSmokeCreditAt);
       }
-      properties.setProperty(initializedKey, "true");
     }
 
     const used = timestamps.length;
     if (used >= NEWS_DATA_LIMIT) {
       properties.setProperty(propertyKey, JSON.stringify(timestamps));
+      if (needsInitialization) {
+        properties.setProperty(initializedKey, "true");
+      }
       return jsonResponse({
         success: true,
         allowed: false,
@@ -161,6 +317,9 @@ function reserveProviderCredit(data) {
 
     timestamps.push(now);
     properties.setProperty(propertyKey, JSON.stringify(timestamps));
+    if (needsInitialization) {
+      properties.setProperty(initializedKey, "true");
+    }
     return jsonResponse({
       success: true,
       allowed: true,
@@ -183,7 +342,6 @@ function reserveProviderCredit(data) {
     }
   }
 }
-
 
 /**
  * Bulk News_History upsert.
