@@ -114,6 +114,7 @@ function reserveProviderCredit(data) {
     const NEWS_DATA_LIMIT = 200;
     const WINDOW_MS = 24 * 60 * 60 * 1000;
     const propertyKey = "NEWSDATA_CREDIT_TIMESTAMPS";
+    const initializedKey = "NEWSDATA_CREDIT_LEDGER_INITIALIZED";
     const now = Date.now();
     let timestamps = [];
 
@@ -124,6 +125,23 @@ function reserveProviderCredit(data) {
         : [];
     } catch (error) {
       throw new Error("NewsData credit ledger is unreadable; fail closed.");
+    }
+
+    // The isolated validation smoke test already consumed one NewsData credit
+    // on 2026-12-30. Seed its conservative completion timestamp once, but only
+    // while it is still inside the rolling 24-hour window. This avoids a
+    // first-deployment 201st request when the patch is installed the same day.
+    if (properties.getProperty(initializedKey) !== "true") {
+      const priorSmokeCreditAt = Date.parse("2026-12-30T15:55:19Z");
+      if (
+        Number.isFinite(priorSmokeCreditAt) &&
+        priorSmokeCreditAt <= now &&
+        priorSmokeCreditAt > now - WINDOW_MS &&
+        !timestamps.includes(priorSmokeCreditAt)
+      ) {
+        timestamps.push(priorSmokeCreditAt);
+      }
+      properties.setProperty(initializedKey, "true");
     }
 
     const used = timestamps.length;
