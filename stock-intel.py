@@ -732,19 +732,19 @@ def _log_news_provider_usage_summary():
 
 
 # Tavily free-tier budget: keep 50 of 1,000 credits unallocated.
-# Advanced trigger searches cost 2 credits each. In search-count terms the
-# 700/100/150 credit split supports 350 MainWatchlist, 50 Watchlist and
-# 75 shared-reserve searches per month (475 total).
+# Advanced trigger searches cost 2 credits each. The 300/500/150 credit split
+# supports 150 MainWatchlist, 250 Watchlist and 75 shared-reserve searches
+# per month (475 total maximum when the reserve is fully used).
 TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT = 950
-MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION = 700
-WATCHLIST_TAVILY_MONTHLY_ALLOCATION = 100
+MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION = 300
+WATCHLIST_TAVILY_MONTHLY_ALLOCATION = 500
 TAVILY_MONTHLY_RESERVE = 150
 TAVILY_ADVANCED_SEARCH_CREDITS = 2
 
-# Daily burst guards are measured in credits, not requests. These preserve
-# the previous maxima of 30 MainWatchlist and 10 Watchlist searches per day.
-MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 60
-WATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 20
+# Daily burst guards are measured in credits, not requests. The 3:5 ratio
+# allows up to 15 MainWatchlist and 25 Watchlist Advanced searches per day.
+MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 30
+WATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 50
 
 
 def reserve_provider_credit(provider_name, purpose, credits=1):
