@@ -69,6 +69,7 @@ def run_probe(session=None) -> dict:
         "parser_status": "not_run",
         "issuer_and_period_status": "not_run",
         "financial_reconciliation_status": "not_attempted",
+        "overall_status": "not_run",
     }
 
     active_session = session or requests.Session()

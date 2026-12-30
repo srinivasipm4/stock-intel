@@ -82,7 +82,7 @@ class HdfcBankCachedXbrlRetryTests(unittest.TestCase):
         self.assertEqual(report["request_count"], 1)
         self.assertEqual(report["retry_count"], 0)
         self.assertEqual(report["transport_status"], "unavailable")
-        self.assertEqual(report["overall_status"], None)
+        self.assertEqual(report["overall_status"], "not_run")
 
     def test_redirect_is_not_followed(self):
         report = run_probe(session=_Session(_Response(302, headers={"Location": "https://example.org/file.xml"})))
