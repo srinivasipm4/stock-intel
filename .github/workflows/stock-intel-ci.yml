@@ -16,7 +16,12 @@ jobs:
           python-version: "3.11"
       - name: Install test dependencies
         run: pip install -r requirements.txt
-      - name: Compile stock monitor
-        run: python -m py_compile stock-intel.py
+      - name: Install isolated research engine dependencies
+        run: pip install -r requirements-research.txt
+      - name: Compile stock monitor and research engine
+        run: python -m compileall -q stock-intel.py financial-intel.py financial_facts.py research_engine
       - name: Run rotation tests
         run: python -m unittest discover -s tests -v
+      - name: Optional live NSE source validation (non-blocking)
+        run: PYTHONPATH=. python tests/research_live_smoke.py --lookback-days 10
+        continue-on-error: true
