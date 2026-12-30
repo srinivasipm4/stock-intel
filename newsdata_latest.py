@@ -304,7 +304,12 @@ def fetch_latest_business_news(
             except (TypeError, ValueError):
                 provider_total_results = 0
 
-        page_articles, page_counts = normalize_latest_business_articles(payload, now=now)
+        try:
+            page_articles, page_counts = normalize_latest_business_articles(payload, now=now)
+        except (TypeError, ValueError) as error:
+            stop_reason = "invalid_page_payload_no_retry"
+            error_message = str(error)[:240]
+            break
         for key_name in aggregate:
             if key_name == "date_samples":
                 remaining = max(0, 5 - len(aggregate["date_samples"]))
@@ -337,11 +342,16 @@ def fetch_latest_business_news(
         stop_reason = "request_budget_reached"
 
     aggregate["accepted"] = len(accepted)
+    failure_stop_reasons = {
+        "transport_error_no_retry", "rate_limited_no_retry",
+        "http_error_no_retry", "invalid_response_no_retry",
+        "invalid_page_payload_no_retry", "repeated_page_token",
+    }
     if request_count == 0:
         request_status = "not_requested"
-    elif error_message and accepted:
+    elif stop_reason in failure_stop_reasons and accepted:
         request_status = "partial_success"
-    elif error_message:
+    elif stop_reason in failure_stop_reasons:
         request_status = "request_failed_no_retry"
     else:
         request_status = "success"
