@@ -12,6 +12,9 @@ on:
       - "tests/test_newsdata_daily_integration.py"
       - "tests/test_news_batch_archiving.py"
       - "tests/test_tavily_daily_quota.py"
+      - "apps_script/NewsBatchUsagePatch.gs"
+      - "tests/test_news_batch_archiving.py"
+      - "tests/test_tavily_daily_quota.py"
       - ".github/workflows/newsdata-pagination-tests.yml"
   pull_request:
     branches:
@@ -22,6 +25,9 @@ on:
       - "stock-intel.py"
       - "tests/test_newsdata_latest.py"
       - "tests/test_newsdata_daily_integration.py"
+      - "tests/test_news_batch_archiving.py"
+      - "tests/test_tavily_daily_quota.py"
+      - "apps_script/NewsBatchUsagePatch.gs"
       - ".github/workflows/newsdata-pagination-tests.yml"
 
 permissions:
