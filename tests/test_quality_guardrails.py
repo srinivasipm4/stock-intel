@@ -123,7 +123,9 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
         self.assertNotIn("analyze_news_sentiment(", body)
-        self.assertIn("record_news_article(article)", body)
+        self.assertIn("record_news_articles_batch(archive_rows, chunk_size=100)", body)
+        self.assertIn("archive_rows.append(article)", body)
+        self.assertIn("def record_news_article(article):", SOURCE)
         self.assertIn("matched_news_by_code = {}", body)
 
 class MainWatchlistPriorityRetryTests(unittest.TestCase):
@@ -191,5 +193,7 @@ class MainWatchlistFortnightlyRotationTests(unittest.TestCase):
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
         self.assertIn('for archive_stock in all_stocks:', body)
-        self.assertIn('record_news_article(article)', body)
+        self.assertIn('record_news_articles_batch(archive_rows, chunk_size=100)', body)
+        self.assertIn('for archive_stock in all_stocks:', body)
+        self.assertIn('def record_news_article(article):', SOURCE)
         self.assertNotIn('analyze_news_sentiment(', body)
