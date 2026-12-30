@@ -63,7 +63,7 @@ class NewsDataDailyBatchIntegrationTests(unittest.TestCase):
             "collect_media_rss": lambda: [],
             "collect_government_rss": lambda: [],
             "collect_newsdata_breaking_business_news": (lambda: (_ for _ in ()).throw(RuntimeError("provider unavailable"))),
-            "collect_marketaux_news": unittest.mock.Mock(return_value=[]),
+            "collect_marketaux_news": mock.Mock(return_value=[]),
         }
         exec(compile(ast.Module(body=[NODE], type_ignores=[]), "stock-intel.py", "exec"), namespace)
         result = namespace["collect_daily_batch_news"]([])
