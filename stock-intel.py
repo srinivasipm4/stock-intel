@@ -3568,7 +3568,8 @@ def _daily_article_search_text(article):
             str(article.get("company_names", "")),
             str(article.get("security_codes", "")),
             str(article.get("sector_hint_tags", "")),
-            str(article.get("macro_event_tags", ""))
+            str(article.get("macro_event_tags", "")),
+            str(article.get("ai_tag", ""))
         ]).lower()
     ).strip()
 
