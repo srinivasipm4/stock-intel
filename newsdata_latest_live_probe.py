@@ -21,4 +21,5 @@ if __name__ == "__main__":
     print("NEWSDATA_LATEST_COVERAGE_STATUS=" + str(report.get("coverage_status")))
     print("NEWSDATA_LATEST_ARTICLE_COUNT=" + str(report.get("article_count", 0)))
     print("NEWSDATA_LATEST_COUNTERS=" + json.dumps(report.get("counters", {}), sort_keys=True))
+    print("NEWSDATA_LATEST_DATE_SAMPLES=" + json.dumps(report.get("counters", {}).get("date_samples", []), sort_keys=True))
     print("SHEETS_ACCESSED=false TELEGRAM_ACCESSED=false")
