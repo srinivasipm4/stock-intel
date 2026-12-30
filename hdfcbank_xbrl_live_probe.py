@@ -31,7 +31,6 @@ EXPECTED_SCHEMA = "in-capmkt-ent-2026-01-31.xsd"
 EXPECTED_METADATA = {
     "symbol": EXPECTED_SYMBOL,
     "isin": EXPECTED_ISIN,
-    "nameofthecompany": EXPECTED_COMPANY,
     "natureofreportstandaloneconsolidated": "Consolidated",
 }
 MAX_INSTANCE_BYTES = 12 * 1024 * 1024
@@ -126,6 +125,11 @@ def _resolve_xbrl_url(session) -> tuple[str, dict]:
     meta["matched_period_end"] = str(row.get("qe_Date") or "")
     meta["matched_consolidated_flag"] = str(row.get("consolidated") or "")
     meta["xbrl_field_present"] = bool(row.get("xbrl"))
+    # The banking instance omits NameOfTheCompany text metadata. Verify the
+    # issuer name against the official NSE index row instead; the XML still
+    # validates ScripCode, ISIN, symbol, basis, period and taxonomy.
+    if " ".join(meta["matched_company"].split()).casefold() != EXPECTED_COMPANY.casefold():
+        return "", {**meta, "status": "company_name_mismatch"}
     url = _trusted_xbrl_url(row.get("xbrl"))
     if not url:
         return "", {**meta, "status": "untrusted_or_missing_xbrl_url"}

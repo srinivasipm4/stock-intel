@@ -79,9 +79,15 @@ def _index_response(url=RAW_URL, extras=None, *, company=EXPECTED_COMPANY):
 
 class HdfcBankXbrlLiveProbeTests(unittest.TestCase):
     def test_live_probe_parses_and_validates_exact_hdfc_issuer_period(self):
+        # The live banking instance omits NameOfTheCompany; company name is
+        # independently verified using the official NSE filing-index row.
+        xml_without_optional_company_text = _hdfc_xml().replace(
+            b"<in-capmkt:NameOfTheCompany contextRef=\"Q2\">HDFC BANK LIMITED</in-capmkt:NameOfTheCompany>",
+            b"",
+        )
         session = _Session(
-            _index_response(),
-            _Response(200, content=_hdfc_xml()),
+            _index_response(company="HDFC Bank Limited"),
+            _Response(200, content=xml_without_optional_company_text),
         )
         report = run_probe(session=session)
         self.assertEqual(len(session.calls), 2)
@@ -126,6 +132,12 @@ class HdfcBankXbrlLiveProbeTests(unittest.TestCase):
         self.assertEqual(report["metadata_status"], "untrusted_or_missing_xbrl_url")
         self.assertEqual(report["transport_status"], "not_run")
 
+    def test_wrong_company_name_in_official_index_fails_before_xml_download(self):
+        session = _Session(_index_response(company="An Unrelated Bank Limited"))
+        report = run_probe(session=session)
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(report["metadata_status"], "company_name_mismatch")
+        self.assertEqual(report["transport_status"], "not_run")
     def test_wrong_issuer_or_period_never_passes(self):
         wrong_issuer = _Session(
             _index_response(),
