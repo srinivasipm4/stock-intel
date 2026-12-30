@@ -302,16 +302,16 @@ function testAdvancedSearchIsDeniedWithoutPartialReservation() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
     mainwatchlist: 700,
-    watchlist: 100,
+    watchlist: 0,
     reserve: 149
   }));
 
   const result = h.reserve(TAVILY_MAIN);
   assert.strictEqual(result.allowed, false);
-  assert.strictEqual(result.used, 949);
+  assert.strictEqual(result.used, 849);
   assert.strictEqual(
     h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'),
-    JSON.stringify({ mainwatchlist: 700, watchlist: 100, reserve: 149 })
+    JSON.stringify({ mainwatchlist: 700, watchlist: 0, reserve: 149 })
   );
   assert.strictEqual(
     h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201'),
