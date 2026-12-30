@@ -29,8 +29,7 @@
  */
 function reserveProviderCredit(data) {
   const provider = String(data.provider || "").trim().toUpperCase();
-
-  if (provider !== "TAVILY") {
+  if (provider !== "TAVILY" && provider !== "NEWSDATA.IO") {
     return jsonResponse({
       success: false,
       allowed: false,
@@ -38,9 +37,7 @@ function reserveProviderCredit(data) {
     });
   }
 
-  const DAILY_LIMIT = 8;
   const lock = LockService.getScriptLock();
-
   if (!lock.tryLock(10000)) {
     return jsonResponse({
       success: false,
@@ -50,42 +47,91 @@ function reserveProviderCredit(data) {
   }
 
   try {
-    const dateKey = Utilities.formatDate(
-      new Date(),
-      "Asia/Kolkata",
-      "yyyyMMdd"
-    );
-    const propertyKey = "TAVILY_DAILY_CREDITS_" + dateKey;
     const properties = PropertiesService.getScriptProperties();
-    const used = Number(properties.getProperty(propertyKey) || 0);
 
-    if (!Number.isFinite(used) || used < 0) {
-      throw new Error("Invalid saved Tavily daily usage counter.");
-    }
+    if (provider === "TAVILY") {
+      const DAILY_LIMIT = 8;
+      const dateKey = Utilities.formatDate(
+        new Date(),
+        "Asia/Kolkata",
+        "yyyyMMdd"
+      );
+      const propertyKey = "TAVILY_DAILY_CREDITS_" + dateKey;
+      const used = Number(properties.getProperty(propertyKey) || 0);
 
-    if (used >= DAILY_LIMIT) {
+      if (!Number.isFinite(used) || used < 0) {
+        throw new Error("Invalid saved Tavily daily usage counter.");
+      }
+      if (used >= DAILY_LIMIT) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: String(data.purpose || ""),
+          used: used,
+          limit: DAILY_LIMIT,
+          remaining: 0
+        });
+      }
+
+      const reserved = used + 1;
+      properties.setProperty(propertyKey, String(reserved));
       return jsonResponse({
         success: true,
-        allowed: false,
+        allowed: true,
         provider: "Tavily",
         purpose: String(data.purpose || ""),
-        used: used,
+        used: reserved,
         limit: DAILY_LIMIT,
-        remaining: 0
+        remaining: DAILY_LIMIT - reserved
       });
     }
 
-    const reserved = used + 1;
-    properties.setProperty(propertyKey, String(reserved));
+    // NewsData's daily credit allocation is protected with a rolling 24-hour
+    // window, avoiding assumptions about the provider's calendar-day timezone.
+    // Python's own run cap is also 200. This shared ledger protects retries and
+    // overlapping/manual runs if a GitHub Actions cache cannot be restored.
+    const NEWS_DATA_LIMIT = 200;
+    const WINDOW_MS = 24 * 60 * 60 * 1000;
+    const propertyKey = "NEWSDATA_CREDIT_TIMESTAMPS";
+    const now = Date.now();
+    let timestamps = [];
 
+    try {
+      const stored = JSON.parse(properties.getProperty(propertyKey) || "[]");
+      timestamps = Array.isArray(stored)
+        ? stored.map(Number).filter(value => Number.isFinite(value) && value > now - WINDOW_MS)
+        : [];
+    } catch (error) {
+      throw new Error("NewsData credit ledger is unreadable; fail closed.");
+    }
+
+    const used = timestamps.length;
+    if (used >= NEWS_DATA_LIMIT) {
+      properties.setProperty(propertyKey, JSON.stringify(timestamps));
+      return jsonResponse({
+        success: true,
+        allowed: false,
+        provider: "NewsData.io",
+        purpose: String(data.purpose || ""),
+        used: used,
+        limit: NEWS_DATA_LIMIT,
+        remaining: 0,
+        windowHours: 24
+      });
+    }
+
+    timestamps.push(now);
+    properties.setProperty(propertyKey, JSON.stringify(timestamps));
     return jsonResponse({
       success: true,
       allowed: true,
-      provider: "Tavily",
+      provider: "NewsData.io",
       purpose: String(data.purpose || ""),
-      used: reserved,
-      limit: DAILY_LIMIT,
-      remaining: DAILY_LIMIT - reserved
+      used: timestamps.length,
+      limit: NEWS_DATA_LIMIT,
+      remaining: NEWS_DATA_LIMIT - timestamps.length,
+      windowHours: 24
     });
   } catch (error) {
     return jsonResponse({
