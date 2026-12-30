@@ -115,7 +115,6 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
             "country": "in",
             "language": "en",
             "datatype": "news",
-            "timeframe": "48",
             "timezone": "Asia/Kolkata",
             "size": 10,
         })
