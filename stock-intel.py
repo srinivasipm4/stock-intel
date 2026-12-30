@@ -4385,11 +4385,18 @@ def run_daily_mainwatchlist_batch():
         MAINWATCHLIST_ROTATION_DAYS
     )
 
+    # Do not repeat a Tavily search for a trigger whose Telegram delivery is
+    # already confirmed or awaiting reconciliation on this run date.
+    tavily_eligible_stocks = [
+        stock for stock in stocks
+        if today_by_code.get(str(stock.get("CODE", "")).strip(), {}).get("status")
+        not in ("TELEGRAM_SENT", "ALERT_PENDING")
+    ]
     # Tavily Advanced Search is reserved exclusively for fresh weekly
     # -20% crossings and their eligible completion retries; normal rotation
     # stocks never spend this trigger-only allocation.
     daily_news, tavily_explanations = enrich_mainwatchlist_news_with_tavily(
-        stocks, daily_news
+        tavily_eligible_stocks, daily_news
     )
 
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
