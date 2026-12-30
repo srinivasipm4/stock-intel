@@ -2032,6 +2032,11 @@ def format_tavily_trigger_summary(search_result, max_chars=180):
     answer = re.sub(r"\s+", " ", str(result.get("answer") or "")).strip()
     if not answer:
         answer = "No specific recent catalyst was identified in the available information."
+    answer = re.sub(
+        r"(?i)\b(?:Tavily|Gemini|Groq|OpenRouter|NVIDIA NIM|Nemotron|Cloudflare Workers AI)\b",
+        "available research",
+        answer,
+    )
 
     limit = max(40, int(max_chars))
     if len(answer) > limit:
@@ -5221,11 +5226,7 @@ def run_watchlist_monitor():
         explanation_placeholder = (
             "Analysis pending. The alert is based on the detected price movement."
         )
-        message += (
-            f"\nDrop Catalyst / News: {explanation_placeholder}\n"
-            "Valuation & Technical Context: Analysis pending.\n"
-            "Actionable Advice: Alert.\n"
-        )
+        message += f"\n{explanation_placeholder}\n"
 
         try:
             telegram_message_id = send_telegram_message(message)
