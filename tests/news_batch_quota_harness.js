@@ -163,7 +163,9 @@ function testLegacyTavilyCountersMigrateWithoutResettingUsage() {
   assert.strictEqual(result.allowed, true);
   assert.strictEqual(result.used, 9);
   const ledger = JSON.parse(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'));
-  assert.strictEqual(ledger.mainwatchlist, 5);
+  // The migrated five-credit counter is preserved, then the current
+  // reservation adds one additional MainWatchlist credit.
+  assert.strictEqual(ledger.mainwatchlist, 6);
   assert.strictEqual(ledger.watchlist, 3);
   assert.strictEqual(ledger.reserve, 0);
 }
