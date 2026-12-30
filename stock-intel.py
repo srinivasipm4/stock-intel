@@ -3401,6 +3401,25 @@ def collect_newsdata_breaking_business_news():
     try:
         stats["attempts"] += 1
         report = fetch_latest_business_news(api_key)
+        if report.get("request_status") != "success":
+            stats["failures"] += 1
+            http_status = report.get("http_status")
+            if http_status == 429 or (
+                isinstance(http_status, int) and 400 <= http_status < 500
+            ):
+                NEWS_PROVIDER_DISABLED[provider] = (
+                    f"HTTP {http_status}: {str(report.get('error_message') or 'provider rejected request')[:180]}"
+                )
+                logging.warning(
+                    "NewsData.io disabled for the remainder of this run: %s",
+                    NEWS_PROVIDER_DISABLED[provider]
+                )
+            logging.warning(
+                "NewsData.io request did not succeed: status=%s http=%s code=%s message=%s",
+                report.get("request_status"), http_status,
+                report.get("error_code"), report.get("error_message")
+            )
+            return []
         stats["successes"] += 1
         counters = report.get("counters", {})
         articles = report.get("articles", [])
