@@ -3388,7 +3388,7 @@ def canonicalize_news_url(value):
 
 
 def collect_newsdata_breaking_business_news():
-    """Fetch one India/English business-breaking-news page for the daily batch only."""
+    """Fetch bounded paginated India/English business-breaking news for the daily batch only."""
     provider = "NewsData.io"
     if _news_provider_is_disabled(provider):
         return []
@@ -3401,7 +3401,7 @@ def collect_newsdata_breaking_business_news():
     try:
         stats["attempts"] += 1
         report = fetch_latest_business_news(api_key)
-        if report.get("request_status") != "success":
+        if report.get("request_status") not in {"success", "partial_success"}:
             stats["failures"] += 1
             http_status = report.get("http_status")
             if http_status == 429 or (
@@ -3426,7 +3426,7 @@ def collect_newsdata_breaking_business_news():
         logging.info(
             "NEWSDATA_LATEST request_status=%s coverage_status=%s total_results=%s "
             "accepted=%s rejected_metadata=%s rejected_date=%s rejected_duplicate=%s "
-            "request_count=%s",
+            "request_count=%s credits_used=%s stop_reason=%s",
             report.get("request_status"),
             report.get("coverage_status"),
             report.get("total_results", 0),
@@ -3435,6 +3435,8 @@ def collect_newsdata_breaking_business_news():
             counters.get("rejected_date", 0),
             counters.get("rejected_duplicate", 0),
             report.get("request_count", 0),
+            report.get("credits_used", report.get("request_count", 0)),
+            report.get("stop_reason", "unknown"),
         )
         return articles
     except Exception as error:
