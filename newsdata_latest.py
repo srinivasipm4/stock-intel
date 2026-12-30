@@ -182,7 +182,6 @@ def fetch_latest_business_news(
         "country": "in",
         "language": "en",
         "datatype": "news",
-        "timeframe": "48",
         "timezone": "Asia/Kolkata",
         "size": MAX_RESULTS_FREE,
     }
@@ -196,11 +195,47 @@ def fetch_latest_business_news(
         },
         timeout=25,
     )
-    response.raise_for_status()
     try:
         payload = response.json()
-    except ValueError as exc:
-        raise ValueError("NewsData.io latest endpoint returned invalid JSON") from exc
+    except ValueError:
+        payload = {}
+
+    if response.status_code != 200:
+        details = payload.get("results") if isinstance(payload, dict) else {}
+        if isinstance(details, list):
+            details = next((item for item in details if isinstance(item, dict)), {})
+        if not isinstance(details, dict):
+            details = {}
+        return {
+            "request_status": "request_failed_no_retry",
+            "coverage_status": "not_checked",
+            "request_count": 1,
+            "http_status": response.status_code,
+            "error_code": (
+                (payload.get("code") if isinstance(payload, dict) else None)
+                or details.get("code")
+            ),
+            "error_message": str(
+                (payload.get("message") if isinstance(payload, dict) else None)
+                or details.get("message")
+                or getattr(response, "text", "")[:240]
+            )[:240],
+            "articles": [],
+            "counters": {},
+            "sheets_accessed": False,
+            "telegram_accessed": False,
+        }
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        return {
+            "request_status": "invalid_response",
+            "coverage_status": "not_checked",
+            "request_count": 1,
+            "http_status": response.status_code,
+            "articles": [],
+            "counters": {},
+            "sheets_accessed": False,
+            "telegram_accessed": False,
+        }
 
     articles, counters = normalize_latest_business_articles(payload, now=now)
     total_results = payload.get("totalResults", payload.get("total_results", 0))
