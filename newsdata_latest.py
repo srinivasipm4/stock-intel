@@ -2,12 +2,15 @@
 
 This adapter is called only by the scheduled MainWatchlist daily news scan.
 It uses the v1 Latest endpoint (not the general historical News endpoint),
-paginates up to a strict per-run credit budget, never retries, and returns normalized records
+paginates up to the free-tier daily credit ceiling, paces requests, never retries, and returns normalized records
 for the existing deterministic stock/sector relevance pipeline.
 """
 from __future__ import annotations
 
+import json
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -18,7 +21,8 @@ import requests
 NEWSDATA_LATEST_URL = "https://newsdata.io/api/1/latest"
 IST = ZoneInfo("Asia/Kolkata")
 MAX_RESULTS_FREE = 10
-MAX_REQUESTS_PER_RUN = 20  # 20 credits = up to 200 raw articles; reserve 180 daily credits.
+MAX_REQUESTS_PER_RUN = 200
+REQUEST_INTERVAL_SECONDS = 32.0  # ~28 requests per rolling 15-minute window.
 LATEST_WINDOW_HOURS = 48
 
 
@@ -194,24 +198,52 @@ def normalize_latest_business_articles(
     return accepted, counters
 
 
+def _checkpoint_today(now: datetime | None = None) -> str:
+    current = now or datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    return current.astimezone(IST).strftime("%Y-%m-%d")
+
+
+def _write_newsdata_checkpoint(path: str | Path, state: dict[str, Any]) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(state, ensure_ascii=False, separators=(",", ":"), default=str),
+        encoding="utf-8",
+    )
+    temporary.replace(target)
+
+
 def fetch_latest_business_news(
     api_key: str,
     *,
     session=None,
     now: datetime | None = None,
     max_requests: int = MAX_REQUESTS_PER_RUN,
+    request_interval_seconds: float = REQUEST_INTERVAL_SECONDS,
+    sleep_fn=time.sleep,
+    monotonic_fn=time.monotonic,
+    before_request=None,
+    checkpoint_path: str | Path | None = None,
+    checkpoint_every_pages: int = 5,
 ) -> dict[str, Any]:
-    """Fetch paginated latest Indian English business news within a strict credit budget.
+    """Fetch paginated latest Indian English business news within a daily credit budget.
 
-    The free tier permits 10 articles per request. Each page costs one credit;
-    pagination is bounded by max_requests and never retries a failed page.
+    Free users receive at most 10 articles per page. Requests are paced below
+    the published 30-credit/15-minute Free limit. An optional reservation
+    callback enforces the account-wide daily credit ceiling before each call.
+    Checkpoints allow a same-day rerun to resume from the last saved nextPage.
     """
     key = str(api_key or "").strip()
+    today = _checkpoint_today(now)
     if not key:
         return {
             "request_status": "skipped_no_api_key",
             "coverage_status": "not_checked",
             "request_count": 0,
+            "credits_used": 0,
             "articles": [],
             "counters": {},
         }
@@ -225,7 +257,7 @@ def fetch_latest_business_news(
         "timezone": "Asia/Kolkata",
         "size": MAX_RESULTS_FREE,
     }
-    active_session = session or requests.Session()
+    query_fingerprint = "latest|business|in|en|news|Asia/Kolkata|size10|48h"
     accepted: list[dict[str, Any]] = []
     seen_articles: set[str] = set()
     seen_pages: set[str] = set()
@@ -240,15 +272,134 @@ def fetch_latest_business_news(
         "rejected_invalid": 0,
         "date_samples": [],
     }
-    request_count = 0
+    request_count_total = 0
+    request_count_this_invocation = 0
     provider_total_results = 0
     page_token: str | None = None
     stop_reason = "no_more_pages"
     last_http_status: int | None = None
     error_code: str | None = None
     error_message: str | None = None
+    resumed_from_checkpoint = False
+    completed_from_checkpoint = False
+    pages_since_checkpoint = 0
 
-    while request_count < request_limit:
+    if checkpoint_path:
+        checkpoint_file = Path(checkpoint_path)
+        if checkpoint_file.exists():
+            try:
+                saved = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+                if (
+                    isinstance(saved, dict)
+                    and saved.get("run_date") == today
+                    and saved.get("query_fingerprint") == query_fingerprint
+                    and isinstance(saved.get("articles"), list)
+                ):
+                    accepted = [
+                        row for row in saved["articles"] if isinstance(row, dict)
+                    ]
+                    seen_articles = {
+                        str(row.get("provider_article_id") or "").strip()
+                        or str(row.get("link") or "").split("#", 1)[0].rstrip("/").casefold()
+                        for row in accepted
+                    }
+                    saved_counters = saved.get("counters")
+                    if isinstance(saved_counters, dict):
+                        for key_name in aggregate:
+                            if key_name == "date_samples":
+                                aggregate[key_name] = list(saved_counters.get(key_name) or [])[:5]
+                            else:
+                                aggregate[key_name] = int(saved_counters.get(key_name, 0) or 0)
+                    request_count_total = int(saved.get("request_count_total", 0) or 0)
+                    provider_total_results = int(saved.get("total_results", 0) or 0)
+                    page_token = saved.get("next_page") or None
+                    seen_pages = {
+                        str(value) for value in (saved.get("seen_pages") or [])
+                    }
+                    resumed_from_checkpoint = request_count_total > 0
+                    completed_from_checkpoint = saved.get("status") == "complete"
+                    if completed_from_checkpoint:
+                        aggregate["accepted"] = len(accepted)
+                        return {
+                            "request_status": "success",
+                            "coverage_status": "articles_found" if accepted else "no_eligible_articles",
+                            "request_count": request_count_total,
+                            "requests_this_invocation": 0,
+                            "credits_used": request_count_total,
+                            "credits_used_this_invocation": 0,
+                            "request_budget": request_limit,
+                            "max_articles_theoretical": request_count_total * MAX_RESULTS_FREE,
+                            "stop_reason": "reused_completed_checkpoint",
+                            "total_results": provider_total_results,
+                            "article_count": len(accepted),
+                            "counters": aggregate,
+                            "articles": accepted,
+                            "resumed_from_checkpoint": True,
+                            "checkpoint_status": "complete",
+                            "sheets_accessed": False,
+                            "telegram_accessed": False,
+                        }
+            except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+                error_message = f"Checkpoint unreadable; starting fresh: {str(error)[:160]}"
+                accepted = []
+                seen_articles = set()
+                seen_pages = set()
+                request_count_total = 0
+                provider_total_results = 0
+                page_token = None
+                aggregate = {
+                    "received": 0, "accepted": 0, "rejected_metadata": 0,
+                    "rejected_date": 0, "rejected_duplicate": 0,
+                    "rejected_provider_duplicate": 0, "rejected_irrelevant_tag": 0,
+                    "rejected_invalid": 0, "date_samples": [],
+                }
+
+    active_session = session or requests.Session()
+    request_interval = max(0.0, float(request_interval_seconds))
+    last_request_started: float | None = None
+    stop_reasons_that_are_failures = {
+        "transport_error_no_retry", "rate_limited_no_retry",
+        "http_error_no_retry", "invalid_response_no_retry",
+        "invalid_page_payload_no_retry", "repeated_page_token",
+        "reservation_unavailable_fail_closed",
+    }
+
+    def save_checkpoint(status: str, next_page: str | None) -> None:
+        if not checkpoint_path:
+            return
+        state = {
+            "run_date": today,
+            "query_fingerprint": query_fingerprint,
+            "status": status,
+            "next_page": next_page,
+            "seen_pages": sorted(seen_pages),
+            "request_count_total": request_count_total,
+            "total_results": provider_total_results,
+            "counters": aggregate,
+            "articles": accepted,
+            "updated_at_ist": datetime.now(IST).isoformat(),
+        }
+        _write_newsdata_checkpoint(checkpoint_path, state)
+
+    while request_count_total < request_limit:
+        if last_request_started is not None and request_interval:
+            elapsed = monotonic_fn() - last_request_started
+            wait_seconds = request_interval - elapsed
+            if wait_seconds > 0:
+                sleep_fn(wait_seconds)
+
+        if before_request is not None:
+            try:
+                permitted = bool(before_request())
+            except Exception as error:
+                stop_reason = "reservation_unavailable_fail_closed"
+                error_message = str(error)[:240]
+                break
+            if not permitted:
+                stop_reason = "provider_daily_credit_budget_reached"
+                break
+
+        last_request_started = monotonic_fn()
         page_params = dict(params)
         if page_token:
             page_params["page"] = page_token
@@ -263,12 +414,14 @@ def fetch_latest_business_news(
                 timeout=25,
             )
         except requests.RequestException as error:
-            request_count += 1
+            request_count_total += 1
+            request_count_this_invocation += 1
             stop_reason = "transport_error_no_retry"
             error_message = str(error)[:240]
             break
 
-        request_count += 1
+        request_count_total += 1
+        request_count_this_invocation += 1
         last_http_status = response.status_code
         try:
             payload = response.json()
@@ -298,7 +451,7 @@ def fetch_latest_business_news(
             error_message = "NewsData.io returned a non-success response"
             break
 
-        if request_count == 1:
+        if request_count_total == 1:
             try:
                 provider_total_results = int(payload.get("totalResults", payload.get("total_results", 0)) or 0)
             except (TypeError, ValueError):
@@ -310,6 +463,7 @@ def fetch_latest_business_news(
             stop_reason = "invalid_page_payload_no_retry"
             error_message = str(error)[:240]
             break
+
         for key_name in aggregate:
             if key_name == "date_samples":
                 remaining = max(0, 5 - len(aggregate["date_samples"]))
@@ -330,39 +484,54 @@ def fetch_latest_business_news(
 
         next_token = payload.get("nextPage") or payload.get("next_page")
         if not next_token:
+            page_token = None
             stop_reason = "no_more_pages"
+            save_checkpoint("complete", None)
             break
+
         next_token = str(next_token).strip()
         if not next_token or next_token in seen_pages or next_token == page_token:
             stop_reason = "repeated_page_token"
             break
+
         seen_pages.add(next_token)
         page_token = next_token
+        pages_since_checkpoint += 1
+        if pages_since_checkpoint >= max(1, int(checkpoint_every_pages)):
+            save_checkpoint("incomplete", page_token)
+            pages_since_checkpoint = 0
     else:
         stop_reason = "request_budget_reached"
 
+    if checkpoint_path and stop_reason != "no_more_pages":
+        save_checkpoint("incomplete", page_token)
+
     aggregate["accepted"] = len(accepted)
-    failure_stop_reasons = {
-        "transport_error_no_retry", "rate_limited_no_retry",
-        "http_error_no_retry", "invalid_response_no_retry",
-        "invalid_page_payload_no_retry", "repeated_page_token",
-    }
-    if request_count == 0:
-        request_status = "not_requested"
-    elif stop_reason in failure_stop_reasons and accepted:
+    if stop_reason in stop_reasons_that_are_failures and accepted:
         request_status = "partial_success"
-    elif stop_reason in failure_stop_reasons:
+    elif stop_reason in stop_reasons_that_are_failures:
+        request_status = "request_failed_no_retry"
+    elif stop_reason == "provider_daily_credit_budget_reached" and not accepted:
+        request_status = "request_failed_no_retry"
+    elif stop_reason == "reservation_unavailable_fail_closed":
         request_status = "request_failed_no_retry"
     else:
-        request_status = "success"
+        request_status = "partial_success" if page_token else "success"
 
+    checkpoint_status = (
+        "complete" if stop_reason == "no_more_pages"
+        else "incomplete" if checkpoint_path and request_count_total
+        else "not_configured"
+    )
     return {
         "request_status": request_status,
         "coverage_status": "articles_found" if accepted else "no_eligible_articles",
-        "request_count": request_count,
+        "request_count": request_count_total,
+        "requests_this_invocation": request_count_this_invocation,
+        "credits_used": request_count_total,
+        "credits_used_this_invocation": request_count_this_invocation,
         "request_budget": request_limit,
-        "credits_used": request_count,
-        "max_articles_theoretical": request_count * MAX_RESULTS_FREE,
+        "max_articles_theoretical": request_count_total * MAX_RESULTS_FREE,
         "stop_reason": stop_reason,
         "http_status": last_http_status,
         "error_code": error_code,
@@ -371,6 +540,8 @@ def fetch_latest_business_news(
         "article_count": len(accepted),
         "counters": aggregate,
         "articles": accepted,
+        "resumed_from_checkpoint": resumed_from_checkpoint,
+        "checkpoint_status": checkpoint_status,
         "sheets_accessed": False,
         "telegram_accessed": False,
     }
