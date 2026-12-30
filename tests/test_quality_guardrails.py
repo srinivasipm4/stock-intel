@@ -110,6 +110,20 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         self.assertIn("priority fresh -20%% crossings/retries", body)
         self.assertIn("for archive_stock in all_stocks:", body)
 
+    def test_mainwatchlist_refreshes_market_snapshot_after_slow_news_collection(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        collection = body.index("daily_news = collect_daily_batch_news(all_stocks)")
+        refresh = body.index(
+            "all_stocks = prioritise_mainwatchlist_stocks(",
+            collection
+        )
+        priority_check = body.index("has_new_weekly_decline_crossing(", refresh)
+        self.assertLess(collection, refresh)
+        self.assertLess(refresh, priority_check)
+        self.assertIn("Refreshed MainWatchlist snapshot after news collection", body)
+
     def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
         end = SOURCE.index("# Main alert engine", start)
