@@ -154,7 +154,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertIn("not proof of cause", summary)
         self.assertIn("Source: A relevant company announcement", summary)
         answer_part = summary.split("Possible catalyst from Tavily (not proof of cause): ", 1)[1]
-        answer_part = answer_part.split("\\nSource:", 1)[0]
+        answer_part = answer_part.split("\nSource:", 1)[0]
         self.assertLessEqual(len(answer_part), 45)
 
     def test_mainwatchlist_tavily_ignores_normal_rotation_stocks(self):
