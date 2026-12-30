@@ -9,7 +9,7 @@ from newsdata_latest import fetch_latest_business_news
 
 if __name__ == "__main__":
     key = os.getenv("NEWSDATA_API_KEY") or os.getenv("NEWS_DATA_API_KEY", "")
-    report = fetch_latest_business_news(key)
+    report = fetch_latest_business_news(key, max_requests=1)
     Path("newsdata-latest-live-report.json").write_text(
         json.dumps(report, indent=2, sort_keys=True, default=str),
         encoding="utf-8",
