@@ -97,7 +97,7 @@ class NewsDataLatestNormalizationTests(unittest.TestCase):
 
     def test_free_plan_request_uses_latest_endpoint_and_exact_filters_once(self):
         response = Mock()
-        response.raise_for_status.return_value = None
+        response.status_code = 200
         response.json.return_value = {
             "status": "success",
             "totalResults": 1,
