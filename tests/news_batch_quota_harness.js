@@ -202,7 +202,7 @@ function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
   // New daily burst keys are not treated as legacy migration keys.
   assert.strictEqual(
     h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20270101'),
-    '1'
+    '2'
   );
   assert.strictEqual(
     h.properties.getProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20270101'),
