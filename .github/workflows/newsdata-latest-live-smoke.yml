@@ -6,6 +6,7 @@ on:
       - feature/newsdata-breaking-business
     paths:
       - ".github/workflows/newsdata-latest-live-smoke.yml"
+      - "newsdata_latest.py"
 
 permissions:
   contents: read
