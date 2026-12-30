@@ -3555,6 +3555,9 @@ def collect_newsdata_breaking_business_news():
             max_requests=200,
             request_interval_seconds=32,
             checkpoint_path=checkpoint_path,
+            before_request=lambda: reserve_provider_credit(
+                "NewsData.io", "mainwatchlist_daily"
+            ),
         )
         stats["requests"] += int(report.get("requests_this_invocation", 0) or 0)
         if report.get("request_status") not in {"success", "partial_success"}:
