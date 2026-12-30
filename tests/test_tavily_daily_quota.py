@@ -149,7 +149,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertEqual(usage["Tavily"]["attempts"], 0)
 
 
-    def test_tavily_answer_is_compact_and_includes_one_source(self):
+    def test_tavily_answer_is_compact_and_has_no_source_or_provider_attribution(self):
         ns, _, _ = self.load_functions(Mock())
         summary = ns["format_tavily_trigger_summary"]({
             "answer": "  Possible cause one.\nPossible cause two. ",
@@ -160,12 +160,10 @@ class TavilyDailyQuotaTests(unittest.TestCase):
                 "link": "https://publisher.example/notice",
             }],
         }, max_chars=45)
-        self.assertIn("Possible catalyst from Tavily", summary)
-        self.assertIn("not proof of cause", summary)
-        self.assertIn("Source: A relevant company announcement", summary)
-        answer_part = summary.split("Possible catalyst from Tavily (not proof of cause): ", 1)[1]
-        answer_part = answer_part.split("\nSource:", 1)[0]
-        self.assertLessEqual(len(answer_part), 45)
+        self.assertEqual(summary, "Possible cause one. Possible cause two.")
+        self.assertLessEqual(len(summary), 45)
+        self.assertNotIn("Tavily", summary)
+        self.assertNotIn("Source:", summary)
 
     def test_mainwatchlist_tavily_ignores_normal_rotation_stocks(self):
         post = Mock(side_effect=[
@@ -204,7 +202,11 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
         self.assertIn("NSE:TEST", explanations)
         self.assertNotIn("NSE:OTHER", explanations)
-        self.assertIn("Possible catalyst from Tavily", explanations["NSE:TEST"])
+        self.assertEqual(
+            explanations["NSE:TEST"],
+            "A recent company filing may explain the decline."
+        )
+        self.assertNotIn("Tavily", explanations["NSE:TEST"])
         self.assertEqual(len(result_news), 1)
         self.assertEqual(
             post.call_args_list[0].kwargs["json"]["purpose"],
