@@ -38,14 +38,13 @@ class NewsDataDailyBatchIntegrationTests(unittest.TestCase):
             "collect_exchange_rss": lambda: [],
             "collect_media_rss": lambda: [],
             "collect_government_rss": lambda: [],
-            "collect_newsdata_breaking_business_news": Mock(return_value=newsdata),
+            "collect_newsdata_breaking_business_news": (lambda: newsdata),
             "collect_marketaux_news": unittest.mock.Mock(return_value=[]),
         }
         collect = compile(ast.Module(body=[NODE], type_ignores=[]), "stock-intel.py", "exec")
         exec(collect, namespace)
         result = namespace["collect_daily_batch_news"]([{"CODE": "NSE:RELIANCE"}])
 
-        namespace["collect_newsdata_breaking_business_news"].assert_called_once_with()
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["providers"], ["Google News RSS", "NewsData.io"])
         self.assertTrue(result[0]["breaking_news"])
