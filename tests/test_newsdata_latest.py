@@ -151,7 +151,7 @@ class NewsDataPaginationTests(unittest.TestCase):
             article(article_id="new", link="https://publisher.example/new"),
         ]}
         session = SimpleNamespace(get=Mock(side_effect=[response(page1), response(page2)]))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(report["article_count"], 2)
         self.assertEqual(report["counters"]["rejected_duplicate"], 1)
 
@@ -164,7 +164,7 @@ class NewsDataPaginationTests(unittest.TestCase):
                 "nextPage": f"token-{index + 1}",
             }))
         session = SimpleNamespace(get=Mock(side_effect=pages))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(session.get.call_count, MAX_REQUESTS_PER_RUN)
         self.assertEqual(report["credits_used"], 20)
         self.assertEqual(report["stop_reason"], "request_budget_reached")
@@ -175,7 +175,7 @@ class NewsDataPaginationTests(unittest.TestCase):
         session = SimpleNamespace(get=Mock(side_effect=[
             response(page1), response({"status": "error", "results": {"code": "RateLimit"}}, status=429)
         ]))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(session.get.call_count, 2)
         self.assertEqual(report["request_status"], "partial_success")
         self.assertEqual(report["stop_reason"], "rate_limited_no_retry")
@@ -187,7 +187,7 @@ class NewsDataPaginationTests(unittest.TestCase):
         session = SimpleNamespace(get=Mock(side_effect=[
             response(page), response(page)
         ]))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(session.get.call_count, 2)
         self.assertEqual(report["stop_reason"], "repeated_page_token")
 
@@ -203,7 +203,7 @@ class NewsDataPaginationTests(unittest.TestCase):
         session = SimpleNamespace(get=Mock(return_value=response({
             "status": "success", "totalResults": 0, "results": []
         })))
-        report = fetch_latest_business_news("test-key", session=session, now=NOW)
+        report = fetch_latest_business_news("test-key", session=session, now=NOW, request_interval_seconds=0)
         self.assertEqual(report["request_status"], "success")
         self.assertEqual(report["coverage_status"], "no_eligible_articles")
 
