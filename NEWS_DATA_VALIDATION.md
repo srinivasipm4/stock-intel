@@ -70,3 +70,34 @@ News RSS, exchange RSS (NSE/BSE), media RSS, government RSS and one Marketaux
 batch. Tavily is currently called by the major-price-alert news path, not by
 the daily MainWatchlist collector. This validation deliberately leaves all
 those functions unchanged.
+
+
+## Actual validation outcome — 30 December 2026
+
+The isolated pull-request run completed 21 offline adapter tests successfully.
+The full repository CI also passed on the same branch head.
+
+The bounded live sample made exactly three requests:
+- \`Reliance Industries\`, \`country=in\`: HTTP 200, zero results.
+- \`Reliance Industries\`, no country filter: HTTP 200, zero results.
+- \`Tata Motors OR State Bank of India\`, \`country=in\`: HTTP 200, zero results.
+
+All three returned no article records and no direct-company candidates.
+The probe returned no publisher names. This repeats the zero-result outcome
+of the earlier NewsData test branch. The API key was accepted and the endpoint
+responded, but the data did not demonstrate usable Indian listed-company news
+coverage. Recommendation: **do not integrate**.
+
+The actual report is attached to GitHub Actions run
+[52783597881](https://github.com/srinivasipm4/stock-intel/actions/runs/52783597881)
+as artifact
+[newsdata-live-validation](https://github.com/srinivasipm4/stock-intel/actions/runs/52783597881/artifacts/18255350806).
+
+### Credit protection for future PR iterations
+
+The pull-request workflow now runs compilation and offline regression tests
+only. It does not make provider requests or require the API secret. A live
+probe must be started deliberately as a separate controlled action, with the
+shared ledger and explicit request budget. The three-call experiment above
+is complete; repeated live runs are not justified by the current zero-coverage
+evidence.
