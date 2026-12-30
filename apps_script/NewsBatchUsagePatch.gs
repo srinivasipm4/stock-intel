@@ -20,14 +20,15 @@
  */
 
 /**
- * Atomically reserves one provider credit before an external request.
+ * Atomically reserves provider credits before an external request.
  *
- * Tavily: 950-credit monthly hard cap; 700 MainWatchlist allocation,
- * 100 Watchlist allocation, and a shared 150-credit reserve. Keep 50 credits
- * of the 1,000-credit free allowance untouched. Daily caps are burst guards.
+ * Tavily trigger searches use Advanced Search and reserve 2 credits per call.
+ * The 950-credit monthly hard cap is allocated as 700 MainWatchlist, 100
+ * Watchlist and 150 shared reserve; 50 of the free allowance stays untouched.
+ * Daily burst guards are measured in credits, not request counts.
  *
- * NewsData.io: 200 requests in any rolling 24-hour window, shared across
- * overlapping/manual runs and protected by the same Apps Script lock.
+ * NewsData.io remains one request per reservation, with 200 requests in any
+ * rolling 24-hour window, shared across overlapping/manual runs.
  */
 function reserveProviderCredit(data) {
   const provider = String(data.provider || "").trim().toUpperCase();
@@ -36,6 +37,23 @@ function reserveProviderCredit(data) {
       success: false,
       allowed: false,
       error: "Unsupported provider."
+    });
+  }
+
+  const requestedCredits = data.credits === undefined
+    ? 1
+    : Number(data.credits);
+  if (
+    !Number.isSafeInteger(requestedCredits) ||
+    requestedCredits < 1 ||
+    requestedCredits > 2 ||
+    (provider === "TAVILY" && requestedCredits !== 2) ||
+    (provider === "NEWSDATA.IO" && requestedCredits !== 1)
+  ) {
+    return jsonResponse({
+      success: false,
+      allowed: false,
+      error: "Invalid provider credit reservation amount."
     });
   }
 
@@ -60,11 +78,11 @@ function reserveProviderCredit(data) {
       if (purpose === "MAINWATCHLIST_DAILY") {
         bucket = "MAINWATCHLIST";
         monthlyAllocation = 700;
-        dailyLimit = 30;
+        dailyLimit = 60;
       } else if (purpose === "WATCHLIST_ALERT") {
         bucket = "WATCHLIST";
         monthlyAllocation = 100;
-        dailyLimit = 10;
+        dailyLimit = 20;
       } else {
         return jsonResponse({
           success: false,
@@ -164,61 +182,73 @@ function reserveProviderCredit(data) {
           error: "Saved monthly usage is already above the hard cap."
         });
       }
-      if (dailyUsed >= dailyLimit) {
+      if (dailyUsed + requestedCredits > dailyLimit) {
         return jsonResponse({
           success: true,
           allowed: false,
           provider: "Tavily",
           purpose: purpose,
+          requestedCredits: requestedCredits,
           used: monthlyUsed,
           limit: hardMonthlyLimit,
           remaining: hardMonthlyLimit - monthlyUsed,
           dailyUsed: dailyUsed,
           dailyLimit: dailyLimit,
-          dailyRemaining: 0
+          dailyRemaining: Math.max(0, dailyLimit - dailyUsed)
         });
       }
-      if (monthlyUsed >= hardMonthlyLimit) {
+      if (monthlyUsed + requestedCredits > hardMonthlyLimit) {
         return jsonResponse({
           success: true,
           allowed: false,
           provider: "Tavily",
           purpose: purpose,
+          requestedCredits: requestedCredits,
           used: monthlyUsed,
           limit: hardMonthlyLimit,
-          remaining: 0,
+          remaining: Math.max(0, hardMonthlyLimit - monthlyUsed),
           dailyUsed: dailyUsed,
           dailyLimit: dailyLimit,
           dailyRemaining: dailyLimit - dailyUsed
         });
       }
 
-      let chargedBucket = bucket;
       const ledgerField = bucket.toLowerCase();
-      if (ledger[ledgerField] >= monthlyAllocation) {
-        chargedBucket = "RESERVE";
-        if (ledger.reserve >= reserveLimit) {
-          return jsonResponse({
-            success: true,
-            allowed: false,
-            provider: "Tavily",
-            purpose: purpose,
-            used: monthlyUsed,
-            limit: hardMonthlyLimit,
-            remaining: hardMonthlyLimit - monthlyUsed,
-            dailyUsed: dailyUsed,
-            dailyLimit: dailyLimit,
-            dailyRemaining: dailyLimit - dailyUsed,
-            reserveUsed: ledger.reserve,
-            reserveLimit: reserveLimit,
-            error: "Purpose allocation and shared reserve are exhausted."
-          });
-        }
+      const baseAvailable = Math.max(
+        0, monthlyAllocation - ledger[ledgerField]
+      );
+      const baseCharge = Math.min(requestedCredits, baseAvailable);
+      const reserveCharge = requestedCredits - baseCharge;
+      if (ledger.reserve + reserveCharge > reserveLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          requestedCredits: requestedCredits,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: hardMonthlyLimit - monthlyUsed,
+          dailyUsed: dailyUsed,
+          dailyLimit: dailyLimit,
+          dailyRemaining: dailyLimit - dailyUsed,
+          reserveUsed: ledger.reserve,
+          reserveLimit: reserveLimit,
+          error: "Purpose allocation and shared reserve are exhausted."
+        });
       }
 
-      ledger[chargedBucket === "RESERVE" ? "reserve" : ledgerField] += 1;
-      monthlyUsed += 1;
-      const nextDailyUsed = dailyUsed + 1;
+      // A two-credit request is all-or-nothing. When only one credit remains
+      // in the protected allocation, charge that credit plus one from reserve.
+      ledger[ledgerField] += baseCharge;
+      ledger.reserve += reserveCharge;
+      monthlyUsed += requestedCredits;
+      const nextDailyUsed = dailyUsed + requestedCredits;
+      const chargedBucket = reserveCharge === 0
+        ? bucket
+        : baseCharge === 0
+          ? "RESERVE"
+          : "BASE+RESERVE";
 
       properties.setProperty(usageKey, JSON.stringify(ledger));
       properties.setProperty(dailyKey, String(nextDailyUsed));
@@ -228,10 +258,13 @@ function reserveProviderCredit(data) {
         allowed: true,
         provider: "Tavily",
         purpose: purpose,
+        requestedCredits: requestedCredits,
         used: monthlyUsed,
         limit: hardMonthlyLimit,
         remaining: hardMonthlyLimit - monthlyUsed,
         chargedBucket: chargedBucket,
+        chargedBaseCredits: baseCharge,
+        chargedReserveCredits: reserveCharge,
         mainwatchlistUsed: ledger.mainwatchlist,
         mainwatchlistLimit: 700,
         watchlistUsed: ledger.watchlist,
