@@ -1,6 +1,7 @@
 import ast
 import logging
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
@@ -38,7 +39,7 @@ class NewsDataDailyBatchIntegrationTests(unittest.TestCase):
             "collect_media_rss": lambda: [],
             "collect_government_rss": lambda: [],
             "collect_newsdata_breaking_business_news": (lambda: newsdata),
-            "collect_marketaux_news": unittest.mock.Mock(return_value=[]),
+            "collect_marketaux_news": mock.Mock(return_value=[]),
         }
         collect = compile(ast.Module(body=[NODE], type_ignores=[]), "stock-intel.py", "exec")
         exec(collect, namespace)
