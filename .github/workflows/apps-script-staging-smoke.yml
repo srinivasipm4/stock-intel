@@ -9,7 +9,7 @@ on:
       - "apps_script/staging/Code.gs"
       - "apps_script/production/Code.gs"
       - "stock-intel.py"
-      - "tests/test_quality_guardrails.py"
+      - "tests/**"
       - ".github/workflows/stock-intel.yml"
       - ".github/workflows/apps-script-staging-smoke.yml"
 
