@@ -1,5 +1,6 @@
 import ast
 import logging
+import re
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -134,6 +135,17 @@ class AppsScriptRouteContractTests(unittest.TestCase):
         self.assertIn('article.get("alert_status") or "COLLECTED"', body)
         self.assertIn('rejected=%s success=%s', SOURCE)
         self.assertIn('"rejected": 0', SOURCE)
+
+    def test_production_and_staging_sheet_ids_match_their_owners(self):
+        production = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
+        staging = Path("apps_script/staging/Code.gs").read_text(encoding="utf-8")
+        workflow = Path(".github/workflows/apps-script-staging-smoke.yml").read_text(encoding="utf-8")
+        production_id = re.search(r'SPREADSHEET_ID:\\s*"([^"]+)"', production).group(1)
+        staging_id = re.search(r'SPREADSHEET_ID:\\s*"([^"]+)"', staging).group(1)
+        python_default = re.search(r'SHEET_ID = os.getenv\\("GOOGLE_SHEET_ID", "([^"]+)"\\)', SOURCE).group(1)
+        workflow_staging_id = re.search(r'GOOGLE_SHEET_ID:\\s*"([^"]+)"', workflow).group(1)
+        self.assertEqual(production_id, python_default)
+        self.assertEqual(staging_id, workflow_staging_id)
 
 if __name__ == "__main__":
     unittest.main()
