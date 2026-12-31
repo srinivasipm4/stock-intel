@@ -34,6 +34,9 @@ jobs:
           node --check < apps_script/staging/Code.gs
           node --check < apps_script/production/Code.gs
 
+      - name: Test Apps Script date, volume recovery and quota rollover
+        run: node tests/apps_script_runtime_regression.js
+
       - name: Verify staging endpoint is configured
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
