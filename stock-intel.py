@@ -3,6 +3,7 @@ import os
 import json
 import logging
 import re
+import math
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -3598,9 +3599,9 @@ def record_news_articles_batch(articles, chunk_size=100):
                 total["rejected"] += 1
                 continue
 
-            article_url = str(article.get("link", "")).strip()
-            title = str(article.get("title", "")).strip()
-            source = str(article.get("source", "")).strip()
+            article_url = str(article.get("link") or "").strip()
+            title = str(article.get("title") or "").strip()
+            source = str(article.get("source") or "").strip()
             if not article_url.startswith(("https://", "http://")) or not title or not source:
                 logging.warning(
                     "Skipping invalid MainWatchlist archive item: %s",
@@ -3609,6 +3610,13 @@ def record_news_articles_batch(articles, chunk_size=100):
                 total["rejected"] += 1
                 continue
 
+            try:
+                relevance_score = float(article.get("relevance_score") or 0)
+                if not math.isfinite(relevance_score):
+                    relevance_score = 0
+            except (TypeError, ValueError):
+                relevance_score = 0
+
             payload_articles.append({
                 "publishedDate": published_dt.strftime("%Y-%m-%d"),
                 "publishedTimestamp": published_dt.isoformat(),
@@ -3616,10 +3624,10 @@ def record_news_articles_batch(articles, chunk_size=100):
                 "headline": title,
                 "source": source,
                 "articleUrl": article_url,
-                "matchedStockCodes": str(article.get("matched_stock_codes", "")),
-                "matchedStockNames": str(article.get("matched_stock_names", "")),
-                "relevanceScore": article.get("relevance_score", 0),
-                "alertStatus": article.get("alert_status", "COLLECTED"),
+                "matchedStockCodes": str(article.get("matched_stock_codes") or ""),
+                "matchedStockNames": str(article.get("matched_stock_names") or ""),
+                "relevanceScore": relevance_score,
+                "alertStatus": str(article.get("alert_status") or "COLLECTED"),
                 "lastAnalysedDate": "",
             })
 
