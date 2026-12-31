@@ -292,6 +292,38 @@ function testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow() {
   assert.match(result.error, /14-column A:N schema/);
 }
 
+function testBulkArchiveDryRunCalculatesWithoutWriting() {
+  const existing = [
+    Array(14).fill(''),
+    ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
+      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', '', '', '', '']
+  ];
+  const sheet = makeNewsHistorySheet(existing, 14);
+  const before = JSON.stringify(sheet.rows);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const result = context.saveNewsArticlesBatch({
+    dryRun: true,
+    articles: [
+      { headline: 'Existing URL match', source: 'Feed',
+        articleUrl: 'https://example.test/existing',
+        matchedStockCodes: 'NSE:BBB', matchedStockNames: 'BBB Limited' },
+      { headline: 'New URL', source: 'Feed',
+        articleUrl: 'https://example.test/new',
+        matchedStockCodes: 'NSE:CCC', matchedStockNames: 'CCC Limited' },
+      { headline: 'Bad URL', source: 'Feed', articleUrl: 'javascript:bad' }
+    ]
+  });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.dryRun, true);
+  assert.strictEqual(result.appended, 1);
+  assert.strictEqual(result.merged, 1);
+  assert.strictEqual(result.rejected, 1);
+  assert.strictEqual(JSON.stringify(sheet.rows), before);
+}
+
 function run() {
   testStagingConfigDoesNotPointAtProduction();
   testNewRoutesRemainBehindExistingSharedSecretCheck();
@@ -300,7 +332,8 @@ function run() {
   testBulkArchiveMergesExistingAndIntraBatchDuplicates();
   testBulkArchiveRejectsMoreThanOneHundredArticles();
   testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow();
-  process.stdout.write('Apps Script integrated staging harness: 7 scenarios passed\n');
+  testBulkArchiveDryRunCalculatesWithoutWriting();
+  process.stdout.write('Apps Script integrated staging harness: 8 scenarios passed\n');
 }
 
 run();
