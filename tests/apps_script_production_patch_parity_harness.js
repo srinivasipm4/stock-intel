@@ -30,7 +30,7 @@ function extractFunction(source, name) {
 }
 
 const sharedFunctions = [
-  'safeSheetText', 'collectVolumeHistory', 'normalizeDate',
+  'safeSheetText', 'collectVolumeHistory', 'normalizeDate', 'alertLogDateKey',
   'getLatestDailyBatchProgress', 'saveNewsArticle', 'updateNewsSentiment',
   'saveDailyBatchProgress', 'reserveProviderCredit', 'saveNewsArticlesBatch'
 ];
@@ -52,6 +52,8 @@ for (const source of [production, staging]) {
   assert(source.includes('MAX_VOLUME_RETRY_ATTEMPTS: 3'));
   assert(source.includes('safeSheetText(articleUrl)'));
 }
+assert(production.includes('safeSheetText(stock)'));
+assert(staging.includes('safeSheetText(stock)'));
 assert(!production.includes('function stagingTestArticlePrefix('));
 assert(!production.includes('function inspectStagingTestArticle('));
 assert(!production.includes('function cleanupStagingTestArticles('));
