@@ -118,7 +118,10 @@ class AppsScriptRouteContractTests(unittest.TestCase):
     def test_standalone_and_date_handling_guardrails_are_present(self):
         apps_script = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
         self.assertNotIn("getActiveSpreadsheet", apps_script)
-        self.assertIn('Utilities.formatDate(value, "Asia/Kolkata", "yyyy-MM-dd")', apps_script)
+        self.assertIn('SPREADSHEET_TIMEZONE: "Asia/Kolkata"', apps_script)
+        self.assertIn('const timezone = CONFIG.SPREADSHEET_TIMEZONE || "Asia/Kolkata"', apps_script)
+        self.assertIn('Utilities.formatDate(value, timezone, "yyyy-MM-dd")', apps_script)
+        self.assertIn('if (/[zZ]|[+-]\\\\d{2}:?\\\\d{2}$/.test(dateText))', apps_script)
         self.assertIn('Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM")', apps_script)
         self.assertIn("VOLUME_FAILED_TICKERS", apps_script)
         self.assertIn('SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8")', SOURCE)
