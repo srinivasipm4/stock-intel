@@ -31,7 +31,8 @@ const context = {
       const y=shifted.getUTCFullYear(), m=String(shifted.getUTCMonth()+1).padStart(2,"0"), day=String(shifted.getUTCDate()).padStart(2,"0");
       return pattern==="yyyyMM"?String(y)+m:pattern==="yyyyMMdd"?String(y)+m+day:String(y)+"-"+m+"-"+day;
     },
-    sleep:()=>{},\n    getUuid:()=> "weekly-claim-test-token"
+    sleep:()=>{},
+    getUuid:()=> "weekly-claim-test-token"
   },
   ContentService:{createTextOutput:s=>({getContent:()=>s,setMimeType:()=>({getContent:()=>s})}),MimeType:{JSON:"application/json"}},
   ScriptApp:{getProjectTriggers:()=>[],deleteTrigger:()=>{},newTrigger:()=>({timeBased:()=>({after:()=>({create:()=>{}})})})},
