@@ -3,8 +3,6 @@ const CONFIG = {
   WATCHLIST_TAB: "Watchlist",
   HISTORY_TAB: "Volume_History",
   TEMP_TAB: "_VolumeFetch",
-  BATCH_SIZE: 25,
-  LOOKBACK_DAYS: 45,
   SPREADSHEET_TIMEZONE: "Asia/Kolkata",
   BATCH_SIZE: 25,
   RETRY_BATCH_SIZE: 5,
