@@ -417,6 +417,17 @@ function testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration() {
   );
 }
 
+function testMissingMonthlyLedgerWithCurrentMonthBurstCountersFailsClosed() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201', '10');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /monthly ledger is missing while current-month burst counters exist/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
 function testTavilyMissingInitializedMonthlyLedgerFailsClosed() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612', 'true');
@@ -514,10 +525,11 @@ function run() {
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
   testNewsDataMissingInitializedLedgerFailsClosed();
+  testMissingMonthlyLedgerWithCurrentMonthBurstCountersFailsClosed();
   testTavilyMissingInitializedMonthlyLedgerFailsClosed();
   testTavilyMissingInitializedDailyCounterFailsClosed();
   testDryRunReservationsNeverPersistLedgerChanges();
-  process.stdout.write('Apps Script quota harness: 17 scenarios passed\n');
+  process.stdout.write('Apps Script quota harness: 18 scenarios passed\n');
 }
 
 run();

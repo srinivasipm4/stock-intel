@@ -1017,8 +1017,21 @@ function reserveProviderCredit(data) {
         throw new Error("Tavily monthly ledger is marked initialized but is missing; fail closed.");
       }
       if (storedLedger === null) {
-        // One-time migration preserves this month's legacy per-day usage.
+        // If newer daily counters exist but the monthly aggregate vanished,
+        // their history cannot be reconstructed safely. Refuse rather than
+        // quietly undercounting usage.
         const existingProperties = properties.getProperties();
+        const hasUnreconciledBurstCounter = Object.keys(existingProperties).some(key => {
+          const match = key.match(
+            /^TAVILY_BURST_CREDITS_(?:MAINWATCHLIST|WATCHLIST)_(\\d{8})(?:_INITIALIZED)?$/
+          );
+          return match && match[1].slice(0, 6) === monthKey;
+        });
+        if (hasUnreconciledBurstCounter) {
+          throw new Error("Tavily monthly ledger is missing while current-month burst counters exist; fail closed.");
+        }
+
+        // One-time migration preserves this month's legacy per-day usage.
         let legacyMain = 0;
         let legacyWatch = 0;
         Object.keys(existingProperties).forEach(key => {
