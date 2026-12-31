@@ -12,12 +12,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: apps-script-staging-smoke
+  cancel-in-progress: false
+
 jobs:
   staging-smoke:
-    name: Auth and no-write route checks
+    name: Auth, dry-run and isolated write acceptance
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
