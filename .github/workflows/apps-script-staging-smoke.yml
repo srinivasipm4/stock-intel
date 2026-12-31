@@ -1,0 +1,54 @@
+name: Apps Script staging smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/integrated-apps-script-staging-code
+    paths:
+      - "apps_script/staging/Code.gs"
+      - ".github/workflows/apps-script-staging-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  staging-smoke:
+    name: Auth and no-write route checks
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 5
+    steps:
+      - name: Verify staging endpoint is configured
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          test -n "$ALERT_WEB_APP_URL"
+          test -n "$ALERT_API_SECRET"
+          case "$ALERT_WEB_APP_URL" in
+            https://script.google.com/macros/s/*/exec) ;;
+            *) echo "Unexpected Apps Script URL format"; exit 1 ;;
+          esac
+
+      - name: Confirm invalid secret is rejected
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+        run: |
+          response="$(curl --silent --show-error --location --max-time 45 \
+            --header "Content-Type: application/json" \
+            --data '{"secret":"staging-smoke-invalid-secret","type":"news_batch","articles":[]}' \
+            "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is False and d.get("error") == "Unauthorized", d; print("PASS: invalid secret rejected")'
+
+      - name: Confirm valid authentication and empty batch route
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"news_batch","articles":[]}))')"
+          response="$(curl --silent --show-error --location --max-time 45 \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("appended") == 0 and d.get("merged") == 0 and d.get("rejected") == 0, d; print("PASS: authenticated news_batch empty-payload check; no sheet rows written")'
