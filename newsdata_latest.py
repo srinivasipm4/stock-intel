@@ -1,15 +1,15 @@
-"""NewsData.io latest/breaking Indian business-news adapter.
+"""NewsData.io v2 business-news adapter for the MainWatchlist daily scan.
 
-This adapter is called only by the scheduled MainWatchlist daily news scan.
-It uses the v1 Latest endpoint (not the general historical News endpoint),
-paginates up to the free-tier daily credit ceiling, paces requests, never retries, and returns normalized records
-for the existing deterministic stock/sector relevance pipeline.
+Uses the supported v2 News endpoint with a stable 48-hour accessible-news
+window (the Free plan's 12-hour publication delay is accounted for), paginates
+within the free-tier credit budget, paces requests, and never retries HTTP 429.
+Returns normalized records for the deterministic stock/sector relevance pipeline.
 """
 from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -18,14 +18,17 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-# Keep the validated v1 Latest endpoint for now. NewsData.io states API v1
-# will be deprecated on 2027-11-25; migrate this adapter to v2 before then.
-NEWSDATA_LATEST_URL = "https://newsdata.io/api/1/latest"
+# API v1 is scheduled to stop working on 2027-11-25. Use the supported v2
+# News endpoint, which combines Latest and Archive functionality.
+NEWSDATA_NEWS_URL = "https://newsdata.io/api/2/news"
+# Backwards-compatible name for the one-request live-probe script and tests.
+NEWSDATA_LATEST_URL = NEWSDATA_NEWS_URL
 IST = ZoneInfo("Asia/Kolkata")
 MAX_RESULTS_FREE = 10
 MAX_REQUESTS_PER_RUN = 200
 REQUEST_INTERVAL_SECONDS = 32.0  # ~28 requests per rolling 15-minute window.
-LATEST_WINDOW_HOURS = 48
+# 48 hours of accessible news + the Free plan's 12-hour publication delay.
+LATEST_WINDOW_HOURS = 60
 
 
 def _as_values(value: Any) -> set[str]:
@@ -118,7 +121,8 @@ def normalize_latest_business_articles(
             counters["rejected_provider_duplicate"] += 1
             continue
 
-        raw_ai_tags = raw.get("ai_tag") or raw.get("ai_tags") or []
+        raw_ai = raw.get("ai") if isinstance(raw.get("ai"), dict) else {}
+        raw_ai_tags = raw.get("ai_tag") or raw.get("ai_tags") or raw_ai.get("tag") or []
         ai_tags = _as_values(raw_ai_tags)
         non_market_tags = {
             "movies", "sports", "entertainment", "celebrity", "music",
@@ -141,10 +145,10 @@ def normalize_latest_business_articles(
             counters["rejected_metadata"] += 1
             continue
 
-        # In the v1 response pubDateTZ is the timezone label (e.g.
-        # "Asia/Kolkata"), not a timestamp. pubDate contains the date/time.
+        # v2 returns RFC3339 published_at; retain v1 pubDate compatibility
+        # for older cached fixtures and checkpoint records.
         published_text = str(
-            raw.get("pubDate") or raw.get("published_at") or ""
+            raw.get("published_at") or raw.get("pubDate") or ""
         ).strip()
         published_dt = _parse_published(published_text)
         if published_dt is None:
@@ -174,8 +178,18 @@ def normalize_latest_business_articles(
             continue
         seen.add(dedupe_key)
 
-        source = str(raw.get("source_name") or raw.get("source_id") or "NewsData.io").strip()
-        ai_tags = raw.get("ai_tag") or raw.get("ai_tags") or []
+        raw_source = raw.get("source")
+        if isinstance(raw_source, dict):
+            source_value = raw_source.get("name") or raw_source.get("url")
+        else:
+            source_value = raw_source
+        source = str(
+            raw.get("source_name") or source_value or raw.get("source_id") or "NewsData.io"
+        ).strip()
+        ai_tags = raw.get("ai_tag") or raw.get("ai_tags") or raw_ai.get("tag") or []
+        raw_sentiment = raw.get("sentiment") or raw_ai.get("sentiment") or ""
+        if isinstance(raw_sentiment, dict):
+            raw_sentiment = raw_sentiment.get("label") or ""
         if not isinstance(ai_tags, list):
             ai_tags = [ai_tags]
         accepted.append({
@@ -183,7 +197,9 @@ def normalize_latest_business_articles(
             "link": link[:2048],
             "source": source[:160],
             "published": published_text[:100],
-            "description": str(raw.get("description") or raw.get("content") or "")[:3000],
+            "description": str(
+                raw.get("description") or raw.get("meta_description") or raw.get("content") or ""
+            )[:3000],
             "provider": "NewsData.io",
             "provider_article_id": article_id[:200],
             "country": sorted(_as_values(country)),
@@ -191,13 +207,30 @@ def normalize_latest_business_articles(
             "category": sorted(_as_values(category)),
             "datatype": sorted(_as_values(datatype)),
             "ai_tag": sorted(_as_values(ai_tags)),
-            "sentiment": str(raw.get("sentiment") or "").strip().casefold(),
+            "sentiment": str(raw_sentiment or "").strip().casefold(),
             "duplicate": bool(raw.get("duplicate", False)),
             "breaking_news": True,
         })
 
     counters["accepted"] = len(accepted)
     return accepted, counters
+
+
+def _newsdata_v2_from_date(now: datetime | None = None) -> str:
+    """Return the stable UTC start of the daily 48-hour accessible-news window."""
+    current = now or datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    current_ist = current.astimezone(IST)
+    from_date_ist = (
+        datetime.combine(
+            current_ist.date() - timedelta(days=2),
+            datetime.min.time(),
+            tzinfo=IST,
+        )
+        + timedelta(hours=3, minutes=10)
+    )
+    return from_date_ist.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _checkpoint_today(now: datetime | None = None) -> str:
@@ -254,6 +287,23 @@ def fetch_latest_business_news(
         }
 
     request_limit = max(1, min(int(max_requests), MAX_REQUESTS_PER_RUN))
+    current = now or datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    current_ist = current.astimezone(IST)
+    # The MainWatchlist collector normally starts at 15:10 IST. Starting the
+    # v2 query at 03:10 IST two days earlier gives 48 hours of articles ending
+    # at the Free plan's latest available point (12 hours behind the run).
+    # Keeping this start fixed for the IST day also makes checkpoints resumable.
+    from_date_ist = (
+        datetime.combine(
+            current_ist.date() - timedelta(days=2),
+            datetime.min.time(),
+            tzinfo=IST,
+        )
+        + timedelta(hours=3, minutes=10)
+    )
+    from_date = from_date_ist.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     params = {
         "category": "business",
         "country": "in",
@@ -261,8 +311,14 @@ def fetch_latest_business_news(
         "datatype": "news",
         "timezone": "Asia/Kolkata",
         "size": MAX_RESULTS_FREE,
+        "sort": "pubdatedesc",
+        "remove_duplicate": "1",
+        "from_date": from_date,
     }
-    query_fingerprint = "latest|business|in|en|news|Asia/Kolkata|size10|48h"
+    query_fingerprint = (
+        "v2|business|in|en|news|Asia/Kolkata|size10|"
+        "sort:pubdatedesc|dedupe:1|from:" + from_date
+    )
     accepted: list[dict[str, Any]] = []
     seen_articles: set[str] = set()
     seen_pages: set[str] = set()
@@ -443,7 +499,7 @@ def fetch_latest_business_news(
             page_params["page"] = page_token
         try:
             response = active_session.get(
-                NEWSDATA_LATEST_URL,
+                NEWSDATA_NEWS_URL,
                 params=page_params,
                 headers={
                     "X-ACCESS-KEY": key,
@@ -491,7 +547,7 @@ def fetch_latest_business_news(
 
         if request_count_total == 1:
             try:
-                provider_total_results = int(payload.get("totalResults", payload.get("total_results", 0)) or 0)
+                provider_total_results = int(payload.get("total_results", payload.get("totalResults", 0)) or 0)
             except (TypeError, ValueError):
                 provider_total_results = 0
 
@@ -520,7 +576,7 @@ def fetch_latest_business_news(
             seen_articles.add(article_key)
             accepted.append(article)
 
-        next_token = payload.get("nextPage") or payload.get("next_page")
+        next_token = payload.get("next_page") or payload.get("nextPage")
         if not next_token:
             page_token = None
             stop_reason = "no_more_pages"
