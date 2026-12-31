@@ -315,6 +315,13 @@ class NewsDataPaginationTests(unittest.TestCase):
         self.assertIn('globals().get("collect_newsdata_breaking_business_news")', source)
         self.assertIn("collectors.append(newsdata_collector)", source)
 
+    def test_live_probe_reserves_shared_newsdata_credit_before_provider_call(self):
+        source = Path("newsdata_latest_live_probe.py").read_text(encoding="utf-8")
+        self.assertIn('"type": "provider_usage_reserve"', source)
+        self.assertIn('"provider": "NewsData.io"', source)
+        self.assertIn('"purpose": "MAINWATCHLIST_DAILY"', source)
+        self.assertIn("before_request=reserve_newsdata_credit", source)
+
     def test_stops_on_repeated_pagination_token(self):
         page = {"status": "success", "results": [v2_article()], "next_page": "same-token"}
         session = SimpleNamespace(get=Mock(side_effect=[
