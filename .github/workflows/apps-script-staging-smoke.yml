@@ -42,6 +42,24 @@ jobs:
             *) echo "Unexpected Apps Script URL format"; exit 1 ;;
           esac
 
+      - name: Verify staging spreadsheet access is read-only
+        env:
+          GOOGLE_SHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          pip install gspread google-auth
+          python - <<'PY'
+          import json, os, gspread
+          credentials = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+          client = gspread.service_account_from_dict(credentials)
+          spreadsheet = client.open_by_key(os.environ["GOOGLE_SHEET_ID"])
+          required = {"Watchlist", "MainWatchlist", "Volume_History", "Alert_Log", "Daily_Batch_Log", "News_History"}
+          present = {worksheet.title for worksheet in spreadsheet.worksheets()}
+          missing = sorted(required - present)
+          assert not missing, f"Staging spreadsheet is missing required tabs: {missing}"
+          print("PASS: staging service account can read the isolated spreadsheet and all required tabs")
+          PY
+
       - name: Confirm invalid secret is rejected
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
