@@ -17,7 +17,10 @@ on:
       - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
+      - "apps_script/production/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
+      - "tests/apps_script_production_patch_parity_harness.js"
+      - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
   pull_request:
     branches:
@@ -33,7 +36,10 @@ on:
       - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
+      - "apps_script/production/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
+      - "tests/apps_script_production_patch_parity_harness.js"
+      - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
 
 permissions:
@@ -56,17 +62,28 @@ jobs:
         run: python -m pip install --disable-pip-version-check requests
       - name: Compile NewsData adapter
         run: python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
-      - name: Syntax-check Apps Script quota and bulk-archive patch
+      - name: Syntax-check production, staging and quota harnesses
         run: |
-          cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
-          node --check /tmp/NewsBatchUsagePatch.js
+          node --check < apps_script/production/Code.gs
+          node --check < apps_script/staging/Code.gs
+          node --check < apps_script/NewsBatchUsagePatch.gs
           node --check tests/news_batch_quota_harness.js
       - name: Syntax-check combined staging Apps Script project
-        run: cp apps_script/staging/Code.gs /tmp/stock-intelligence-staging.js && node --check /tmp/stock-intelligence-staging.js && node --check tests/apps_script_staging_integration_harness.js
+        run: |
+          cp apps_script/staging/Code.gs /tmp/stock-intelligence-staging.js
+          node --check /tmp/stock-intelligence-staging.js
+          node --check tests/apps_script_staging_integration_harness.js
+          node --check tests/apps_script_volume_recovery_harness.js
       - name: Exercise combined Apps Script routes and bulk archive
-        run: node tests/apps_script_staging_integration_harness.js
+        run: |
+          node tests/apps_script_staging_integration_harness.js
+          node tests/apps_script_volume_recovery_harness.js
       - name: Exercise Apps Script quota ledger behaviour
         run: node tests/news_batch_quota_harness.js
+      - name: Verify production and staging function parity
+        run: |
+          node --check tests/apps_script_production_patch_parity_harness.js
+          node tests/apps_script_production_patch_parity_harness.js
       - name: Run NewsData and bulk-archive tests
         run: PYTHONPATH=. python -m unittest discover -s tests -p "test_news*.py" -v
       - name: Run Tavily API parameter and quota-client tests

@@ -1029,8 +1029,8 @@ def reserve_provider_credit(provider_name, purpose, credits=1):
     """Atomically reserve provider credits in Apps Script before an external call.
 
     Tavily trigger searches reserve two credits per Advanced Search. NewsData
-    requests retain their one-request/one-credit reservation. The shared
-    ledger enforces monthly allocations, reserve, hard cap and daily burst guards.
+    requests retain one request/one credit and are guarded by both a rolling
+    24-hour budget and the free-tier 30-credit/15-minute rate window.
     """
     api_url = os.getenv("ALERT_WEB_APP_URL")
     api_secret = os.getenv("ALERT_API_SECRET")
@@ -1057,16 +1057,23 @@ def reserve_provider_credit(provider_name, purpose, credits=1):
         result = response.json()
         if not result.get("success") or not result.get("allowed"):
             logging.info(
-                "%s search skipped by shared monthly/daily credit gate: "
-                "purpose=%s credits=%s used=%s limit=%s",
-                provider_name, purpose, credits, result.get("used"), result.get("limit")
+                "%s request skipped by shared credit/rate gate: purpose=%s "
+                "credits=%s used=%s limit=%s rate_used=%s rate_limit=%s "
+                "rate_window_minutes=%s rate_remaining=%s",
+                provider_name, purpose, credits, result.get("used"),
+                result.get("limit"), result.get("rateUsed"),
+                result.get("rateLimit"), result.get("rateWindowMinutes"),
+                result.get("rateRemaining")
             )
             return False
         logging.info(
             "%s credits reserved: purpose=%s reserved=%s used=%s "
-            "monthly_remaining=%s daily_remaining=%s charged_bucket=%s",
+            "quota_remaining=%s daily_remaining=%s rate_used=%s rate_limit=%s "
+            "rate_window_minutes=%s rate_remaining=%s charged_bucket=%s",
             provider_name, purpose, credits, result.get("used"),
             result.get("remaining"), result.get("dailyRemaining"),
+            result.get("rateUsed"), result.get("rateLimit"),
+            result.get("rateWindowMinutes"), result.get("rateRemaining"),
             result.get("chargedBucket")
         )
         return True
@@ -1098,7 +1105,7 @@ def collect_marketaux_news(stocks):
         if (
             ticker
             and not ticker.isdigit()
-            and re.fullmatch(r"[A-Z0-9.\-]+", ticker)
+            and re.fullmatch(r"[A-Z0-9.&-]+", ticker)
             and ticker not in seen_symbols
         ):
             seen_symbols.add(ticker)
@@ -4088,7 +4095,7 @@ def collect_newsdata_breaking_business_news():
         counters = report.get("counters", {})
         articles = report.get("articles", [])
         logging.info(
-            "NEWSDATA_LATEST request_status=%s coverage_status=%s total_results=%s "
+            "NEWSDATA_V2_NEWS request_status=%s coverage_status=%s total_results=%s "
             "accepted=%s rejected_metadata=%s rejected_date=%s rejected_duplicate=%s "
             "request_count_total=%s credits_used_total=%s requests_this_run=%s "
             "checkpoint=%s resumed=%s stop_reason=%s",
@@ -4110,7 +4117,7 @@ def collect_newsdata_breaking_business_news():
     except Exception as error:
         if stats["attempts"] > stats["successes"] + stats["failures"]:
             _record_news_provider_failure(provider, error)
-        logging.warning("NewsData.io latest business-news collection failed safely: %s", error)
+        logging.warning("NewsData.io v2 business-news collection failed safely: %s", error)
         return []
 
 
