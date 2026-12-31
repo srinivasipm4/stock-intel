@@ -509,6 +509,18 @@ function testTavilyMissingInitializedDailyCounterFailsClosed() {
   assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
 }
 
+
+function testNewsDataSmokeMigrationCannotExceedHardCap() {
+  const now = Date.UTC(2026, 11, 31, 12, 0, 0);
+  const h = createHarness(now);
+  const timestamps = Array.from({ length: 200 }, (_, index) => now - 60000 - index * 1000);
+  h.properties.setProperty('NEWSDATA_CREDIT_TIMESTAMPS', JSON.stringify(timestamps));
+  const result = h.reserve(NEWSDATA);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /exceeds its hard limit after migration/);
+}
+
 function testNewsDataMissingInitializedLedgerFailsClosed() {
   const h = createHarness(Date.UTC(2026, 11, 31, 12, 0, 0));
   h.properties.setProperty('NEWSDATA_CREDIT_LEDGER_INITIALIZED', 'true');
@@ -580,6 +592,7 @@ function runSuite() {
   testAdvancedSearchDoesNotExceedDailyCreditCap();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataRollingFifteenMinuteRateLimitAndExpiry();
+  testNewsDataSmokeMigrationCannotExceedHardCap();
   testNewsDataRateLimitDryRunDoesNotPersist();
   testNewsDataMalformedLedgerFailsClosed();
   testNewsDataMissingInitializedLedgerFailsClosed();
@@ -594,6 +607,6 @@ for (const path of ['apps_script/production/Code.gs', 'apps_script/staging/Code.
   source = fs.readFileSync(sourcePath, 'utf8');
   runSuite();
 }
-process.stdout.write('Apps Script quota harness: 20 scenarios passed for production and staging\\n');
+process.stdout.write('Apps Script quota harness: 21 scenarios passed for production and staging\\n');
 
 run();
