@@ -972,6 +972,7 @@ function reserveProviderCredit(data) {
 
       const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
       const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
+      const monthlyInitializedKey = "TAVILY_MONTHLY_LEDGER_INITIALIZED_" + monthKey;
       const hardMonthlyLimit = 950;
       const reserveLimit = 150;
       const dailyDateKey = Utilities.formatDate(
@@ -993,6 +994,10 @@ function reserveProviderCredit(data) {
 
       let ledger;
       const storedLedger = properties.getProperty(usageKey);
+      if (storedLedger === null &&
+          properties.getProperty(monthlyInitializedKey) === "true") {
+        throw new Error("Tavily monthly ledger is marked initialized but is missing; fail closed.");
+      }
       if (storedLedger === null) {
         // One-time migration preserves this month's legacy per-day usage.
         const existingProperties = properties.getProperties();
@@ -1045,6 +1050,11 @@ function reserveProviderCredit(data) {
       }
 
       const storedDaily = properties.getProperty(dailyKey);
+      const dailyInitializedKey = dailyKey + "_INITIALIZED";
+      if (storedDaily === null &&
+          properties.getProperty(dailyInitializedKey) === "true") {
+        throw new Error("Tavily daily burst counter is marked initialized but is missing; fail closed.");
+      }
       // Carry forward the previous deployment's same-day burst counter on
       // first use. Without this migration a deployment midway through a day
       // could reset the 30/50-credit burst guard until midnight IST.
@@ -1060,6 +1070,13 @@ function reserveProviderCredit(data) {
             : legacyDaily,
         storedDaily !== null ? dailyKey : legacyDailyKey
       );
+      if (!dryRun && storedLedger !== null) {
+        properties.setProperty(monthlyInitializedKey, "true");
+      }
+      if (!dryRun && storedDaily !== null) {
+        properties.setProperty(dailyInitializedKey, "true");
+      }
+
       if (monthlyUsed > hardMonthlyLimit) {
         return jsonResponse({
           success: true,
@@ -1146,6 +1163,8 @@ function reserveProviderCredit(data) {
 
       if (!dryRun) properties.setProperty(usageKey, JSON.stringify(ledger));
       if (!dryRun) properties.setProperty(dailyKey, String(nextDailyUsed));
+      if (!dryRun) properties.setProperty(monthlyInitializedKey, "true");
+      if (!dryRun) properties.setProperty(dailyInitializedKey, "true");
 
       return jsonResponse({
         success: true,

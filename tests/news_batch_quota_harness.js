@@ -384,6 +384,31 @@ function testNewsDataMalformedLedgerFailsClosed() {
   }
 }
 
+function testTavilyMissingInitializedMonthlyLedgerFailsClosed() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612', 'true');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /Tavily monthly ledger is marked initialized but is missing/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
+function testTavilyMissingInitializedDailyCounterFailsClosed() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
+    mainwatchlist: 0, watchlist: 0, reserve: 0
+  }));
+  h.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201_INITIALIZED', 'true');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /Tavily daily burst counter is marked initialized but is missing/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
 function testNewsDataMissingInitializedLedgerFailsClosed() {
   const h = createHarness(Date.UTC(2026, 11, 31, 12, 0, 0));
   h.properties.setProperty('NEWSDATA_CREDIT_LEDGER_INITIALIZED', 'true');
@@ -455,8 +480,10 @@ function run() {
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
   testNewsDataMissingInitializedLedgerFailsClosed();
+  testTavilyMissingInitializedMonthlyLedgerFailsClosed();
+  testTavilyMissingInitializedDailyCounterFailsClosed();
   testDryRunReservationsNeverPersistLedgerChanges();
-  process.stdout.write('Apps Script quota harness: 14 scenarios passed\n');
+  process.stdout.write('Apps Script quota harness: 16 scenarios passed\n');
 }
 
 run();
