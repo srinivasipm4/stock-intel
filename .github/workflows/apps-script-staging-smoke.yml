@@ -42,12 +42,22 @@ jobs:
             *) echo "Unexpected Apps Script URL format"; exit 1 ;;
           esac
 
+      - name: Set up Python for repository regression tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project test dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run full repository unit tests
+        run: python -m unittest discover -s tests -v
+
       - name: Verify staging spreadsheet access is read-only
         env:
           GOOGLE_SHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: |
-          pip install gspread google-auth
           python - <<'PY'
           import json, os, gspread
           credentials = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
