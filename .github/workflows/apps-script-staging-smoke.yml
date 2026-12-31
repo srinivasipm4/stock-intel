@@ -34,6 +34,9 @@ jobs:
           node --check < apps_script/staging/Code.gs
           node --check < apps_script/production/Code.gs
 
+      - name: Test Apps Script date, volume recovery and quota rollover
+        run: node tests/apps_script_runtime_regression.js
+
       - name: Verify staging endpoint is configured
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
@@ -79,6 +82,7 @@ jobs:
           assert not missing, f"Staging spreadsheet is missing required tabs: {missing}"
           print("PASS: staging service account can read the isolated spreadsheet and all required tabs")
           PY
+
 
       - name: Confirm invalid secret is rejected
         env:
