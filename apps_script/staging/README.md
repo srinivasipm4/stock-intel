@@ -28,4 +28,36 @@ The live staging smoke workflow checks:
 3. A valid secret can call the empty `news_batch` route without writing rows.
 4. An oversized batch is rejected before spreadsheet access.
 
-The live smoke checks are intentionally non-mutating. They do not prove successful insertion into News_History or consumption/reservation of provider credits. Those require a separately approved controlled staging data test.
+The live smoke checks are intentionally non-mutating. The two write-capable routes also support `dryRun: true`:
+
+- `news_batch` validates, deduplicates and calculates append/merge/reject counts against the real staging `News_History` rows, but skips every sheet write.
+- `provider_usage_reserve` evaluates the real staging quota ledger and returns the projected allow/deny decision, but skips every Script Properties write.
+
+Example request bodies (include the staging secret as usual):
+
+```json
+{
+  "type": "news_batch",
+  "dryRun": true,
+  "articles": [{
+    "headline": "Staging dry-run acceptance check",
+    "source": "Staging Test",
+    "articleUrl": "https://example.test/staging-dry-run",
+    "matchedStockCodes": "NSE:DRYRUN",
+    "matchedStockNames": "Dry Run Test",
+    "relevanceScore": 1
+  }]
+}
+```
+
+```json
+{
+  "type": "provider_usage_reserve",
+  "provider": "NewsData.io",
+  "purpose": "staging_dry_run",
+  "credits": 1,
+  "dryRun": true
+}
+```
+
+A dry-run response includes `dryRun: true`. The unit harnesses assert that the sheet rows and Script Properties remain byte-for-byte unchanged. Live dry-run acceptance requires this updated source to be copied into the separate staging Apps Script project and redeployed; no production deployment is involved.
