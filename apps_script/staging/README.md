@@ -40,7 +40,7 @@ All web routes are protected by ALERT_API_SECRET. The bulk news route supports d
 
 The model identifiers are fixed in stock-intel.py: Gemini 3.8 Flash, NVIDIA Nemotron 3.5 Super VL and Lightning free NIM endpoints, Groq GPT-OSS 20B, OpenRouter openrouter/free, and Cloudflare Workers AI Llama 3.1 8B Instruct Fast.
 
-OpenRouter is pinned to its free router, and NVIDIA uses free NIM endpoints rather than partner-hosted endpoints. Groq GPT-OSS 20B is free only while the Groq account remains on its Free tier; the Developer tier is token-priced. The code cannot inspect the account's billing tier, so keep Groq on Free and do not add/enable Developer billing. Provider rate-limit responses disable that provider for the remainder of the run; HTTP 429 is never retried.
+OpenRouter is pinned to its free router, and NVIDIA uses free NIM endpoints rather than partner-hosted endpoints. Groq GPT-OSS 20B is free only while the Groq account remains on its Free tier (published base limits: 10 requests/minute, 100 requests/day, 8,000 tokens/minute and 200,000 tokens/day); the Developer tier is token-priced and requires a payment method. The code cannot inspect the account's billing tier, so keep Groq on Free and do not add/enable Developer billing. Provider rate-limit responses disable that provider for the remainder of the run; HTTP 429 is never retried.
 
 ## Testing and deployment
 
