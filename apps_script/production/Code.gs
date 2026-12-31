@@ -402,14 +402,6 @@ function doPost(e) {
       });
     }
 
-    if (data.type === "weekly_decline_claim") {
-      return claimWeeklyDecline(data);
-    }
-
-    if (data.type === "weekly_decline_complete") {
-      return completeWeeklyDecline(data);
-    }
-
     if (data.type === "daily_batch_get") {
       return getDailyBatchProgress(data);
     }
@@ -444,7 +436,7 @@ function doPost(e) {
     if (
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !stock ||
-      !["WEEKLY_-20%"].includes(alertLevel) ||
+      !["-2%", "-5%", "-10%"].includes(alertLevel) ||
       !Number.isFinite(priceChange)
     ) {
       return jsonResponse({
@@ -514,91 +506,6 @@ function doPost(e) {
   }
 }
 
-
-/**
- * Atomically claims a fresh weekly -20% decline for one stock.
- * Script properties keep one compact state record per ticker. A pending
- * claim expires after 10 minutes so a crashed runner cannot block alerts.
- */
-function weeklyDeclineStateKey(stock) {
-  const normalized = String(stock || "").trim().toUpperCase();
-  if (!normalized || normalized.length > 80 || !/^[A-Z0-9:&._-]+$/.test(normalized)) {
-    throw new Error("Invalid stock code for weekly decline state.");
-  }
-  return "WEEKLY20_STATE_" + normalized.replace(/[^A-Z0-9]/g, "_");
-}
-
-function claimWeeklyDecline(data) {
-  const stock = String(data.stock || "").trim();
-  const weeklyChange = Number(data.weeklyChange);
-  if (!Number.isFinite(weeklyChange) || weeklyChange > 100 || weeklyChange < -100) {
-    return jsonResponse({success:false, error:"Invalid weekly percentage change."});
-  }
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    const props = PropertiesService.getScriptProperties();
-    const key = weeklyDeclineStateKey(stock);
-    const raw = props.getProperty(key);
-    let state = {};
-    if (raw) {
-      try { state = JSON.parse(raw) || {}; } catch (_) {
-        throw new Error("Corrupt weekly decline state for " + stock);
-      }
-    }
-    const now = Date.now();
-    if (weeklyChange > -20) {
-      props.setProperty(key, JSON.stringify({
-        status:"recovered", weeklyChange:weeklyChange, updatedAt:now
-      }));
-      return jsonResponse({success:true, claimed:false, reason:"recovered"});
-    }
-    if (state.status === "sent") {
-      return jsonResponse({success:true, claimed:false, reason:"already_sent"});
-    }
-    if (state.status === "pending" && now - Number(state.claimedAt || 0) < 600000) {
-      return jsonResponse({success:true, claimed:false, reason:"claim_in_progress"});
-    }
-    const token = Utilities.getUuid();
-    props.setProperty(key, JSON.stringify({
-      status:"pending", weeklyChange:weeklyChange, token:token, claimedAt:now
-    }));
-    return jsonResponse({success:true, claimed:true, token:token});
-  } finally {
-    if (lock.hasLock()) lock.releaseLock();
-  }
-}
-
-function completeWeeklyDecline(data) {
-  const stock = String(data.stock || "").trim();
-  const token = String(data.token || "").trim();
-  if (!token || token.length > 128) {
-    return jsonResponse({success:false, error:"Invalid weekly decline claim token."});
-  }
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    const props = PropertiesService.getScriptProperties();
-    const key = weeklyDeclineStateKey(stock);
-    const raw = props.getProperty(key);
-    const state = raw ? JSON.parse(raw) : null;
-    if (!state || state.status !== "pending" || state.token !== token) {
-      return jsonResponse({success:false, error:"Weekly decline claim is missing or expired."});
-    }
-    if (data.delivered === true) {
-      props.setProperty(key, JSON.stringify({
-        status:"sent", weeklyChange:Number(state.weeklyChange), sentAt:Date.now()
-      }));
-    } else {
-      props.setProperty(key, JSON.stringify({
-        status:"recovered", weeklyChange:0, updatedAt:Date.now()
-      }));
-    }
-    return jsonResponse({success:true, delivered:data.delivered === true});
-  } finally {
-    if (lock.hasLock()) lock.releaseLock();
-  }
-}
 
 
 function getLatestDailyBatchProgress(data) {
