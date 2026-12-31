@@ -979,7 +979,9 @@ function reserveProviderCredit(data) {
         });
       }
 
-      const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
+      // Monthly and daily quota windows use the India-market calendar (IST).
+      // This keeps the month aggregate aligned with IST daily burst keys.
+      const monthKey = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM");
       const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
       const monthlyInitializedKey = "TAVILY_MONTHLY_LEDGER_INITIALIZED_" + monthKey;
       const hardMonthlyLimit = 950;

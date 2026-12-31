@@ -180,13 +180,14 @@ function testWatchlistCanUseTheSharedReserve() {
   );
 }
 
-function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
-  const h = createHarness(Date.UTC(2026, 11, 31, 23, 59, 0));
+function testTavilyMonthlyLedgerRollsOverAtIstMonthBoundary() {
+  // 23:59 IST on Dec 31, then 00:01 IST on Jan 1.
+  const h = createHarness(Date.UTC(2026, 11, 31, 18, 29, 0));
   const december = h.reserve(TAVILY_MAIN);
   assert.strictEqual(december.allowed, true);
   assert.strictEqual(december.used, 2);
 
-  h.setNow(Date.UTC(2027, 0, 1, 0, 1, 0));
+  h.setNow(Date.UTC(2026, 11, 31, 18, 31, 0));
   const january = h.reserve(TAVILY_MAIN);
   assert.strictEqual(january.allowed, true);
   assert.strictEqual(january.used, 2);
@@ -523,7 +524,7 @@ function testDryRunReservationsNeverPersistLedgerChanges() {
 function run() {
   testMonthlyTavilyAllocationsAndHardCap();
   testWatchlistCanUseTheSharedReserve();
-  testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary();
+  testTavilyMonthlyLedgerRollsOverAtIstMonthBoundary();
   testTavilyDailyBurstCaps();
   testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration();
   testLegacyTavilyCountersMigrateWithoutResettingUsage();

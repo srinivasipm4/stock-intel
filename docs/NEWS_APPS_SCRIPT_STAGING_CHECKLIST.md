@@ -29,7 +29,7 @@ Both routes must remain behind the existing `ALERT_API_SECRET` check. Existing d
 ## Quota contract
 
 - Tavily Advanced Search: 2 credits per search.
-- Tavily total monthly hard cap: 950 credits, with 300 MainWatchlist, 500 Watchlist and 150 shared-reserve allocation.
+- Tavily total monthly hard cap: 950 credits per IST calendar month, with 300 MainWatchlist, 500 Watchlist and 150 shared-reserve allocation. The monthly aggregate and daily burst counters both use Asia/Kolkata.
 - Tavily daily burst ceilings: 30 MainWatchlist credits and 50 Watchlist credits.
 - Dated daily counters from previous UTC months are pruned only after their monthly aggregate has been safely persisted; current-month daily counters remain. Dry-runs never migrate or prune quota properties.
 - NewsData.io: 200 requests in any rolling 24-hour window.
