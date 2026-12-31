@@ -16,8 +16,23 @@ jobs:
           python-version: "3.11"
       - name: Install test dependencies
         run: pip install -r requirements.txt
-      - name: Compile stock monitor and HDFC Bank XBRL reconciler
-        run: python -m py_compile stock-intel.py hdfcbank_banking_reconciliation.py tests/test_hdfcbank_banking_reconciliation.py
+      - name: Compile every Python source file
+        run: python -m compileall -q .
+      - name: Syntax-check production and staging Apps Script plus regression harnesses
+        run: |
+          node --check < apps_script/production/Code.gs
+          node --check < apps_script/staging/Code.gs
+          node --check apps_script/NewsBatchUsagePatch.gs
+          node --check tests/news_batch_quota_harness.js
+          node --check tests/apps_script_staging_integration_harness.js
+          node --check tests/apps_script_volume_recovery_harness.js
+          node --check tests/apps_script_production_patch_parity_harness.js
+      - name: Run Apps Script quota, archive, volume and parity harnesses
+        run: |
+          node tests/news_batch_quota_harness.js
+          node tests/apps_script_staging_integration_harness.js
+          node tests/apps_script_volume_recovery_harness.js
+          node tests/apps_script_production_patch_parity_harness.js
       - name: Run HDFC bank-specific XBRL reconciliation tests
         run: python -m unittest discover -s tests -p "test_hdfcbank_banking_reconciliation.py" -v
       - name: Run full repository unit tests
