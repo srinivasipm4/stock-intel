@@ -71,12 +71,12 @@ MARKET_HOURS_NODE = next(
     if isinstance(node, ast.FunctionDef) and node.name == "is_market_hours"
 )
 HELPERS.append(MARKET_HOURS_NODE)
-WEEKLY_DECLINE_THRESHOLD_NODE = next(
+THRESHOLDS_NODE = next(
     node for node in TREE.body
     if isinstance(node, ast.Assign)
-    and any(isinstance(target, ast.Name) and target.id == "WEEKLY_DECLINE_THRESHOLD" for target in node.targets)
+    and any(isinstance(target, ast.Name) and target.id == "THRESHOLDS" for target in node.targets)
 )
-HELPERS.append(WEEKLY_DECLINE_THRESHOLD_NODE)
+HELPERS.append(THRESHOLDS_NODE)
 import logging
 import requests
 NAMESPACE = {
@@ -784,8 +784,11 @@ class AlertSafetyRegressionTests(unittest.TestCase):
         self.assertTrue(check(datetime.fromisoformat("2026-12-22T09:14:00+05:30")) )
         self.assertFalse(check(datetime.fromisoformat("2026-12-26T10:00:00+05:30")))
 
-    def test_only_weekly_twenty_percent_decline_is_the_telegram_threshold(self):
-        self.assertEqual(NAMESPACE["WEEKLY_DECLINE_THRESHOLD"], -20.0)
+    def test_negative_price_thresholds_remain_separate(self):
+        self.assertEqual(
+            NAMESPACE["THRESHOLDS"],
+            [(-2.0, "-2%"), (-5.0, "-5%"), (-10.0, "-10%")]
+        )
 
     
 class VolumeCalculationTests(unittest.TestCase):
