@@ -202,6 +202,7 @@ function testLegacyAlertFallbackStillRejectsMalformedRequests() {
 
 function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   const existing = [
+    Array(14).fill(''), // Existing News_History header row.
     ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
       'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', '', '', '', '2026-12-30T10:00:00+05:30']
   ];
@@ -247,14 +248,14 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(result.appended, 1);
   assert.strictEqual(result.merged, 2);
   assert.strictEqual(result.rejected, 1);
-  assert.strictEqual(sheet.rows.length, 2);
-  assert.strictEqual(sheet.rows[0][4], 'https://example.test/existing');
-  assert.strictEqual(sheet.rows[0][5], 'NSE:AAA, NSE:BBB');
-  assert.strictEqual(sheet.rows[0][6], 'AAA Limited, BBB Limited');
-  assert.strictEqual(sheet.rows[1][4], 'https://example.test/new');
+  assert.strictEqual(sheet.rows.length, 3);
+  assert.strictEqual(sheet.rows[1][4], 'https://example.test/existing');
   assert.strictEqual(sheet.rows[1][5], 'NSE:AAA, NSE:BBB');
   assert.strictEqual(sheet.rows[1][6], 'AAA Limited, BBB Limited');
-  assert.strictEqual(sheet.rows[1].length, 14);
+  assert.strictEqual(sheet.rows[2][4], 'https://example.test/new');
+  assert.strictEqual(sheet.rows[2][5], 'NSE:AAA, NSE:BBB');
+  assert.strictEqual(sheet.rows[2][6], 'AAA Limited, BBB Limited');
+  assert.strictEqual(sheet.rows[2].length, 14);
 }
 
 function testBulkArchiveRejectsMoreThanOneHundredArticles() {
