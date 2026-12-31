@@ -119,6 +119,7 @@ class AppsScriptRouteContractTests(unittest.TestCase):
         self.assertNotIn("getActiveSpreadsheet", apps_script)
         self.assertIn('Utilities.formatDate(value, "Asia/Kolkata", "yyyy-MM-dd")', apps_script)
         self.assertIn("VOLUME_FAILED_TICKERS", apps_script)
+        self.assertIn('SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8")', SOURCE)
 
 if __name__ == "__main__":
     unittest.main()
