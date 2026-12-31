@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - fix/apps-script-production-code-review-20261231
+      - test/apps-script-runtime-regression-20261231
     paths:
       - "apps_script/staging/Code.gs"
       - "apps_script/production/Code.gs"
