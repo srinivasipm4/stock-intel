@@ -395,7 +395,7 @@ function run() {
   testAdvancedSearchDoesNotExceedDailyCreditCap();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
-  process.stdout.write('Apps Script quota harness: 12 scenarios passed\\n');
+  process.stdout.write('Apps Script quota harness: 12 scenarios passed\n');
 }
 
 run();
