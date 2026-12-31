@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feature/integrated-apps-script-staging-code
+      - fix/apps-script-production-code-review-20261231
     paths:
       - "apps_script/staging/Code.gs"
+      - "apps_script/production/Code.gs"
       - ".github/workflows/apps-script-staging-smoke.yml"
 
 permissions:
@@ -19,6 +20,11 @@ jobs:
     environment: staging
     timeout-minutes: 5
     steps:
+      - name: Check Apps Script syntax for staging and production candidate
+        run: |
+          node --check < apps_script/staging/Code.gs
+          node --check < apps_script/production/Code.gs
+
       - name: Verify staging endpoint is configured
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
