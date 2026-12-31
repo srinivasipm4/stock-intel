@@ -33,7 +33,7 @@ All routes remain behind ALERT_API_SECRET in doPost(e).
 - Advanced Search reserves 2 credits per search.
 - Daily burst limits: 30 MainWatchlist credits and 50 Watchlist credits.
 - Monthly aggregate and daily counters are maintained in Script Properties using Asia/Kolkata calendar keys.
-- Tavily documents a calendar-month reset but does not publish the reset timezone. To avoid resetting the internal ledger early, reservations are held until 06:00 IST on day one (30 minutes after UTC month rollover). This does not affect Indian market hours or the 17:00 IST MainWatchlist batch.
+- Tavily documents a calendar-month reset but does not publish the reset timezone. To avoid resetting the internal ledger early, reservations are held until 06:00 IST on day one (30 minutes after UTC month rollover). This does not affect Indian market hours or the 17:00 IST MainWatchlist batch. Because Tavily does not publish the timezone, verify the account dashboard's reset boundary; extend the grace if the provider confirms a later reset timezone.
 - Missing/corrupt initialized ledger state fails closed. Existing legacy daily counters are migrated only when safe; old counters are pruned only after the aggregate is persisted.
 - Dry-run reservations do not mutate quota properties.
 
