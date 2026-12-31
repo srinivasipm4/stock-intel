@@ -22,7 +22,7 @@ jobs:
         run: |
           node --check < apps_script/production/Code.gs
           node --check < apps_script/staging/Code.gs
-          node --check apps_script/NewsBatchUsagePatch.gs
+          node --check < apps_script/NewsBatchUsagePatch.gs
           node --check tests/news_batch_quota_harness.js
           node --check tests/apps_script_staging_integration_harness.js
           node --check tests/apps_script_volume_recovery_harness.js
