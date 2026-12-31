@@ -189,6 +189,15 @@ function testTavilyMonthlyLedgerRollsOverAtIstMonthBoundary() {
   assert.strictEqual(december.used, 2);
 
   h.setNow(Date.UTC(2026, 11, 31, 18, 31, 0));
+  const resetGrace = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(resetGrace.allowed, false);
+  assert.strictEqual(resetGrace.resetGrace, true);
+  assert.strictEqual(resetGrace.resetAfter, '06:00 IST');
+  assert.strictEqual(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202701'), null);
+  assert.strictEqual(h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20270101'), null);
+
+  // Allow reservations only after the 06:00 IST grace window.
+  h.setNow(Date.UTC(2027, 0, 1, 0, 31, 0));
   const january = h.reserve(TAVILY_MAIN);
   assert.strictEqual(january.allowed, true);
   assert.strictEqual(january.used, 2);
