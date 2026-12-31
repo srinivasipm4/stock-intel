@@ -3580,7 +3580,7 @@ def record_news_articles_batch(articles, chunk_size=100):
     before this MainWatchlist bulk writer is enabled.
     """
     if not articles:
-        return {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+        return {"success": True, "submitted": 0, "appended": 0, "merged": 0, "rejected": 0}
 
     batch_size = max(1, min(int(chunk_size), 100))
     total = {"success": True, "submitted": 0, "appended": 0, "merged": 0, "rejected": 0}
