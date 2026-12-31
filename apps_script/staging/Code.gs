@@ -829,6 +829,7 @@ function saveDailyBatchProgress(data) {
 // --- Additive NewsData.io / Tavily endpoints from the reviewed patch ---
 
 function reserveProviderCredit(data) {
+  const dryRun = data.dryRun === true;
   const provider = String(data.provider || "").trim().toUpperCase();
   if (provider !== "TAVILY" && provider !== "NEWSDATA.IO") {
     return jsonResponse({
@@ -983,6 +984,7 @@ function reserveProviderCredit(data) {
         return jsonResponse({
           success: true,
           allowed: false,
+          dryRun: dryRun,
           provider: "Tavily",
           purpose: purpose,
           used: monthlyUsed,
@@ -1059,12 +1061,13 @@ function reserveProviderCredit(data) {
           ? "RESERVE"
           : "BASE+RESERVE";
 
-      properties.setProperty(usageKey, JSON.stringify(ledger));
-      properties.setProperty(dailyKey, String(nextDailyUsed));
+      if (!dryRun) properties.setProperty(usageKey, JSON.stringify(ledger));
+      if (!dryRun) properties.setProperty(dailyKey, String(nextDailyUsed));
 
       return jsonResponse({
         success: true,
         allowed: true,
+        dryRun: dryRun,
         provider: "Tavily",
         purpose: purpose,
         requestedCredits: requestedCredits,
@@ -1143,13 +1146,14 @@ function reserveProviderCredit(data) {
 
     const used = timestamps.length;
     if (used >= NEWS_DATA_LIMIT) {
-      properties.setProperty(propertyKey, JSON.stringify(timestamps));
+      if (!dryRun) properties.setProperty(propertyKey, JSON.stringify(timestamps));
       if (needsInitialization) {
-        properties.setProperty(initializedKey, "true");
+        if (!dryRun) properties.setProperty(initializedKey, "true");
       }
       return jsonResponse({
         success: true,
         allowed: false,
+        dryRun: dryRun,
         provider: "NewsData.io",
         purpose: String(data.purpose || ""),
         used: used,
@@ -1167,6 +1171,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: true,
       allowed: true,
+      dryRun: dryRun,
       provider: "NewsData.io",
       purpose: String(data.purpose || ""),
       used: timestamps.length,
@@ -1196,6 +1201,7 @@ function reserveProviderCredit(data) {
  * the current News_History layout (A:N).
  */
 function saveNewsArticlesBatch(data) {
+  const dryRun = data.dryRun === true;
   const articles = Array.isArray(data.articles) ? data.articles : [];
 
   if (articles.length > 100) {
@@ -1210,7 +1216,8 @@ function saveNewsArticlesBatch(data) {
       success: true,
       appended: 0,
       merged: 0,
-      rejected: 0
+      rejected: 0,
+      dryRun: dryRun
     });
   }
 
@@ -1332,7 +1339,7 @@ function saveNewsArticlesBatch(data) {
     });
 
     // Update all pre-existing stock-match cells in one bounded setValues call.
-    if (changedExistingOffsets.size > 0) {
+    if (!dryRun && changedExistingOffsets.size > 0) {
       const offsets = Array.from(changedExistingOffsets).sort((a, b) => a - b);
       const first = offsets[0];
       const last = offsets[offsets.length - 1];
@@ -1341,7 +1348,7 @@ function saveNewsArticlesBatch(data) {
     }
 
     // Append all genuinely new rows in one bulk write.
-    if (newRows.length > 0) {
+    if (!dryRun && newRows.length > 0) {
       const startRow = sheet.getLastRow() + 1;
       sheet.getRange(startRow, 1, newRows.length, 14).setValues(newRows);
     }
@@ -1350,7 +1357,8 @@ function saveNewsArticlesBatch(data) {
       success: true,
       appended: newRows.length,
       merged: merged,
-      rejected: rejected
+      rejected: rejected,
+      dryRun: dryRun
     });
   } catch (error) {
     return jsonResponse({
