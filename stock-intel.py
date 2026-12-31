@@ -405,14 +405,12 @@ def load_stock_intelligence_lookup(spreadsheet):
 
     lookup = {}
     for row_number, record in enumerate(records, start=2):
-        code = (
-            record.get("CODE")
-            or record.get("Stock Code")
-            or record.get("Stock_Code")
-            or record.get("Symbol")
-            or record.get("Ticker")
-            or record.get("NSE Symbol")
-            or record.get("BSE Symbol")
+        code = _get_market_field(
+            record,
+            (
+                "CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker",
+                "Stock Ticker", "NSE Symbol", "BSE Symbol", "NSE Code", "BSE Code"
+            ),
         )
         key = _normalise_stock_code(code)
         if not key:
