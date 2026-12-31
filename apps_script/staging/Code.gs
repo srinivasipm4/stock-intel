@@ -550,17 +550,29 @@ function getLatestDailyBatchProgress(data) {
       status: String(row[5] || ""),
       analysis: String(row[6] || ""),
       telegramSentAt: String(row[7] || ""),
-      updatedAt: row[8] instanceof Date ? row[8].toISOString() : String(row[8] || ""),
+      updatedAt: row[8] instanceof Date
+        ? (Number.isFinite(row[8].getTime()) ? row[8].toISOString() : "")
+        : String(row[8] || ""),
       error: String(row[9] || ""),
       newsFingerprint: String(row[10] || "")
     };
 
     const existing = latestByStock[stockCode];
+    const recordUpdatedAt = Date.parse(record.updatedAt || "");
+    const recordRunDate = Date.parse(record.runDate || "");
+    const recordSortTime = Number.isFinite(recordUpdatedAt)
+      ? recordUpdatedAt
+      : recordRunDate;
+    const existingUpdatedAt = existing ? Date.parse(existing.updatedAt || "") : NaN;
+    const existingRunDate = existing ? Date.parse(existing.runDate || "") : NaN;
+    const existingSortTime = Number.isFinite(existingUpdatedAt)
+      ? existingUpdatedAt
+      : existingRunDate;
 
     if (
       !existing ||
-      new Date(record.updatedAt || record.runDate) >
-      new Date(existing.updatedAt || existing.runDate)
+      (Number.isFinite(recordSortTime) &&
+        (!Number.isFinite(existingSortTime) || recordSortTime > existingSortTime))
     ) {
       latestByStock[stockCode] = record;
     }
