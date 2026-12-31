@@ -42,6 +42,7 @@ function collectVolumeHistory() {
       Logger.log("No stocks found.");
       properties.deleteProperty("VOLUME_CURSOR");
       properties.deleteProperty("VOLUME_RETRY_TICKERS");
+      properties.deleteProperty("VOLUME_FAILED_TICKERS");
       deleteVolumeContinuationTriggers();
       return;
     }
@@ -189,7 +190,7 @@ function collectVolumeHistory() {
           queryReady = values.length > 1 && values.slice(1).some(row => {
             const rawVolume = row[1];
             return normalizeDate(row[0]) !== "" && rawVolume !== ""
-              rawVolume !== null && rawVolume !== undefined &&
+              && rawVolume !== null && rawVolume !== undefined &&
               Number.isFinite(Number(rawVolume));
           });
           if (queryReady) break;
