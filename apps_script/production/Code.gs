@@ -63,6 +63,7 @@ function collectVolumeHistory() {
       Logger.log("No valid tickers found in MainWatchlist.");
       properties.deleteProperty("VOLUME_CURSOR");
       properties.deleteProperty("VOLUME_RETRY_TICKERS");
+      properties.deleteProperty("VOLUME_FAILED_TICKERS");
       deleteVolumeContinuationTriggers();
       return;
     }
