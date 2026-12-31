@@ -441,6 +441,38 @@ function testFormulaLikeTextIsStoredAsLiteralTextAcrossRoutes() {
   assert.strictEqual(newsSheet.rows[1][10], "'=IMPORTXML");
 }
 
+
+function testLatestDailyBatchIgnoresInvalidUpdatedAtDates() {
+  const rows = [
+    Array(11).fill('Header'),
+    ['2026-12-30', 'NSE:AAA', 'AAA Limited', -21, 'PRIORITY', 'ERROR',
+      'Old analysis', '', new Date('invalid'), 'old error', 'old-fingerprint'],
+    ['2026-12-30', 'NSE:AAA', 'AAA Limited', -21, 'PRIORITY', 'DONE',
+      'Latest analysis', '', new Date('2026-12-30T12:00:00Z'), '', 'latest-fingerprint']
+  ];
+  const dailySheet = {
+    getLastRow() { return rows.length; },
+    getRange(startRow, startColumn, numRows, numColumns) {
+      return {
+        getValues() {
+          return rows.slice(startRow - 1, startRow - 1 + numRows)
+            .map(row => row.slice(startColumn - 1, startColumn - 1 + numColumns));
+        }
+      };
+    }
+  };
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'Daily_Batch_Log' ? dailySheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const result = context.getLatestDailyBatchProgress({});
+  const parsed = JSON.parse(result.getContent());
+  assert.strictEqual(parsed.success, true);
+  assert.strictEqual(parsed.records.length, 1);
+  assert.strictEqual(parsed.records[0].status, 'DONE');
+  assert.strictEqual(parsed.records[0].analysis, 'Latest analysis');
+}
+
 function run() {
   testStagingConfigDoesNotPointAtProduction();
   testNewRoutesRemainBehindExistingSharedSecretCheck();
@@ -453,7 +485,8 @@ function run() {
   testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow();
   testBulkArchiveDryRunCalculatesWithoutWriting();
   testFormulaLikeTextIsStoredAsLiteralTextAcrossRoutes();
-  process.stdout.write('Apps Script integrated staging harness: 11 scenarios passed\n');
+  testLatestDailyBatchIgnoresInvalidUpdatedAtDates();
+  process.stdout.write('Apps Script integrated staging harness: 12 scenarios passed\n');
 }
 
 run();
