@@ -237,6 +237,8 @@ def fetch_latest_business_news(
     32-second intervals, below the published 30-credit/15-minute Free limit.
     The Apps Script reservation callback enforces both the account-wide
     rolling 24-hour budget and rolling 15-minute rate cap before each call.
+    Reservations are intentionally not refunded for no-result/error attempts,
+    keeping the internal ledger conservative rather than risking a quota overrun.
     Checkpoints allow a same-day rerun to resume from the last saved nextPage.
     """
     key = str(api_key or "").strip()
