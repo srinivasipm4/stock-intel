@@ -19,6 +19,11 @@ jobs:
     environment: staging
     timeout-minutes: 5
     steps:
+      - name: Check Apps Script source syntax
+        run: |
+          node --check < apps_script/staging/Code.gs
+          node --check < apps_script/production/Code.gs
+
       - name: Verify staging endpoint is configured
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
