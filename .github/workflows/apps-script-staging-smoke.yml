@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: apps-script-staging-smoke-${{ github.ref }}
+  group: apps-script-staging-smoke
   cancel-in-progress: false
 
 jobs:
