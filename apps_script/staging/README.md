@@ -26,6 +26,7 @@ All web routes are protected by ALERT_API_SECRET. The bulk news route supports d
 - Tavily: 950 monthly credits maximum (300 MainWatchlist, 500 Watchlist, 150 shared reserve), 2 credits per Advanced Search, with daily burst limits of 30 and 50 credits.
 - NewsData.io: 200 rolling-24-hour credits and 30 rolling-15-minute credits. Python request starts are paced 32 seconds apart. HTTP 429 is not retried.
 - Corrupt or unexpectedly missing initialized ledgers fail closed.
+- Internal reservations conservatively count every attempted request, including no-result/error responses that NewsData may not bill; this favors quota safety over maximum credit utilization.
 
 ## Safety and data handling
 
