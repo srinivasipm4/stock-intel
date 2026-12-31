@@ -4,6 +4,7 @@ const CONFIG = {
   WATCHLIST_TAB: "Watchlist",
   HISTORY_TAB: "Volume_History",
   TEMP_TAB: "_VolumeFetch",
+  SPREADSHEET_TIMEZONE: "Asia/Kolkata",
   BATCH_SIZE: 25,
   RETRY_BATCH_SIZE: 5,
   MAX_VOLUME_RETRY_ATTEMPTS: 3,
@@ -250,7 +251,8 @@ function normalizeDate(value) {
   let dateText;
 
   if (value instanceof Date) {
-    dateText = value.toISOString();
+    const timezone = CONFIG.SPREADSHEET_TIMEZONE || "Asia/Kolkata";
+    dateText = Utilities.formatDate(value, timezone, "yyyy-MM-dd");
   } else if (typeof value === "object") {
     dateText = JSON.stringify(value);
   } else {
@@ -484,7 +486,7 @@ function getLatestDailyBatchProgress(data) {
     if (!stockCode) return;
 
     const record = {
-      runDate: String(row[0] || ""),
+      runDate: normalizeDate(row[0]),
       stockCode: stockCode,
       stockName: String(row[2] || ""),
       weeklyChange: row[3],

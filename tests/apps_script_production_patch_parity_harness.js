@@ -35,14 +35,15 @@ function extract(source, name) {
   throw new Error('Unclosed function: ' + name);
 }
 
-for (const name of ['collectVolumeHistory', 'getLatestDailyBatchProgress']) {
+for (const name of ['normalizeDate', 'collectVolumeHistory', 'getLatestDailyBatchProgress']) {
   assert.strictEqual(extract(patch, name), extract(staging, name),
     name + ' must remain identical to the reviewed staging implementation');
 }
+assert(patch.includes('SPREADSHEET_TIMEZONE: "Asia/Kolkata"'));
 assert(patch.includes('RETRY_BATCH_SIZE: 5'));
 assert(patch.includes('MAX_VOLUME_RETRY_ATTEMPTS: 3'));
 assert(!patch.includes('10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY'),
   'Production patch must not contain the staging spreadsheet ID');
 assert(!/SPREADSHEET_ID:\s*["'][^"']+["']/.test(patch),
   'Production patch must retain the private spreadsheet ID supplied by the user rather than hardcoding one');
-process.stdout.write('Production patch parity harness: 2 functions and 2 safety checks passed\n');
+process.stdout.write('Production patch parity harness: 3 functions and 3 safety checks passed\n');

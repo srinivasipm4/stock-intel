@@ -72,7 +72,7 @@ function createProject(options) {
           const n = formulaCalls[currentTicker] || 1;
           const status = options.response ? options.response(currentTicker, n) : 'success';
           if (status === 'failure') return [['Date', 'Volume'], ['#N/A', '#N/A']];
-          return [['Date', 'Volume'], [new Date('2026-12-30T00:00:00.000Z'), 100]];
+          return [['Date', 'Volume'], [new Date('2026-12-29T18:30:00.000Z'), 100]];
         }
       };
     }
@@ -136,7 +136,14 @@ function createProject(options) {
         };
       }
     },
-    Utilities: { sleep() {}, formatDate(date) { return date.toISOString().slice(0, 10); } },
+    Utilities: {
+      sleep() {},
+      formatDate(date, timezone, format) {
+        assert.strictEqual(timezone, 'Asia/Kolkata');
+        assert.strictEqual(format, 'yyyy-MM-dd');
+        return new Date(date.getTime() + 330 * 60000).toISOString().slice(0, 10);
+      }
+    },
     Logger: { log(message) { logs.push(String(message)); } },
     ContentService: {
       MimeType: { JSON: 'application/json' },
@@ -158,6 +165,8 @@ function testFailedTickerIsRetriedAfterInitialScan() {
   });
   p.context.collectVolumeHistory();
   assert.strictEqual(p.rows.length, 2);
+  assert.strictEqual(p.rows[1][0], '2026-12-30',
+    'IST midnight must retain the spreadsheet calendar date, not the prior UTC date');
   assert.strictEqual(p.properties.get('VOLUME_CURSOR'), '2');
   assert.deepStrictEqual(JSON.parse(p.properties.get('VOLUME_RETRY_TICKERS')),
     [{ ticker: 'NSE:BBB', attempts: 1 }]);
@@ -210,7 +219,7 @@ function testStandaloneLatestBatchReadUsesConfiguredSpreadsheet() {
     tickers: [],
     dailyRows: [
       Array(11).fill('Header'),
-      ['2026-12-31', 'NSE:AAA', 'AAA Limited', -21, 'PRIORITY', 'DONE',
+      [new Date('2026-12-29T18:30:00.000Z'), 'NSE:AAA', 'AAA Limited', -21, 'PRIORITY', 'DONE',
         'Analysis', '', '2026-12-31T12:00:00Z', '', 'fingerprint']
     ]
   });
@@ -219,6 +228,24 @@ function testStandaloneLatestBatchReadUsesConfiguredSpreadsheet() {
   assert.strictEqual(result.success, true);
   assert.strictEqual(result.records.length, 1);
   assert.strictEqual(result.records[0].stockCode, 'NSE:AAA');
+  assert.strictEqual(result.records[0].runDate, '2026-12-30',
+    'latest progress must return the spreadsheet-local calendar date');
+}
+
+function testDailyBatchGetMatchesISTDateValues() {
+  const project = createProject({
+    tickers: [],
+    dailyRows: [
+      Array(11).fill('Header'),
+      [new Date('2026-12-29T18:30:00.000Z'), 'NSE:AAA', 'AAA Limited', -21, 'PRIORITY', 'DONE',
+        'Analysis', '', '2026-12-31T12:00:00Z', '', 'fingerprint']
+    ]
+  });
+  const raw = project.context.getDailyBatchProgress({ runDate: '2026-12-30' });
+  const result = JSON.parse(raw.getContent());
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.records.length, 1);
+  assert.strictEqual(result.records[0].runDate, '2026-12-30');
 }
 
 function run() {
@@ -226,6 +253,7 @@ function run() {
   testPermanentTickerFailureHasBoundedRetries();
   testMalformedRetryQueueFailsClosed();
   testStandaloneLatestBatchReadUsesConfiguredSpreadsheet();
-  process.stdout.write('Apps Script volume recovery harness: 5 scenarios passed\n');
+  testDailyBatchGetMatchesISTDateValues();
+  process.stdout.write('Apps Script volume recovery harness: 6 scenarios passed\n');
 }
 run();

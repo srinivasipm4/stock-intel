@@ -1,23 +1,53 @@
 /*
  * Production Code.gs corrective patch (not deployed).
  *
- * This patch applies ONLY the two correctness fixes identified in the
- * supplied production Code.gs snapshot. It deliberately contains no
- * spreadsheet ID and does not modify CONFIG, authentication, doPost routes,
- * or the existing first two CONFIG lines.
+ * This patch applies only the reviewed date, volume-retry and standalone
+ * spreadsheet-access corrections to the supplied production Code.gs.
+ * It deliberately contains no spreadsheet ID and does not replace the
+ * production CONFIG, authentication, doPost routes, or the first two
+ * existing CONFIG lines.
  *
- * Before applying to production CONFIG, add these two properties beside
- * BATCH_SIZE:
+ * Before applying, add these properties to the existing CONFIG object:
  *
+ *   SPREADSHEET_TIMEZONE: "Asia/Kolkata",
  *   RETRY_BATCH_SIZE: 5,
  *   MAX_VOLUME_RETRY_ATTEMPTS: 3,
  *
- * Then replace the existing collectVolumeHistory() and
- * getLatestDailyBatchProgress(data) functions with the functions below.
- * Keep the production SPREADSHEET_ID and all existing tabs unchanged.
+ * SPREADSHEET_TIMEZONE must match the production spreadsheet's timezone.
+ * Asia/Kolkata is the expected timezone for this Indian-market workbook.
  *
- * Do not deploy this patch until separate approval is given.
+ * Replace normalizeDate(), collectVolumeHistory(), and
+ * getLatestDailyBatchProgress(data) with the functions below.
+ * Keep the existing production SPREADSHEET_ID, tabs, routes and alert
+ * thresholds unchanged. Do not deploy until separate approval is given.
  */
+
+function normalizeDate(value) {
+  if (value === null || value === undefined || value === "") {
+    return "";
+  }
+
+  let dateText;
+
+  if (value instanceof Date) {
+    const timezone = CONFIG.SPREADSHEET_TIMEZONE || "Asia/Kolkata";
+    dateText = Utilities.formatDate(value, timezone, "yyyy-MM-dd");
+  } else if (typeof value === "object") {
+    dateText = JSON.stringify(value);
+  } else {
+    dateText = String(value);
+  }
+
+  const match = dateText.match(/(\d{4}-\d{2}-\d{2})/);
+
+  return match ? match[1] : "";
+}
+
+
+'alert thresholds will be:'
+'- Volume up 100% or more versus the previous trading day.'
+'- Volume at least 3 times the 20-day average.'
+'- Price movement of 2% or more.'
 
 function collectVolumeHistory() {
   const lock = LockService.getScriptLock();
@@ -70,7 +100,7 @@ function collectVolumeHistory() {
       cursor = 0;
     }
 
-    const retryOnlyMode = storedCursor !== null && cursor === tickers.length;
+    let retryOnlyMode = storedCursor !== null && cursor === tickers.length;
     const storedRetries = properties.getProperty("VOLUME_RETRY_TICKERS");
     let retryEntries = [];
     if (storedRetries !== null) {
@@ -101,6 +131,13 @@ function collectVolumeHistory() {
           retryEntries.push({ ticker: ticker, attempts: attempts });
         }
       });
+    }
+
+    if (retryOnlyMode && retryEntries.length === 0) {
+      // A stale end-of-list cursor without a retry queue must not skip the next full scan.
+      cursor = 0;
+      retryOnlyMode = false;
+      Logger.log("No volume retries remain at the saved end-of-list cursor; restarting the rotation.");
     }
 
     const existingRows = history.getLastRow() > 1
@@ -272,7 +309,7 @@ function getLatestDailyBatchProgress(data) {
     if (!stockCode) return;
 
     const record = {
-      runDate: String(row[0] || ""),
+      runDate: normalizeDate(row[0]),
       stockCode: stockCode,
       stockName: String(row[2] || ""),
       weeklyChange: row[3],
