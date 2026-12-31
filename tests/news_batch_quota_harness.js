@@ -404,7 +404,7 @@ function testDryRunReservationsNeverPersistLedgerChanges() {
   assert.strictEqual(newsResult.success, true);
   assert.strictEqual(newsResult.allowed, true);
   assert.strictEqual(newsResult.dryRun, true);
-  assert.strictEqual(newsResult.used, 1);
+  assert.strictEqual(newsResult.used, 2); // Includes the still-live seeded smoke-test credit.
   assert.strictEqual(JSON.stringify(news.properties.getProperties()), beforeNews);
 
   const denied = createHarness(dayOfDecember(1));
