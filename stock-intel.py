@@ -42,6 +42,56 @@ DAILY_BATCH_RUN = (
     os.getenv("DAILY_BATCH_RUN", "false").lower() == "true"
 )
 
+# MainWatchlist stock-specific AI analysis and resulting Telegram alerts must
+# not begin before the Indian market session has fully closed.
+MAINWATCHLIST_AI_START_HOUR = 17
+MAINWATCHLIST_AI_START_MINUTE = 0
+
+
+def seconds_until_mainwatchlist_ai_start(now=None):
+    """Return seconds until 17:00 IST, treating naive datetimes as IST."""
+    current = now if now is not None else datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    else:
+        current = current.astimezone(IST)
+
+    start = current.replace(
+        hour=MAINWATCHLIST_AI_START_HOUR,
+        minute=MAINWATCHLIST_AI_START_MINUTE,
+        second=0,
+        microsecond=0,
+    )
+    return max(0.0, (start - current).total_seconds())
+
+
+def wait_until_mainwatchlist_ai_start(now_provider=None, sleep_fn=None):
+    """Wait until 17:00 IST, rechecking the clock after each sleep."""
+    if now_provider is None:
+        now_provider = lambda: datetime.now(IST)
+    if sleep_fn is None:
+        sleep_fn = time.sleep
+
+    total_wait_seconds = 0.0
+    while True:
+        remaining = seconds_until_mainwatchlist_ai_start(now_provider())
+        if remaining <= 0:
+            break
+
+        logging.info(
+            "MainWatchlist AI processing is held until 17:00 IST; "
+            "waiting %.1f more minutes.",
+            remaining / 60.0,
+        )
+        sleep_fn(remaining)
+        total_wait_seconds += remaining
+
+    logging.info(
+        "MainWatchlist 17:00 IST processing gate satisfied (waited %.1f seconds).",
+        total_wait_seconds,
+    )
+    return total_wait_seconds
+
 THRESHOLDS = [
     (-2.0, "-2%"),
     (-5.0, "-5%"),
@@ -4608,6 +4658,11 @@ def run_daily_mainwatchlist_batch():
         get_main_watchlist_stocks(spreadsheet)
     )
     daily_news = collect_daily_batch_news(all_stocks)
+
+    # Hold all MainWatchlist stock-specific analysis and priority Telegram
+    # handling until after market hours, regardless of how early collection
+    # finishes or whether an optional news provider is unavailable.
+    wait_until_mainwatchlist_ai_start()
 
     # News collection is intentionally long-paced to use the free-tier daily
     # NewsData allowance. Refresh the MainWatchlist snapshot after collection

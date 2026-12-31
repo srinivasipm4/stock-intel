@@ -167,9 +167,20 @@ function reserveProviderCredit(data) {
       }
 
       const storedDaily = properties.getProperty(dailyKey);
+      // Carry forward the previous deployment's same-day burst counter on
+      // first use. Without this migration a deployment midway through a day
+      // could reset the 30/50-credit burst guard until midnight IST.
+      const legacyDailyKey = "TAVILY_DAILY_CREDITS_" + bucket + "_" + dailyDateKey;
+      const legacyDaily = storedDaily === null
+        ? properties.getProperty(legacyDailyKey)
+        : null;
       const dailyUsed = validatedCounter(
-        storedDaily === null ? 0 : storedDaily,
-        dailyKey
+        storedDaily !== null
+          ? storedDaily
+          : legacyDaily === null
+            ? 0
+            : legacyDaily,
+        storedDaily !== null ? dailyKey : legacyDailyKey
       );
       if (monthlyUsed > hardMonthlyLimit) {
         return jsonResponse({

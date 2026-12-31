@@ -23,8 +23,10 @@ on:
     # Python enforces weekday and market-hour guards; no exchange holiday lookup.
     - cron: "33,43,53 3 * * 1-5"
     - cron: "3,13,23,33,43,53 4-9 * * 1-5"
-    # MainWatchlist daily collection starts at 15:10 IST (09:40 UTC); paced NewsData fetch finishes near 16:56 IST, then enrichment, archiving and AI run.
-    - cron: "40 9 * * *"
+    # TEMPORARILY PAUSED: re-enable only after the NewsBatchUsagePatch.gs
+    # Apps Script staging integration and acceptance checks have passed.
+    # MainWatchlist AI also has a hard 17:00 IST not-before gate in stock-intel.py.
+    # - cron: "40 9 * * *"
     # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
     - cron: "30 15 * * *"
 
@@ -65,6 +67,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Block MainWatchlist until Apps Script staging is confirmed
+        if: ${{ ((github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist')) && vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true' }}
+        run: |
+          echo "::error::MainWatchlist execution is paused until the Apps Script news_batch and provider_usage_reserve routes pass staging acceptance."
+          echo "After staging passes, set the repository Actions variable MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED=true and re-enable the 15:10 IST schedule in a reviewed change."
+          exit 1
+
       - name: Run stock monitor
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -85,7 +94,7 @@ jobs:
           NVIDIA_NIM_MODEL: ${{ vars.NVIDIA_NIM_MODEL }}
           RSS_CACHE_DB: .cache/stock-intel/rss.sqlite3
           NEWSDATA_CHECKPOINT_PATH: .cache/stock-intel/newsdata-checkpoint.json
-          # MainWatchlist batch starts at 15:10 IST; the NewsData fetch is paced so the AI phase follows after collection.
+          # The 15:10 IST MainWatchlist schedule is paused pending Apps Script staging; when resumed, Python enforces the 17:00 IST minimum AI start.
           DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
 
