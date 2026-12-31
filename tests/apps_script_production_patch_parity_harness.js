@@ -3,6 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const staging = fs.readFileSync('apps_script/staging/Code.gs', 'utf8');
 const patch = fs.readFileSync('apps_script/production/VolumeAndStandaloneReadFix.patch.gs', 'utf8');
+const quotaPatch = fs.readFileSync('apps_script/NewsBatchUsagePatch.gs', 'utf8');
 
 function extract(source, name) {
   const start = source.indexOf('function ' + name + '(');
@@ -39,6 +40,12 @@ for (const name of ['normalizeDate', 'collectVolumeHistory', 'getLatestDailyBatc
   assert.strictEqual(extract(patch, name), extract(staging, name),
     name + ' must remain identical to the reviewed staging implementation');
 }
+for (const name of ['reserveProviderCredit', 'saveNewsArticlesBatch']) {
+  assert.strictEqual(extract(quotaPatch, name), extract(staging, name),
+    name + ' must remain identical to the reviewed staging implementation');
+}
+assert(!quotaPatch.includes('staging_test_inspect'));
+assert(!quotaPatch.includes('staging_test_cleanup'));
 assert(patch.includes('SPREADSHEET_TIMEZONE: "Asia/Kolkata"'));
 assert(patch.includes('RETRY_BATCH_SIZE: 5'));
 assert(patch.includes('MAX_VOLUME_RETRY_ATTEMPTS: 3'));
@@ -46,4 +53,4 @@ assert(!patch.includes('10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY'),
   'Production patch must not contain the staging spreadsheet ID');
 assert(!/SPREADSHEET_ID:\s*["'][^"']+["']/.test(patch),
   'Production patch must retain the private spreadsheet ID supplied by the user rather than hardcoding one');
-process.stdout.write('Production patch parity harness: 3 functions and 3 safety checks passed\n');
+process.stdout.write('Production patch parity harness: 5 functions and 5 safety checks passed\n');
