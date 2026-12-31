@@ -19,6 +19,8 @@ jobs:
     environment: staging
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+
       - name: Check Apps Script source syntax
         run: |
           node --check < apps_script/staging/Code.gs
