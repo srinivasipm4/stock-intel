@@ -4,162 +4,253 @@ const CONFIG = {
   WATCHLIST_TAB: "Watchlist",
   HISTORY_TAB: "Volume_History",
   TEMP_TAB: "_VolumeFetch",
+  SPREADSHEET_TIMEZONE: "Asia/Kolkata",
   BATCH_SIZE: 25,
+  RETRY_BATCH_SIZE: 5,
+  MAX_VOLUME_RETRY_ATTEMPTS: 3,
   LOOKBACK_DAYS: 45,
   WAIT_MS: 0
 };
 
+function safeSheetText(value) {
+  const text = String(value === null || value === undefined ? "" : value);
+  // Store untrusted feed/AI text literally; never let it become a cell formula.
+  return /^\s*[=+\-@]/.test(text) ? "'" + text : text;
+}
+
 function collectVolumeHistory() {
   const lock = LockService.getScriptLock();
-
   if (!lock.tryLock(1000)) {
     Logger.log("Another collection is already running.");
     return;
   }
 
   try {
+    const properties = PropertiesService.getScriptProperties();
     const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
     const watchlist = ss.getSheetByName("MainWatchlist");
     const history = ss.getSheetByName(CONFIG.HISTORY_TAB);
-
     if (!watchlist || !history) {
       throw new Error("Watchlist or Volume_History tab not found.");
     }
 
     let temp = ss.getSheetByName(CONFIG.TEMP_TAB);
-
-    if (!temp) {
-      temp = ss.insertSheet(CONFIG.TEMP_TAB);
-    }
+    if (!temp) temp = ss.insertSheet(CONFIG.TEMP_TAB);
 
     const lastRow = watchlist.getLastRow();
-
     if (lastRow < 2) {
       Logger.log("No stocks found.");
+      properties.deleteProperty("VOLUME_CURSOR");
+      properties.deleteProperty("VOLUME_RETRY_TICKERS");
+      deleteVolumeContinuationTriggers();
       return;
     }
 
-    const tickers = watchlist
-      .getRange(2, 2, lastRow - 1, 1)
-      .getDisplayValues()
-      .flat()
-      .map(t => t.trim())
-      .filter(t => t !== "");
+    const tickers = watchlist.getRange(2, 2, lastRow - 1, 1)
+      .getDisplayValues().flat()
+      .map(t => String(t || "").trim())
+      .filter(t => {
+        if (!t) return false;
+        if (!/^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(t)) {
+          Logger.log("Skipping invalid MainWatchlist ticker: " + t);
+          return false;
+        }
+        return true;
+      });
 
-    const properties = PropertiesService.getScriptProperties();
-    let cursor = Number(properties.getProperty("VOLUME_CURSOR") || 0);
-
-    if (cursor >= tickers.length) {
-      Logger.log("All stocks have been processed. Resetting for next collection cycle.");
+    if (tickers.length === 0) {
+      Logger.log("No valid tickers found in MainWatchlist.");
       properties.deleteProperty("VOLUME_CURSOR");
+      properties.deleteProperty("VOLUME_RETRY_TICKERS");
+      deleteVolumeContinuationTriggers();
       return;
+    }
+
+    const storedCursor = properties.getProperty("VOLUME_CURSOR");
+    let cursor = storedCursor === null ? 0 : Number(storedCursor);
+    if (!Number.isSafeInteger(cursor) || cursor < 0) {
+      throw new Error("Saved volume cursor is invalid; refusing to skip stocks.");
+    }
+    if (cursor > tickers.length) {
+      Logger.log("Volume cursor exceeds the current watchlist size; restarting the current rotation.");
+      cursor = 0;
+    }
+
+    let retryOnlyMode = storedCursor !== null && cursor === tickers.length;
+    const storedRetries = properties.getProperty("VOLUME_RETRY_TICKERS");
+    let retryEntries = [];
+    if (storedRetries !== null) {
+      let parsedRetries;
+      try {
+        parsedRetries = JSON.parse(storedRetries);
+      } catch (error) {
+        throw new Error("Saved volume retry queue is unreadable; refusing to discard failed tickers.");
+      }
+      if (!Array.isArray(parsedRetries)) {
+        throw new Error("Saved volume retry queue has an invalid shape; refusing to discard failed tickers.");
+      }
+
+      const availableTickers = new Set(tickers);
+      const seenRetries = new Set();
+      parsedRetries.forEach(entry => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          throw new Error("Saved volume retry queue contains a malformed entry.");
+        }
+        const ticker = String(entry.ticker || "").trim();
+        const attempts = Number(entry.attempts);
+        if (!ticker || !Number.isSafeInteger(attempts) ||
+            attempts < 1 || attempts >= CONFIG.MAX_VOLUME_RETRY_ATTEMPTS) {
+          throw new Error("Saved volume retry queue contains an invalid ticker or attempt count.");
+        }
+        if (availableTickers.has(ticker) && !seenRetries.has(ticker)) {
+          seenRetries.add(ticker);
+          retryEntries.push({ ticker: ticker, attempts: attempts });
+        }
+      });
+    }
+
+    if (retryOnlyMode && retryEntries.length === 0) {
+      // A stale end-of-list cursor without a retry queue must not skip the next full scan.
+      cursor = 0;
+      retryOnlyMode = false;
+      Logger.log("No volume retries remain at the saved end-of-list cursor; restarting the rotation.");
     }
 
     const existingRows = history.getLastRow() > 1
       ? history.getRange(2, 1, history.getLastRow() - 1, 3).getValues()
       : [];
-
     const existingKeys = new Set();
-
     existingRows.forEach(row => {
       const date = normalizeDate(row[0]);
-      const stock = String(row[1]).trim();
-
-      if (date && stock) {
-        existingKeys.add(date + "|" + stock);
-      }
+      const stock = String(row[1] || "").trim();
+      if (date && stock) existingKeys.add(date + "|" + stock);
     });
 
-    const end = Math.min(cursor + CONFIG.BATCH_SIZE, tickers.length);
+    const retryBatchSize = Math.min(CONFIG.RETRY_BATCH_SIZE, CONFIG.BATCH_SIZE, retryEntries.length);
+    const retryBatch = retryEntries.slice(0, retryBatchSize);
+    const retryTickerSet = new Set(retryEntries.map(entry => entry.ticker));
+    const freshSlots = retryOnlyMode ? 0 : Math.max(0, CONFIG.BATCH_SIZE - retryBatch.length);
+    const freshBatch = [];
+    let nextCursor = retryOnlyMode ? tickers.length : cursor;
+
+    while (nextCursor < tickers.length && freshBatch.length < freshSlots) {
+      const ticker = tickers[nextCursor];
+      nextCursor += 1;
+      if (!retryTickerSet.has(ticker)) freshBatch.push(ticker);
+    }
+
     const newRows = [];
+    const failedRetries = [];
+    const workItems = retryBatch.map(entry => ({
+      ticker: entry.ticker,
+      attempts: entry.attempts
+    })).concat(freshBatch.map(ticker => ({
+      ticker: ticker,
+      attempts: 0
+    })));
 
-    for (let i = cursor; i < end; i++) {
-      const ticker = tickers[i];
-
+    workItems.forEach(item => {
+      const ticker = item.ticker;
       try {
         temp.clear();
-
-        const formula =
-          '=GOOGLEFINANCE("' + ticker +
-          '","volume",TODAY()-' + CONFIG.LOOKBACK_DAYS +
-          ',TODAY(),"DAILY")';
-
+        const formula = '=GOOGLEFINANCE("' + ticker +
+          '","volume",TODAY()-' + CONFIG.LOOKBACK_DAYS + ',TODAY(),"DAILY")';
         temp.getRange("A1").setFormula(formula);
-
         SpreadsheetApp.flush();
 
-          let values = [];
-
-          for (let attempt = 0; attempt < 10; attempt++) {
+        let values = [];
+        let queryReady = false;
+        for (let attempt = 0; attempt < 10; attempt++) {
           Utilities.sleep(1000);
-
           values = temp.getDataRange().getValues();
-
-          if (values.length > 1 && values[1][0] instanceof Date) {
-          break;
+          queryReady = values.length > 1 && values.slice(1).some(row => {
+            const rawVolume = row[1];
+            return row[0] instanceof Date && rawVolume !== "" &&
+              rawVolume !== null && rawVolume !== undefined &&
+              Number.isFinite(Number(rawVolume));
+          });
+          if (queryReady) break;
         }
-      }
 
+        SpreadsheetApp.flush();
+        Utilities.sleep(CONFIG.WAIT_MS);
+        if (!queryReady) {
+          throw new Error("GOOGLEFINANCE did not return a valid date/volume row after 10 checks.");
+        }
 
-SpreadsheetApp.flush();
-Utilities.sleep(CONFIG.WAIT_MS);
-
-Logger.log("Rows received for " + ticker + ": " + values.length);
-
-      
+        Logger.log("Rows received for " + ticker + ": " + values.length);
         let count = 0;
-
         for (let r = 1; r < values.length; r++) {
           const date = normalizeDate(values[r][0]);
-                    
-          const volume = Number(values[r][1]);
-          
-          if (!date || !Number.isFinite(volume) || volume <= 0) {
-            continue;
-          }
+          const rawVolume = values[r][1];
+          const volume = rawVolume === "" || rawVolume === null || rawVolume === undefined
+            ? NaN : Number(rawVolume);
+          if (!date || !Number.isFinite(volume) || volume <= 0) continue;
 
           const key = date + "|" + ticker;
-          
           if (!existingKeys.has(key)) {
             newRows.push([date, ticker, volume]);
             existingKeys.add(key);
-            count++;
+            count += 1;
           }
         }
-
         Logger.log(ticker + ": " + count + " new records");
-
       } catch (error) {
-        Logger.log("Failed for " + ticker + ": " + error.message);
+        const nextAttempts = item.attempts + 1;
+        if (nextAttempts < CONFIG.MAX_VOLUME_RETRY_ATTEMPTS) {
+          failedRetries.push({ ticker: ticker, attempts: nextAttempts });
+          Logger.log("Failed for " + ticker + " (attempt " + nextAttempts +
+            " of " + CONFIG.MAX_VOLUME_RETRY_ATTEMPTS + "): " + error.message +
+            ". Queued for retry.");
+        } else {
+          Logger.log("Failed for " + ticker + " after " +
+            CONFIG.MAX_VOLUME_RETRY_ATTEMPTS + " attempts in this rotation: " +
+            error.message + ". It will be attempted again in the next full rotation.");
+        }
       }
-    }
+    });
 
     if (newRows.length > 0) {
       const startRow = history.getLastRow() + 1;
-
-      history.getRange(startRow, 1, newRows.length, 3)
-        .setValues(newRows);
-
-      history.getRange(startRow, 1, newRows.length, 1)
-        .setNumberFormat("yyyy-mm-dd");
+      history.getRange(startRow, 1, newRows.length, 3).setValues(newRows);
+      history.getRange(startRow, 1, newRows.length, 1).setNumberFormat("yyyy-mm-dd");
     }
 
-    cursor = end;
+    const pendingRetries = retryEntries.slice(retryBatch.length).concat(failedRetries);
+    if (pendingRetries.length > 0) {
+      properties.setProperty("VOLUME_RETRY_TICKERS", JSON.stringify(pendingRetries));
+    } else {
+      properties.deleteProperty("VOLUME_RETRY_TICKERS");
+    }
 
-    if (cursor >= tickers.length) {
-  properties.deleteProperty("VOLUME_CURSOR");
-  deleteVolumeContinuationTriggers();
-
-  Logger.log("Volume collection completed for all " + tickers.length + " stocks.");
-
-} else {
-  properties.setProperty("VOLUME_CURSOR", String(cursor));
-
-  scheduleVolumeContinuation();
-
-  Logger.log("Processed " + cursor + " of " + tickers.length + " stocks. Next batch scheduled.");
-}
-
+    if (retryOnlyMode) {
+      if (pendingRetries.length > 0) {
+        properties.setProperty("VOLUME_CURSOR", String(tickers.length));
+        scheduleVolumeContinuation();
+        Logger.log("Retry-only volume pass: " + pendingRetries.length +
+          " ticker(s) remain queued. Next retry batch scheduled.");
+      } else {
+        properties.deleteProperty("VOLUME_CURSOR");
+        deleteVolumeContinuationTriggers();
+        Logger.log("Volume retries completed. All queued tickers succeeded or reached the retry cap.");
+      }
+    } else if (nextCursor >= tickers.length) {
+      if (pendingRetries.length > 0) {
+        properties.setProperty("VOLUME_CURSOR", String(tickers.length));
+        scheduleVolumeContinuation();
+        Logger.log("Completed the MainWatchlist scan; " + pendingRetries.length +
+          " failed ticker(s) queued for bounded retries.");
+      } else {
+        properties.deleteProperty("VOLUME_CURSOR");
+        deleteVolumeContinuationTriggers();
+        Logger.log("Volume collection completed for all " + tickers.length + " stocks.");
+      }
+    } else {
+      properties.setProperty("VOLUME_CURSOR", String(nextCursor));
+      scheduleVolumeContinuation();
+      Logger.log("Processed through stock " + nextCursor + " of " + tickers.length +
+        ". Pending retries: " + pendingRetries.length + ". Next batch scheduled.");
+    }
   } finally {
     lock.releaseLock();
   }
@@ -173,7 +264,8 @@ function normalizeDate(value) {
   let dateText;
 
   if (value instanceof Date) {
-    dateText = value.toISOString();
+    const timezone = CONFIG.SPREADSHEET_TIMEZONE || "Asia/Kolkata";
+    dateText = Utilities.formatDate(value, timezone, "yyyy-MM-dd");
   } else if (typeof value === "object") {
     dateText = JSON.stringify(value);
   } else {
@@ -355,7 +447,7 @@ function doPost(e) {
 
     sheet.appendRow([
       date,
-      stock,
+      safeSheetText(stock),
       alertLevel,
       priceChange
     ]);
@@ -379,7 +471,7 @@ function doPost(e) {
 }
 
 function getLatestDailyBatchProgress(data) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   const sheet = ss.getSheetByName("Daily_Batch_Log");
 
   if (!sheet) {
@@ -407,7 +499,7 @@ function getLatestDailyBatchProgress(data) {
     if (!stockCode) return;
 
     const record = {
-      runDate: String(row[0] || ""),
+      runDate: normalizeDate(row[0]),
       stockCode: stockCode,
       stockName: String(row[2] || ""),
       weeklyChange: row[3],
@@ -525,8 +617,8 @@ function saveNewsArticle(data) {
         ])];
 
         sheet.getRange(targetRow, 6, 1, 2).setValues([[
-          mergedCodes.join(", "),
-          mergedNames.join(", ")
+          safeSheetText(mergedCodes.join(", ")),
+          safeSheetText(mergedNames.join(", "))
         ]]);
 
         return jsonResponse({
@@ -539,20 +631,20 @@ function saveNewsArticle(data) {
     const publishedTimestamp = String(data.publishedTimestamp || "").trim();
 
     sheet.appendRow([
-      publishedDate,
-      collectedDate,
-      headline,
-      source,
-      articleUrl,
-      stockCodes,
-      stockNames,
+      safeSheetText(publishedDate),
+      safeSheetText(collectedDate),
+      safeSheetText(headline),
+      safeSheetText(source),
+      safeSheetText(articleUrl),
+      safeSheetText(stockCodes),
+      safeSheetText(stockNames),
       relevanceScore,
-      alertStatus,
-      lastAnalysedDate,
+      safeSheetText(alertStatus),
+      safeSheetText(lastAnalysedDate),
       "",
       "",
       "",
-      publishedTimestamp
+      safeSheetText(publishedTimestamp)
     ]);
 
     return jsonResponse({
@@ -655,7 +747,7 @@ function updateNewsSentiment(data) {
     const targetRow = rowIndex + 2;
 
     sheet.getRange(targetRow, 11, 1, 3).setValues([[
-      sentiment,
+      safeSheetText(sentiment),
       sentimentScore,
       new Date()
     ]]);
@@ -802,17 +894,17 @@ function saveDailyBatchProgress(data) {
       : String(existing[10] || "");
 
     const row = [
-      runDate,
-      stockCode,
-      stockName || existing[2] || "",
+      safeSheetText(runDate),
+      safeSheetText(stockCode),
+      safeSheetText(stockName || existing[2] || ""),
       weeklyChange,
-      priority || existing[4] || "",
-      status,
-      analysis,
-      telegramSentAt,
+      safeSheetText(priority || existing[4] || ""),
+      safeSheetText(status),
+      safeSheetText(analysis),
+      typeof telegramSentAt === "string" ? safeSheetText(telegramSentAt) : telegramSentAt,
       new Date(),
-      error,
-      savedFingerprint
+      safeSheetText(error),
+      safeSheetText(savedFingerprint)
     ];
 
     if (targetRow !== -1) {
@@ -841,6 +933,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: "Unsupported provider."
     });
   }
@@ -858,6 +951,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: "Invalid provider credit reservation amount."
     });
   }
@@ -867,6 +961,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: "Could not acquire provider quota lock; fail closed."
     });
   }
@@ -892,12 +987,16 @@ function reserveProviderCredit(data) {
         return jsonResponse({
           success: false,
           allowed: false,
+      dryRun: dryRun,
           error: "Unsupported Tavily purpose."
         });
       }
 
-      const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
+      // Monthly and daily quota windows use the India-market calendar (IST).
+      // This keeps the month aggregate aligned with IST daily burst keys.
+      const monthKey = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM");
       const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
+      const monthlyInitializedKey = "TAVILY_MONTHLY_LEDGER_INITIALIZED_" + monthKey;
       const hardMonthlyLimit = 950;
       const reserveLimit = 150;
       const dailyDateKey = Utilities.formatDate(
@@ -917,11 +1016,39 @@ function reserveProviderCredit(data) {
         return parsed;
       }
 
+      function cleanupObsoleteTavilyDailyCounters() {
+        const allProperties = properties.getProperties();
+        const obsoleteDailyKey = /^TAVILY_(?:DAILY_CREDITS|BURST_CREDITS)_(?:MAINWATCHLIST|WATCHLIST)_(\d{8})(?:_INITIALIZED)?$/;
+        Object.keys(allProperties).forEach(key => {
+          const match = key.match(obsoleteDailyKey);
+          if (match && match[1].slice(0, 6) < monthKey) {
+            properties.deleteProperty(key);
+          }
+        });
+      }
+
       let ledger;
       const storedLedger = properties.getProperty(usageKey);
+      if (storedLedger === null &&
+          properties.getProperty(monthlyInitializedKey) === "true") {
+        throw new Error("Tavily monthly ledger is marked initialized but is missing; fail closed.");
+      }
       if (storedLedger === null) {
-        // One-time migration preserves this month's legacy per-day usage.
+        // If newer daily counters exist but the monthly aggregate vanished,
+        // their history cannot be reconstructed safely. Refuse rather than
+        // quietly undercounting usage.
         const existingProperties = properties.getProperties();
+        const hasUnreconciledBurstCounter = Object.keys(existingProperties).some(key => {
+          const match = key.match(
+            /^TAVILY_BURST_CREDITS_(?:MAINWATCHLIST|WATCHLIST)_(\d{8})(?:_INITIALIZED)?$/
+          );
+          return match && match[1].slice(0, 6) === monthKey;
+        });
+        if (hasUnreconciledBurstCounter) {
+          throw new Error("Tavily monthly ledger is missing while current-month burst counters exist; fail closed.");
+        }
+
+        // One-time migration preserves this month's legacy per-day usage.
         let legacyMain = 0;
         let legacyWatch = 0;
         Object.keys(existingProperties).forEach(key => {
@@ -971,6 +1098,11 @@ function reserveProviderCredit(data) {
       }
 
       const storedDaily = properties.getProperty(dailyKey);
+      const dailyInitializedKey = dailyKey + "_INITIALIZED";
+      if (storedDaily === null &&
+          properties.getProperty(dailyInitializedKey) === "true") {
+        throw new Error("Tavily daily burst counter is marked initialized but is missing; fail closed.");
+      }
       // Carry forward the previous deployment's same-day burst counter on
       // first use. Without this migration a deployment midway through a day
       // could reset the 30/50-credit burst guard until midnight IST.
@@ -986,6 +1118,19 @@ function reserveProviderCredit(data) {
             : legacyDaily,
         storedDaily !== null ? dailyKey : legacyDailyKey
       );
+      if (!dryRun) {
+        // Persist migrated monthly totals before pruning the old daily keys.
+        // Past-month daily counters no longer affect the current monthly cap.
+        if (storedLedger === null) {
+          properties.setProperty(usageKey, JSON.stringify(ledger));
+        }
+        properties.setProperty(monthlyInitializedKey, "true");
+        if (storedDaily !== null) {
+          properties.setProperty(dailyInitializedKey, "true");
+        }
+        cleanupObsoleteTavilyDailyCounters();
+      }
+
       if (monthlyUsed > hardMonthlyLimit) {
         return jsonResponse({
           success: true,
@@ -1003,6 +1148,7 @@ function reserveProviderCredit(data) {
         return jsonResponse({
           success: true,
           allowed: false,
+          dryRun: dryRun,
           provider: "Tavily",
           purpose: purpose,
           requestedCredits: requestedCredits,
@@ -1018,6 +1164,7 @@ function reserveProviderCredit(data) {
         return jsonResponse({
           success: true,
           allowed: false,
+          dryRun: dryRun,
           provider: "Tavily",
           purpose: purpose,
           requestedCredits: requestedCredits,
@@ -1040,6 +1187,7 @@ function reserveProviderCredit(data) {
         return jsonResponse({
           success: true,
           allowed: false,
+          dryRun: dryRun,
           provider: "Tavily",
           purpose: purpose,
           requestedCredits: requestedCredits,
@@ -1069,6 +1217,8 @@ function reserveProviderCredit(data) {
 
       if (!dryRun) properties.setProperty(usageKey, JSON.stringify(ledger));
       if (!dryRun) properties.setProperty(dailyKey, String(nextDailyUsed));
+      if (!dryRun) properties.setProperty(monthlyInitializedKey, "true");
+      if (!dryRun) properties.setProperty(dailyInitializedKey, "true");
 
       return jsonResponse({
         success: true,
@@ -1104,6 +1254,9 @@ function reserveProviderCredit(data) {
     const now = Date.now();
     const storedTimestamps = properties.getProperty(propertyKey);
     const needsInitialization = properties.getProperty(initializedKey) !== "true";
+    if (!needsInitialization && storedTimestamps === null) {
+      throw new Error("NewsData credit ledger is marked initialized but is missing; fail closed.");
+    }
     let timestamps = [];
 
     if (storedTimestamps !== null) {
@@ -1189,6 +1342,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: error.message
     });
   } finally {
@@ -1208,12 +1362,20 @@ function reserveProviderCredit(data) {
  */
 function saveNewsArticlesBatch(data) {
   const dryRun = data.dryRun === true;
-  const articles = Array.isArray(data.articles) ? data.articles : [];
+  if (!Array.isArray(data.articles)) {
+    return jsonResponse({
+      success: false,
+      error: "A news_batch request must provide articles as an array.",
+      dryRun: dryRun
+    });
+  }
+  const articles = data.articles;
 
   if (articles.length > 100) {
     return jsonResponse({
       success: false,
-      error: "A news_batch request may contain at most 100 articles."
+      error: "A news_batch request may contain at most 100 articles.",
+      dryRun: dryRun
     });
   }
 
@@ -1256,15 +1418,20 @@ function saveNewsArticlesBatch(data) {
     });
 
     const existingMatchValues = existingRows.map(row => [
-      String(row[1] || ""),
-      String(row[2] || "")
+      safeSheetText(String(row[1] || "")),
+      safeSheetText(String(row[2] || ""))
     ]);
     const changedExistingOffsets = new Set();
     const newRows = [];
     let merged = 0;
     let rejected = 0;
 
-    articles.forEach(article => {
+    articles.forEach(rawArticle => {
+      if (!rawArticle || typeof rawArticle !== "object" || Array.isArray(rawArticle)) {
+        rejected += 1;
+        return;
+      }
+      const article = rawArticle;
       const headline = String(article.headline || "").trim();
       const source = String(article.source || "").trim();
       const articleUrl = String(article.articleUrl || "").trim();
@@ -1309,13 +1476,13 @@ function saveNewsArticlesBatch(data) {
 
         if (existing.kind === "existing") {
           existingMatchValues[existing.offset] = [
-            mergedCodes.join(", "),
-            mergedNames.join(", ")
+            safeSheetText(mergedCodes.join(", ")),
+            safeSheetText(mergedNames.join(", "))
           ];
           changedExistingOffsets.add(existing.offset);
         } else {
-          newRows[existing.offset][5] = mergedCodes.join(", ");
-          newRows[existing.offset][6] = mergedNames.join(", ");
+          newRows[existing.offset][5] = safeSheetText(mergedCodes.join(", "));
+          newRows[existing.offset][6] = safeSheetText(mergedNames.join(", "));
         }
 
         merged += 1;
@@ -1323,20 +1490,20 @@ function saveNewsArticlesBatch(data) {
       }
 
       const row = [
-        String(article.publishedDate || ""),
-        String(article.collectedDate || ""),
-        headline,
-        source,
-        articleUrl,
-        stockCodes,
-        stockNames,
+        safeSheetText(article.publishedDate || ""),
+        safeSheetText(article.collectedDate || ""),
+        safeSheetText(headline),
+        safeSheetText(source),
+        safeSheetText(articleUrl),
+        safeSheetText(stockCodes),
+        safeSheetText(stockNames),
         relevanceScore,
-        String(article.alertStatus || "COLLECTED"),
-        String(article.lastAnalysedDate || ""),
+        safeSheetText(article.alertStatus || "COLLECTED"),
+        safeSheetText(article.lastAnalysedDate || ""),
         "",
         "",
         "",
-        String(article.publishedTimestamp || "")
+        safeSheetText(article.publishedTimestamp || "")
       ];
 
       const newOffset = newRows.length;
@@ -1369,7 +1536,8 @@ function saveNewsArticlesBatch(data) {
   } catch (error) {
     return jsonResponse({
       success: false,
-      error: error.message
+      error: error.message,
+      dryRun: dryRun
     });
   } finally {
     if (lock.hasLock()) {

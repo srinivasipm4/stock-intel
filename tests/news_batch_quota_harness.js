@@ -29,6 +29,10 @@ function createHarness(startTimeMs) {
       store.set(key, String(value));
       return properties;
     },
+    deleteProperty(key) {
+      store.delete(key);
+      return properties;
+    },
     getProperties() {
       return Object.fromEntries(store.entries());
     }
@@ -176,13 +180,14 @@ function testWatchlistCanUseTheSharedReserve() {
   );
 }
 
-function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
-  const h = createHarness(Date.UTC(2026, 11, 31, 23, 59, 0));
+function testTavilyMonthlyLedgerRollsOverAtIstMonthBoundary() {
+  // 23:59 IST on Dec 31, then 00:01 IST on Jan 1.
+  const h = createHarness(Date.UTC(2026, 11, 31, 18, 29, 0));
   const december = h.reserve(TAVILY_MAIN);
   assert.strictEqual(december.allowed, true);
   assert.strictEqual(december.used, 2);
 
-  h.setNow(Date.UTC(2027, 0, 1, 0, 1, 0));
+  h.setNow(Date.UTC(2026, 11, 31, 18, 31, 0));
   const january = h.reserve(TAVILY_MAIN);
   assert.strictEqual(january.allowed, true);
   assert.strictEqual(january.used, 2);
@@ -198,7 +203,8 @@ function testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary() {
   // New daily burst keys are not treated as legacy migration keys.
   assert.strictEqual(
     h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20270101'),
-    '4'
+    '2',
+    'new IST day must start a fresh daily burst counter at the month boundary'
   );
   assert.strictEqual(
     h.properties.getProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20270101'),
@@ -341,6 +347,10 @@ function testAdvancedSearchIsDeniedWithoutPartialReservation() {
 function testAdvancedSearchDoesNotExceedDailyCreditCap() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty(
+    'TAVILY_MONTHLY_USAGE_202612',
+    JSON.stringify({ mainwatchlist: 0, watchlist: 0, reserve: 0 })
+  );
+  h.properties.setProperty(
     'TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201',
     '29'
   );
@@ -348,9 +358,19 @@ function testAdvancedSearchDoesNotExceedDailyCreditCap() {
   assert.strictEqual(result.allowed, false);
   assert.strictEqual(result.dailyUsed, 29);
   assert.strictEqual(result.dailyLimit, 30);
+  assert.deepStrictEqual(
+    JSON.parse(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612')),
+    { mainwatchlist: 0, watchlist: 0, reserve: 0 },
+    'daily-cap denial may initialize an empty monthly ledger but must not reserve credits'
+  );
   assert.strictEqual(
-    h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'),
-    null
+    h.properties.getProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612'),
+    'true'
+  );
+  assert.strictEqual(
+    h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201'),
+    '29',
+    'daily-cap denial must not increase the burst counter'
   );
 }
 
@@ -384,6 +404,82 @@ function testNewsDataMalformedLedgerFailsClosed() {
   }
 }
 
+function testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130', '12');
+  h.properties.setProperty('TAVILY_DAILY_CREDITS_WATCHLIST_20261130', '20');
+  h.properties.setProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201', '4');
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.allowed, true);
+  assert.strictEqual(h.properties.getProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130'), null);
+  assert.strictEqual(h.properties.getProperty('TAVILY_DAILY_CREDITS_WATCHLIST_20261130'), null);
+  assert.strictEqual(h.properties.getProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201'), '4');
+  const monthly = JSON.parse(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'));
+  assert.strictEqual(monthly.mainwatchlist, 6);
+  assert.strictEqual(monthly.watchlist, 0);
+  assert.strictEqual(h.properties.getProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612'), 'true');
+
+  const dryRun = createHarness(dayOfDecember(1));
+  dryRun.properties.setProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130', '12');
+  const beforeDryRun = JSON.stringify(dryRun.properties.getProperties());
+  const dryResult = dryRun.reserve({ ...TAVILY_MAIN, dryRun: true });
+  assert.strictEqual(dryResult.success, true);
+  assert.strictEqual(dryResult.dryRun, true);
+  assert.strictEqual(
+    JSON.stringify(dryRun.properties.getProperties()),
+    beforeDryRun,
+    'dry-run must not prune legacy daily counters or write migrated ledgers'
+  );
+}
+
+function testMissingMonthlyLedgerWithCurrentMonthBurstCountersFailsClosed() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201', '10');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /monthly ledger is missing while current-month burst counters exist/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
+function testTavilyMissingInitializedMonthlyLedgerFailsClosed() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612', 'true');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /Tavily monthly ledger is marked initialized but is missing/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
+function testTavilyMissingInitializedDailyCounterFailsClosed() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
+    mainwatchlist: 0, watchlist: 0, reserve: 0
+  }));
+  h.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201_INITIALIZED', 'true');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /Tavily daily burst counter is marked initialized but is missing/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
+function testNewsDataMissingInitializedLedgerFailsClosed() {
+  const h = createHarness(Date.UTC(2026, 11, 31, 12, 0, 0));
+  h.properties.setProperty('NEWSDATA_CREDIT_LEDGER_INITIALIZED', 'true');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(NEWSDATA);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /marked initialized but is missing/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
 function testDryRunReservationsNeverPersistLedgerChanges() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
@@ -414,14 +510,28 @@ function testDryRunReservationsNeverPersistLedgerChanges() {
   const beforeDenied = JSON.stringify(denied.properties.getProperties());
   const deniedResult = denied.reserve({ ...TAVILY_MAIN, dryRun: true });
   assert.strictEqual(deniedResult.allowed, false);
+  assert.strictEqual(deniedResult.dryRun, true);
   assert.strictEqual(JSON.stringify(denied.properties.getProperties()), beforeDenied);
+
+  const dailyDenied = createHarness(dayOfDecember(1));
+  dailyDenied.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
+    mainwatchlist: 0, watchlist: 0, reserve: 0
+  }));
+  dailyDenied.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201', '30');
+  const beforeDailyDenied = JSON.stringify(dailyDenied.properties.getProperties());
+  const dailyDeniedResult = dailyDenied.reserve({ ...TAVILY_MAIN, dryRun: true });
+  assert.strictEqual(dailyDeniedResult.success, true);
+  assert.strictEqual(dailyDeniedResult.allowed, false);
+  assert.strictEqual(dailyDeniedResult.dryRun, true);
+  assert.strictEqual(JSON.stringify(dailyDenied.properties.getProperties()), beforeDailyDenied);
 }
 
 function run() {
   testMonthlyTavilyAllocationsAndHardCap();
   testWatchlistCanUseTheSharedReserve();
-  testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary();
+  testTavilyMonthlyLedgerRollsOverAtIstMonthBoundary();
   testTavilyDailyBurstCaps();
+  testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration();
   testLegacyTavilyCountersMigrateWithoutResettingUsage();
   testLegacyDailyBurstCountersCarryForwardWithoutReset();
   testTavilyCorruptLedgerAndLockFailuresFailClosed();
@@ -430,8 +540,12 @@ function run() {
   testAdvancedSearchDoesNotExceedDailyCreditCap();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
+  testNewsDataMissingInitializedLedgerFailsClosed();
+  testMissingMonthlyLedgerWithCurrentMonthBurstCountersFailsClosed();
+  testTavilyMissingInitializedMonthlyLedgerFailsClosed();
+  testTavilyMissingInitializedDailyCounterFailsClosed();
   testDryRunReservationsNeverPersistLedgerChanges();
-  process.stdout.write('Apps Script quota harness: 13 scenarios passed\n');
+  process.stdout.write('Apps Script quota harness: 18 scenarios passed\n');
 }
 
 run();

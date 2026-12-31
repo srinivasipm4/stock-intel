@@ -2,22 +2,16 @@ name: Apps Script staging smoke test
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/integrated-apps-script-staging-code
-    paths:
-      - "apps_script/staging/Code.gs"
-      - ".github/workflows/apps-script-staging-smoke.yml"
 
 permissions:
   contents: read
 
 jobs:
   staging-smoke:
-    name: Auth and no-write route checks
+    name: Staging-only acceptance (scoped writes and cleanup)
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Verify staging endpoint is configured
         env:
@@ -30,6 +24,8 @@ jobs:
             https://script.google.com/macros/s/*/exec) ;;
             *) echo "Unexpected Apps Script URL format"; exit 1 ;;
           esac
+          # Fail closed unless the exact, separately deployed staging endpoint is configured.
+          test "$ALERT_WEB_APP_URL" = "https://script.google.com/macros/s/AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1/exec"
 
       - name: Confirm invalid secret is rejected
         env:
