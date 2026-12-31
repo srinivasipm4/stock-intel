@@ -95,6 +95,14 @@ class AnalysisPromptGuardrailTests(unittest.TestCase):
             self.assertIn(label, SOURCE)
         self.assertIn("Do not aggregate amounts from separate disclosures.", SOURCE)
 
+
+class AppsScriptDeploymentGateTests(unittest.TestCase):
+    def test_mainwatchlist_requires_staging_and_production_confirmation(self):
+        workflow = Path(".github/workflows/stock-intel.yml").read_text(encoding="utf-8")
+        self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true'", workflow)
+        self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true'", workflow)
+        self.assertIn("|| vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED", workflow)
+
 if __name__ == "__main__":
     unittest.main()
 
