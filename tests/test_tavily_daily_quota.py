@@ -20,8 +20,8 @@ NODES = [
         "enrich_mainwatchlist_news_with_tavily",
         "_normalise_market_field_name",
         "_normalise_stock_code",
-        "load_stock_intelligence_lookup",
-        "enrich_stocks_from_stock_intelligence",
+        "load_mainwatchlist_lookup",
+        "enrich_stocks_from_mainwatchlist",
         "_get_market_field",
         "_is_unavailable_market_value",
         "_market_number",
@@ -30,6 +30,7 @@ NODES = [
         "_format_pe_ratio",
         "format_market_snapshot",
         "calculate_volume_metrics",
+        "get_latest_volume",
     }
 ]
 
@@ -222,50 +223,55 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         )
 
 
-    # These tests use mocked worksheet records; no live Sheets writes or provider calls.
-    def test_stock_intelligence_rows_are_loaded_and_normalised_by_code(self):
+    # Mocked sheet tests verify data-source joins without live API calls.
+    def test_mainwatchlist_is_indexed_by_normalised_stock_code(self):
         ns, _, _ = self.load_functions(Mock())
         records = [
             {"CODE": "NSE:RELIANCE", "P/E Ratio": 24.5, "SMA": "1.8%",
-             "52 Week Low": 1200, "52 Week High": 1600, "Volume": 123456},
+             "52 Week Low": 1200, "52 Week High": 1600},
             {"Stock Code": "HDFCBANK.NS", "P/E Ratio": 18.2},
         ]
         worksheet = SimpleNamespace(get_all_records=lambda: records)
         spreadsheet = SimpleNamespace(worksheet=lambda name: worksheet)
-        lookup = ns["load_stock_intelligence_lookup"](spreadsheet)
-
-        self.assertEqual(lookup["RELIANCE"]["P/E Ratio"], 24.5)
-        self.assertEqual(lookup["HDFCBANK"]["P/E Ratio"], 18.2)
+        lookup = ns["load_mainwatchlist_lookup"](spreadsheet)
         self.assertEqual(set(lookup), {"RELIANCE", "HDFCBANK"})
+        self.assertEqual(lookup["RELIANCE"]["P/E Ratio"], 24.5)
 
-    def test_stock_intelligence_values_enrich_watchlist_by_stock_code(self):
+    def test_watchlist_values_take_precedence_and_mainwatchlist_fills_gaps(self):
         ns, _, _ = self.load_functions(Mock())
         watchlist = [
-            {"CODE": "NSE:RELIANCE", "STOCK": "Reliance Industries",
-             "Change": "-2.5%", "P/E Ratio": ""},
+            {"CODE": "NSE:RELIANCE", "STOCK": "Reliance",
+             "P/E Ratio": 25.1, "SMA": "", "52 Week Low": 1200},
             {"CODE": "NSE:HDFCBANK", "STOCK": "HDFC Bank"},
-            {"CODE": "NSE:OTHER", "STOCK": "Other Limited"},
         ]
-        intelligence = {
+        main_lookup = {
             "RELIANCE": {
                 "CODE": "RELIANCE", "P/E Ratio": 24.5, "SMA": "1.8%",
-                "52 Week Low": 1200, "52 Week High": 1600, "Volume": 123456,
+                "52 Week Low": 1100, "52 Week High": 1600,
             },
-            "HDFCBANK": {"Stock Code": "HDFCBANK", "P/E Ratio": 18.2},
+            "HDFCBANK": {
+                "CODE": "HDFCBANK", "P/E Ratio": 18.2,
+                "52 Week Low": 1400, "52 Week High": 1900,
+            },
         }
-        enriched = ns["enrich_stocks_from_stock_intelligence"](
-            watchlist, intelligence
-        )
-
-        self.assertEqual(enriched[0]["P/E Ratio"], 24.5)
+        enriched = ns["enrich_stocks_from_mainwatchlist"](watchlist, main_lookup)
+        self.assertEqual(enriched[0]["P/E Ratio"], 25.1)
         self.assertEqual(enriched[0]["SMA"], "1.8%")
         self.assertEqual(enriched[0]["52 Week Low"], 1200)
         self.assertEqual(enriched[0]["52 Week High"], 1600)
-        self.assertEqual(enriched[0]["Volume"], 123456)
-        self.assertEqual(enriched[0]["Change"], "-2.5%")
         self.assertEqual(enriched[1]["P/E Ratio"], 18.2)
-        self.assertNotIn("P/E Ratio", enriched[2])
-        self.assertEqual(watchlist[0]["P/E Ratio"], "")
+        self.assertEqual(enriched[1]["52 Week High"], 1900)
+        self.assertEqual(watchlist[0]["SMA"], "")
+
+    def test_latest_volume_is_read_from_volume_history(self):
+        ns, _, _ = self.load_functions(Mock())
+        rows = [
+            ["Date", "Stock Code", "Volume"],
+            ["2026-12-28", "RELIANCE", "150"],
+            ["2026-12-29", "NSE:RELIANCE", "200"],
+            ["2026-12-30", "RELIANCE", "275"],
+        ]
+        self.assertEqual(ns["get_latest_volume"](rows, "NSE:RELIANCE"), 275.0)
 
     def test_volume_history_matches_stock_codes_with_exchange_prefixes(self):
         ns, _, _ = self.load_functions(Mock())
