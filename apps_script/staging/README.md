@@ -26,7 +26,7 @@ All web routes are protected by ALERT_API_SECRET. The bulk news route supports d
 - Tavily: 950 monthly credits maximum (300 MainWatchlist, 500 Watchlist, 150 shared reserve), 2 credits per Advanced Search, with daily burst limits of 30 and 50 credits.
 - NewsData.io: 200 rolling-24-hour credits and 30 rolling-15-minute credits. Python request starts are paced 32 seconds apart. HTTP 429 is not retried.
 - Corrupt or unexpectedly missing initialized ledgers fail closed.
-- Tavily does not publish the timezone for its first-of-month reset. The internal IST ledger holds reservations until 06:00 IST on day one (30 minutes after UTC month rollover), avoiding an early local reset without affecting market-hours monitoring.
+- Tavily does not publish the timezone for its first-of-month reset. The internal IST ledger holds reservations until 06:00 IST on day one (30 minutes after UTC month rollover), avoiding an early local reset without affecting market-hours monitoring. Because Tavily does not publish the timezone, verify the account dashboard's reset boundary and extend the grace if the provider confirms a later reset timezone.
 - The internal ledger reserves one credit before every attempted v1 request and does not refund ambiguous transport failures. This follows the v1 one-request/one-credit rule and avoids undercounting requests that may have reached the provider.
 
 ## Safety and data handling
