@@ -840,7 +840,7 @@ function saveDailyBatchProgress(data) {
       runDate,
       stockCode,
       stockName || existing[2] || "",
-      weeklyChange: weeklyChange === undefined ? (existing[3] || "") : weeklyChange,
+      weeklyChange === undefined ? (existing[3] || "") : weeklyChange,
       priority || existing[4] || "",
       status,
       analysis,
