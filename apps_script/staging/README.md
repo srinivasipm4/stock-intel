@@ -5,10 +5,10 @@ This file combines the uploaded 31 December 2026 standalone Stock Intelligence A
 ## Safety
 
 - This is a **staging-only source file**, not a deployed Apps Script project.
-- The original spreadsheet ID is replaced with `REPLACE_WITH_STAGING_SPREADSHEET_ID`. Do not use the production spreadsheet ID in staging.
+- The staging source is configured to use the staging spreadsheet copy supplied for this test. Do not replace it with the production spreadsheet ID.
 - The existing live project and its `ALERT_API_SECRET` Script Property remain untouched.
 - Do not modify the separate `Macro.gs` project.
-- Before staging, create a copy of the Google spreadsheet, replace the placeholder with the staging spreadsheet ID, and set a staging-only `ALERT_API_SECRET` Script Property in the copied Apps Script project.
+- The staging spreadsheet copy has been created. Open its bound Apps Script project, paste the current `Code.gs` from this directory, and set a staging-only `ALERT_API_SECRET` Script Property before deployment.
 - The two new routes are inserted after the existing authenticated `news` route and before the existing sentiment and Alert_Log fallback routes.
 
 ## Added routes
