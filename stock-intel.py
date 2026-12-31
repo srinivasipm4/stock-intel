@@ -21,7 +21,7 @@ from google.oauth2.service_account import Credentials
 # Configuration
 # --------------------------------------------------
 
-SHEET_ID = "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8")
 
 WATCHLIST_TAB = "Watchlist"
 MAIN_WATCHLIST_TAB = "MainWatchlist"
