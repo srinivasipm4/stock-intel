@@ -299,6 +299,10 @@ def fetch_latest_business_news(
                     and saved.get("run_date") == today
                     and saved.get("query_fingerprint") == query_fingerprint
                     and isinstance(saved.get("articles"), list)
+                    and (
+                        saved.get("status") == "complete"
+                        or saved.get("checkpoint_version") == 2
+                    )
                 ):
                     accepted = [
                         row for row in saved["articles"] if isinstance(row, dict)
@@ -323,6 +327,30 @@ def fetch_latest_business_news(
                     }
                     resumed_from_checkpoint = request_count_total > 0
                     completed_from_checkpoint = saved.get("status") == "complete"
+                    if saved.get("status") == "rate_limited_no_retry":
+                        aggregate["accepted"] = len(accepted)
+                        return {
+                            "request_status": "partial_success" if accepted else "request_failed_no_retry",
+                            "coverage_status": "articles_found" if accepted else "no_eligible_articles",
+                            "request_count": request_count_total,
+                            "requests_this_invocation": 0,
+                            "credits_used": request_count_total,
+                            "credits_used_this_invocation": 0,
+                            "request_budget": request_limit,
+                            "max_articles_theoretical": request_count_total * MAX_RESULTS_FREE,
+                            "stop_reason": "rate_limited_no_retry",
+                            "http_status": saved.get("http_status") or 429,
+                            "error_code": saved.get("error_code"),
+                            "error_message": saved.get("error_message") or "NewsData.io was rate-limited earlier today; no same-day retry.",
+                            "total_results": provider_total_results,
+                            "article_count": len(accepted),
+                            "counters": aggregate,
+                            "articles": accepted,
+                            "resumed_from_checkpoint": True,
+                            "checkpoint_status": "rate_limited_no_retry",
+                            "sheets_accessed": False,
+                            "telegram_accessed": False,
+                        }
                     if completed_from_checkpoint:
                         aggregate["accepted"] = len(accepted)
                         return {
@@ -373,6 +401,7 @@ def fetch_latest_business_news(
         if not checkpoint_path:
             return
         state = {
+            "checkpoint_version": 2,
             "run_date": today,
             "query_fingerprint": query_fingerprint,
             "status": status,
@@ -382,6 +411,10 @@ def fetch_latest_business_news(
             "total_results": provider_total_results,
             "counters": aggregate,
             "articles": accepted,
+            "http_status": last_http_status,
+            "error_code": error_code,
+            "error_message": error_message,
+            "stop_reason": stop_reason,
             "updated_at_ist": datetime.now(IST).isoformat(),
         }
         _write_newsdata_checkpoint(checkpoint_path, state)
@@ -509,7 +542,12 @@ def fetch_latest_business_news(
         stop_reason = "request_budget_reached"
 
     if checkpoint_path and stop_reason != "no_more_pages":
-        save_checkpoint("incomplete", page_token)
+        checkpoint_status = (
+            "rate_limited_no_retry"
+            if stop_reason == "rate_limited_no_retry"
+            else "incomplete"
+        )
+        save_checkpoint(checkpoint_status, page_token)
 
     aggregate["accepted"] = len(accepted)
     if stop_reason in stop_reasons_that_are_failures and accepted:
@@ -525,6 +563,8 @@ def fetch_latest_business_news(
 
     checkpoint_status = (
         "complete" if stop_reason == "no_more_pages"
+        else "rate_limited_no_retry"
+        if stop_reason == "rate_limited_no_retry" and checkpoint_path and request_count_total
         else "incomplete" if checkpoint_path and request_count_total
         else "not_configured"
     )
