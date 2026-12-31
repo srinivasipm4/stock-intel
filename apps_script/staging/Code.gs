@@ -1351,6 +1351,9 @@ function reserveProviderCredit(data) {
         timestamps.push(priorSmokeCreditAt);
       }
     }
+    if (timestamps.length > NEWS_DATA_LIMIT) {
+      throw new Error("NewsData credit ledger exceeds its hard limit after migration; fail closed.");
+    }
 
     const used = timestamps.length;
     const RATE_LIMIT = 30;
