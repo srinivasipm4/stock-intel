@@ -19,6 +19,9 @@ NODES = [
         "format_trigger_explanation",
         "enrich_mainwatchlist_news_with_tavily",
         "_normalise_market_field_name",
+        "_normalise_stock_code",
+        "load_stock_intelligence_lookup",
+        "enrich_stocks_from_stock_intelligence",
         "_get_market_field",
         "_is_unavailable_market_value",
         "_market_number",
@@ -217,6 +220,50 @@ class TavilyDailyQuotaTests(unittest.TestCase):
             2
         )
 
+
+    def test_stock_intelligence_rows_are_loaded_and_normalised_by_code(self):
+        ns, _, _ = self.load_functions(Mock())
+        records = [
+            {"CODE": "NSE:RELIANCE", "P/E Ratio": 24.5, "SMA": "1.8%",
+             "52 Week Low": 1200, "52 Week High": 1600, "Volume": 123456},
+            {"Stock Code": "HDFCBANK.NS", "P/E Ratio": 18.2},
+        ]
+        worksheet = SimpleNamespace(get_all_records=lambda: records)
+        spreadsheet = SimpleNamespace(worksheet=lambda name: worksheet)
+        lookup = ns["load_stock_intelligence_lookup"](spreadsheet)
+
+        self.assertEqual(lookup["RELIANCE"]["P/E Ratio"], 24.5)
+        self.assertEqual(lookup["HDFCBANK"]["P/E Ratio"], 18.2)
+        self.assertEqual(set(lookup), {"RELIANCE", "HDFCBANK"})
+
+    def test_stock_intelligence_values_enrich_watchlist_by_stock_code(self):
+        ns, _, _ = self.load_functions(Mock())
+        watchlist = [
+            {"CODE": "NSE:RELIANCE", "STOCK": "Reliance Industries",
+             "Change": "-2.5%", "P/E Ratio": ""},
+            {"CODE": "NSE:HDFCBANK", "STOCK": "HDFC Bank"},
+            {"CODE": "NSE:OTHER", "STOCK": "Other Limited"},
+        ]
+        intelligence = {
+            "RELIANCE": {
+                "CODE": "RELIANCE", "P/E Ratio": 24.5, "SMA": "1.8%",
+                "52 Week Low": 1200, "52 Week High": 1600, "Volume": 123456,
+            },
+            "HDFCBANK": {"Stock Code": "HDFCBANK", "P/E Ratio": 18.2},
+        }
+        enriched = ns["enrich_stocks_from_stock_intelligence"](
+            watchlist, intelligence
+        )
+
+        self.assertEqual(enriched[0]["P/E Ratio"], 24.5)
+        self.assertEqual(enriched[0]["SMA"], "1.8%")
+        self.assertEqual(enriched[0]["52 Week Low"], 1200)
+        self.assertEqual(enriched[0]["52 Week High"], 1600)
+        self.assertEqual(enriched[0]["Volume"], 123456)
+        self.assertEqual(enriched[0]["Change"], "-2.5%")
+        self.assertEqual(enriched[1]["P/E Ratio"], 18.2)
+        self.assertNotIn("P/E Ratio", enriched[2])
+        self.assertEqual(watchlist[0]["P/E Ratio"], "")
 
     def test_market_snapshot_matches_requested_stock_alert_fields(self):
         ns, _, _ = self.load_functions(Mock())
