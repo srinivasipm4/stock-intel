@@ -59,6 +59,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         }
         namespace = {
             "os": SimpleNamespace(getenv=lambda key: env.get(key)),
+            "MAIN_WATCHLIST_TAB": "MainWatchlist",
             "requests": SimpleNamespace(post=post_mock),
             "re": re,
             "TAVILY_ADVANCED_SEARCH_CREDITS": 2,
