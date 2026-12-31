@@ -48,6 +48,31 @@ function collectVolumeHistory() {
 
     const properties = PropertiesService.getScriptProperties();
     let cursor = Number(properties.getProperty("VOLUME_CURSOR") || 0);
+    if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > tickers.length) {
+      Logger.log("Invalid volume cursor; restarting from the first stock.");
+      cursor = 0;
+      properties.deleteProperty("VOLUME_CURSOR");
+    }
+
+    // Keep failed tickers visible and retry them naturally on the next full cycle.
+    let failedTickers = new Set();
+    try {
+      const savedFailures = JSON.parse(properties.getProperty("VOLUME_FAILED_TICKERS") || "[]");
+      if (Array.isArray(savedFailures)) {
+        savedFailures.forEach(value => {
+          const ticker = String(value || "").trim();
+          if (ticker) failedTickers.add(ticker);
+        });
+      }
+    } catch (error) {
+      Logger.log("Invalid VOLUME_FAILED_TICKERS state; rebuilding failure list.");
+      properties.deleteProperty("VOLUME_FAILED_TICKERS");
+    }
+
+    const activeTickers = new Set(tickers);
+    Array.from(failedTickers).forEach(ticker => {
+      if (!activeTickers.has(ticker)) failedTickers.delete(ticker);
+    });
 
     if (cursor >= tickers.length) {
       Logger.log("All stocks have been processed. Resetting for next collection cycle.");
@@ -95,7 +120,7 @@ function collectVolumeHistory() {
 
           values = temp.getDataRange().getValues();
 
-          if (values.length > 1 && values[1][0] instanceof Date) {
+          if (values.length > 1 && normalizeDate(values[1][0])) {
           break;
         }
       }
@@ -107,29 +132,34 @@ Utilities.sleep(CONFIG.WAIT_MS);
 Logger.log("Rows received for " + ticker + ": " + values.length);
 
       
+        const validRows = values.slice(1).filter(row => {
+          const date = normalizeDate(row[0]);
+          const volume = Number(row[1]);
+          return date && Number.isFinite(volume) && volume > 0;
+        });
+
+        if (validRows.length === 0) {
+          throw new Error("GOOGLEFINANCE returned no valid historical volume rows after 10 attempts.");
+        }
+
         let count = 0;
-
-        for (let r = 1; r < values.length; r++) {
-          const date = normalizeDate(values[r][0]);
-                    
-          const volume = Number(values[r][1]);
-          
-          if (!date || !Number.isFinite(volume) || volume <= 0) {
-            continue;
-          }
-
+        validRows.forEach(row => {
+          const date = normalizeDate(row[0]);
+          const volume = Number(row[1]);
           const key = date + "|" + ticker;
-          
+
           if (!existingKeys.has(key)) {
             newRows.push([date, ticker, volume]);
             existingKeys.add(key);
             count++;
           }
-        }
+        });
 
+        failedTickers.delete(ticker);
         Logger.log(ticker + ": " + count + " new records");
 
       } catch (error) {
+        failedTickers.add(ticker);
         Logger.log("Failed for " + ticker + ": " + error.message);
       }
     }
@@ -144,6 +174,12 @@ Logger.log("Rows received for " + ticker + ": " + values.length);
         .setNumberFormat("yyyy-mm-dd");
     }
 
+    if (failedTickers.size > 0) {
+      properties.setProperty("VOLUME_FAILED_TICKERS", JSON.stringify(Array.from(failedTickers).sort()));
+    } else {
+      properties.deleteProperty("VOLUME_FAILED_TICKERS");
+    }
+
     cursor = end;
 
     if (cursor >= tickers.length) {
@@ -151,6 +187,9 @@ Logger.log("Rows received for " + ticker + ": " + values.length);
   deleteVolumeContinuationTriggers();
 
   Logger.log("Volume collection completed for all " + tickers.length + " stocks.");
+  if (failedTickers.size > 0) {
+    Logger.log("Stocks with no valid volume data (retained for retry next collection cycle): " + Array.from(failedTickers).join(", "));
+  }
 
 } else {
   properties.setProperty("VOLUME_CURSOR", String(cursor));
@@ -166,22 +205,16 @@ Logger.log("Rows received for " + ticker + ": " + values.length);
 }
 
 function normalizeDate(value) {
-  if (value === null || value === undefined || value === "") {
-    return "";
-  }
-
-  let dateText;
+  if (value === null || value === undefined || value === "") return "";
 
   if (value instanceof Date) {
-    dateText = value.toISOString();
-  } else if (typeof value === "object") {
-    dateText = JSON.stringify(value);
-  } else {
-    dateText = String(value);
+    if (!Number.isFinite(value.getTime())) return "";
+    // Preserve the Indian spreadsheet calendar date instead of shifting through UTC.
+    return Utilities.formatDate(value, "Asia/Kolkata", "yyyy-MM-dd");
   }
 
+  const dateText = typeof value === "object" ? JSON.stringify(value) : String(value).trim();
   const match = dateText.match(/(\d{4}-\d{2}-\d{2})/);
-
   return match ? match[1] : "";
 }
 
@@ -259,7 +292,14 @@ function doPost(e) {
       .getScriptProperties()
       .getProperty("ALERT_API_SECRET");
 
+    if (!e || !e.postData || typeof e.postData.contents !== "string") {
+      return jsonResponse({ success: false, error: "Invalid request body." });
+    }
+
     const data = JSON.parse(e.postData.contents);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return jsonResponse({ success: false, error: "Request body must be a JSON object." });
+    }
 
     if (!secret || data.secret !== secret) {
       return jsonResponse({
@@ -379,7 +419,7 @@ function doPost(e) {
 }
 
 function getLatestDailyBatchProgress(data) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   const sheet = ss.getSheetByName("Daily_Batch_Log");
 
   if (!sheet) {
@@ -407,7 +447,7 @@ function getLatestDailyBatchProgress(data) {
     if (!stockCode) return;
 
     const record = {
-      runDate: String(row[0] || ""),
+      runDate: normalizeDate(row[0]),
       stockCode: stockCode,
       stockName: String(row[2] || ""),
       weeklyChange: row[3],
@@ -415,7 +455,7 @@ function getLatestDailyBatchProgress(data) {
       status: String(row[5] || ""),
       analysis: String(row[6] || ""),
       telegramSentAt: String(row[7] || ""),
-      updatedAt: String(row[8] || ""),
+      updatedAt: row[8] instanceof Date ? row[8].toISOString() : String(row[8] || ""),
       error: String(row[9] || ""),
       newsFingerprint: String(row[10] || "")
     };
@@ -741,13 +781,13 @@ function saveDailyBatchProgress(data) {
     });
   }
 
-  const weeklyChange =
-    data.weeklyChange === "" || data.weeklyChange === null ||
-    data.weeklyChange === undefined
+  const weeklyChange = data.weeklyChange === undefined
+    ? undefined
+    : data.weeklyChange === "" || data.weeklyChange === null
       ? ""
       : Number(data.weeklyChange);
 
-  if (weeklyChange !== "" && !Number.isFinite(weeklyChange)) {
+  if (weeklyChange !== undefined && weeklyChange !== "" && !Number.isFinite(weeklyChange)) {
     return jsonResponse({
       success: false,
       error: "Invalid weeklyChange."
@@ -795,7 +835,7 @@ function saveDailyBatchProgress(data) {
 
     const error = data.error !== undefined
       ? String(data.error)
-      : "";
+      : String(existing[9] || "");
 
     const savedFingerprint = data.newsFingerprint !== undefined
       ? String(data.newsFingerprint)
@@ -805,7 +845,7 @@ function saveDailyBatchProgress(data) {
       runDate,
       stockCode,
       stockName || existing[2] || "",
-      weeklyChange,
+      weeklyChange === undefined ? (existing[3] || "") : weeklyChange,
       priority || existing[4] || "",
       status,
       analysis,
@@ -896,7 +936,7 @@ function reserveProviderCredit(data) {
         });
       }
 
-      const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
+      const monthKey = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM");
       const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
       const hardMonthlyLimit = 950;
       const reserveLimit = 150;

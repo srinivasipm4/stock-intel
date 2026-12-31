@@ -3,6 +3,7 @@ import os
 import json
 import logging
 import re
+import math
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -21,7 +22,7 @@ from google.oauth2.service_account import Credentials
 # Configuration
 # --------------------------------------------------
 
-SHEET_ID = "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8")
 
 WATCHLIST_TAB = "Watchlist"
 MAIN_WATCHLIST_TAB = "MainWatchlist"
@@ -3579,10 +3580,10 @@ def record_news_articles_batch(articles, chunk_size=100):
     before this MainWatchlist bulk writer is enabled.
     """
     if not articles:
-        return {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+        return {"success": True, "submitted": 0, "appended": 0, "merged": 0, "rejected": 0}
 
     batch_size = max(1, min(int(chunk_size), 100))
-    total = {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+    total = {"success": True, "submitted": 0, "appended": 0, "merged": 0, "rejected": 0}
     collected_date = datetime.now(IST).strftime("%Y-%m-%d")
 
     for start in range(0, len(articles), batch_size):
@@ -3595,17 +3596,26 @@ def record_news_articles_batch(articles, chunk_size=100):
                     "Skipping MainWatchlist archive item with invalid publication date: %s (%s)",
                     article.get("title", "Unknown"), error
                 )
+                total["rejected"] += 1
                 continue
 
-            article_url = str(article.get("link", "")).strip()
-            title = str(article.get("title", "")).strip()
-            source = str(article.get("source", "")).strip()
+            article_url = str(article.get("link") or "").strip()
+            title = str(article.get("title") or "").strip()
+            source = str(article.get("source") or "").strip()
             if not article_url.startswith(("https://", "http://")) or not title or not source:
                 logging.warning(
                     "Skipping invalid MainWatchlist archive item: %s",
                     title or article_url or "missing title/URL"
                 )
+                total["rejected"] += 1
                 continue
+
+            try:
+                relevance_score = float(article.get("relevance_score") or 0)
+                if not math.isfinite(relevance_score):
+                    relevance_score = 0
+            except (TypeError, ValueError):
+                relevance_score = 0
 
             payload_articles.append({
                 "publishedDate": published_dt.strftime("%Y-%m-%d"),
@@ -3614,10 +3624,10 @@ def record_news_articles_batch(articles, chunk_size=100):
                 "headline": title,
                 "source": source,
                 "articleUrl": article_url,
-                "matchedStockCodes": str(article.get("matched_stock_codes", "")),
-                "matchedStockNames": str(article.get("matched_stock_names", "")),
-                "relevanceScore": article.get("relevance_score", 0),
-                "alertStatus": article.get("alert_status", "COLLECTED"),
+                "matchedStockCodes": str(article.get("matched_stock_codes") or ""),
+                "matchedStockNames": str(article.get("matched_stock_names") or ""),
+                "relevanceScore": relevance_score,
+                "alertStatus": str(article.get("alert_status") or "COLLECTED"),
                 "lastAnalysedDate": "",
             })
 
@@ -3642,17 +3652,44 @@ def record_news_articles_batch(articles, chunk_size=100):
         if not result.get("success"):
             raise RuntimeError(f"News batch archive rejected a chunk: {result}")
 
+        try:
+            appended = int(result.get("appended", -1))
+            merged = int(result.get("merged", -1))
+            rejected = int(result.get("rejected", -1))
+        except (TypeError, ValueError) as error:
+            raise RuntimeError(
+                f"News batch archive returned invalid row counts: {result}"
+            ) from error
+
+        if (
+            min(appended, merged, rejected) < 0
+            or appended + merged + rejected != len(payload_articles)
+        ):
+            raise RuntimeError(
+                "News batch archive row counts do not reconcile with the submitted "
+                f"payload ({len(payload_articles)}): {result}"
+            )
+
         total["submitted"] += len(payload_articles)
-        total["appended"] += int(result.get("appended", 0) or 0)
-        total["merged"] += int(result.get("merged", 0) or 0)
+        total["appended"] += appended
+        total["merged"] += merged
+        total["rejected"] += rejected
+        if rejected:
+            logging.warning(
+                "Apps Script rejected %s MainWatchlist archive item(s) in batch %s.",
+                rejected,
+                (start // batch_size) + 1,
+            )
         logging.info(
-            "MainWatchlist news archive batch %s: submitted=%s appended=%s merged=%s",
+            "MainWatchlist news archive batch %s: submitted=%s appended=%s merged=%s rejected=%s",
             (start // batch_size) + 1,
             len(payload_articles),
-            result.get("appended", 0),
-            result.get("merged", 0),
+            appended,
+            merged,
+            rejected,
         )
 
+    total["success"] = total["rejected"] == 0
     return total
 
 
@@ -4818,10 +4855,12 @@ def run_daily_mainwatchlist_batch():
     try:
         archive_result = record_news_articles_batch(archive_rows, chunk_size=100)
         logging.info(
-            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s",
+            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s rejected=%s success=%s",
             archive_result.get("submitted", 0),
             archive_result.get("appended", 0),
             archive_result.get("merged", 0),
+            archive_result.get("rejected", 0),
+            archive_result.get("success", False),
         )
     except Exception as error:
         logging.exception(

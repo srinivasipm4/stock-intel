@@ -1,4 +1,5 @@
 import ast
+import math
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ class FakeResponse:
             "success": True,
             "appended": self.submitted,
             "merged": 0,
+            "rejected": 0,
         }
 
 
@@ -39,6 +41,7 @@ class NewsBatchArchivingTests(unittest.TestCase):
             "datetime": datetime,
             "IST": ZoneInfo("Asia/Kolkata"),
             "logging": __import__("logging"),
+            "math": math,
             "parse_news_datetime": lambda value: datetime.fromisoformat(
                 value.replace("Z", "+00:00")
             ),
@@ -80,6 +83,7 @@ class NewsBatchArchivingTests(unittest.TestCase):
         ))
         self.assertEqual(result["submitted"], 205)
         self.assertEqual(result["appended"], 205)
+        self.assertEqual(result["rejected"], 0)
 
     def test_skips_invalid_rows_before_calling_apps_script(self):
         post = Mock(return_value=FakeResponse(1))
@@ -105,6 +109,8 @@ class NewsBatchArchivingTests(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["headline"], "Valid news")
         self.assertEqual(result["submitted"], 1)
+        self.assertEqual(result["rejected"], 1)
+        self.assertFalse(result["success"])
 
     def test_returns_success_without_network_for_empty_input(self):
         post = Mock()
@@ -113,6 +119,7 @@ class NewsBatchArchivingTests(unittest.TestCase):
         post.assert_not_called()
         self.assertTrue(result["success"])
         self.assertEqual(result["submitted"], 0)
+        self.assertEqual(result["rejected"], 0)
 
     def test_raises_on_apps_script_rejection(self):
         rejected = Mock()

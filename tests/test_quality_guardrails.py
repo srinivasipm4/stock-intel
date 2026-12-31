@@ -1,5 +1,6 @@
 import ast
 import logging
+import re
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -94,6 +95,57 @@ class AnalysisPromptGuardrailTests(unittest.TestCase):
         for label in ("order/contract value", "project cost", "capex/investment", "revenue", "profit", "debt", "penalty/claim"):
             self.assertIn(label, SOURCE)
         self.assertIn("Do not aggregate amounts from separate disclosures.", SOURCE)
+
+
+class AppsScriptDeploymentGateTests(unittest.TestCase):
+    def test_mainwatchlist_requires_staging_and_production_confirmation(self):
+        workflow = Path(".github/workflows/stock-intel.yml").read_text(encoding="utf-8")
+        self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true'", workflow)
+        self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true'", workflow)
+        self.assertIn("|| vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED", workflow)
+
+
+class AppsScriptRouteContractTests(unittest.TestCase):
+    def test_python_apps_script_routes_are_present_and_production_safe(self):
+        apps_script = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
+        self.assertIn('"type": "news_batch"', SOURCE)
+        self.assertIn('data.type === "news_batch"', apps_script)
+        self.assertIn('"type": "provider_usage_reserve"', SOURCE)
+        self.assertIn('data.type === "provider_usage_reserve"', apps_script)
+        self.assertNotIn("staging_test_inspect", apps_script)
+        self.assertNotIn("staging_test_cleanup", apps_script)
+
+    def test_standalone_and_date_handling_guardrails_are_present(self):
+        apps_script = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
+        self.assertNotIn("getActiveSpreadsheet", apps_script)
+        self.assertIn('Utilities.formatDate(value, "Asia/Kolkata", "yyyy-MM-dd")', apps_script)
+        self.assertIn('Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM")', apps_script)
+        self.assertIn("VOLUME_FAILED_TICKERS", apps_script)
+        self.assertIn('SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8")', SOURCE)
+
+    def test_news_batch_writer_reconciles_all_submitted_rows(self):
+        start = SOURCE.index("def record_news_articles_batch(")
+        end = SOURCE.index("def record_news_sentiment(", start)
+        body = SOURCE[start:end]
+        self.assertIn('result.get("rejected", -1)', body)
+        self.assertIn("appended + merged + rejected != len(payload_articles)", body)
+        self.assertIn('total["success"] = total["rejected"] == 0', body)
+        self.assertIn("math.isfinite(relevance_score)", body)
+        self.assertIn('article.get("link") or ""', body)
+        self.assertIn('article.get("alert_status") or "COLLECTED"', body)
+        self.assertIn('rejected=%s success=%s', SOURCE)
+        self.assertIn('"rejected": 0', SOURCE)
+
+    def test_production_and_staging_sheet_ids_match_their_owners(self):
+        production = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
+        staging = Path("apps_script/staging/Code.gs").read_text(encoding="utf-8")
+        workflow = Path(".github/workflows/apps-script-staging-smoke.yml").read_text(encoding="utf-8")
+        production_id = re.search(r'SPREADSHEET_ID:\s*"([^"]+)"', production).group(1)
+        staging_id = re.search(r'SPREADSHEET_ID:\s*"([^"]+)"', staging).group(1)
+        python_default = re.search(r'SHEET_ID = os.getenv\("GOOGLE_SHEET_ID", "([^"]+)"\)', SOURCE).group(1)
+        workflow_staging_id = re.search(r'GOOGLE_SHEET_ID:\s*"([^"]+)"', workflow).group(1)
+        self.assertEqual(production_id, python_default)
+        self.assertEqual(staging_id, workflow_staging_id)
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,21 +4,39 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feature/integrated-apps-script-staging-code
+      - fix/apps-script-production-code-review-20261231
     paths:
       - "apps_script/staging/Code.gs"
+      - "apps_script/production/Code.gs"
+      - "stock-intel.py"
+      - "tests/**"
+      - ".github/workflows/stock-intel.yml"
       - ".github/workflows/apps-script-staging-smoke.yml"
 
 permissions:
   contents: read
 
+concurrency:
+  group: apps-script-staging-smoke
+  cancel-in-progress: false
+
 jobs:
   staging-smoke:
-    name: Auth and no-write route checks
+    name: Auth, dry-run and isolated write acceptance
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 5
+    timeout-minutes: 15 # Full regression suite plus isolated persistent-write cleanup.
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Apps Script source syntax
+        run: |
+          node --check < apps_script/staging/Code.gs
+          node --check < apps_script/production/Code.gs
+
+      - name: Test Apps Script date, volume recovery and quota rollover
+        run: node tests/apps_script_runtime_regression.js
+
       - name: Verify staging endpoint is configured
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
@@ -30,6 +48,41 @@ jobs:
             https://script.google.com/macros/s/*/exec) ;;
             *) echo "Unexpected Apps Script URL format"; exit 1 ;;
           esac
+
+      - name: Set up Python for repository regression tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project test dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run full repository unit tests
+        env:
+          TELEGRAM_BOT_TOKEN: "unit-test-disabled"
+          TELEGRAM_CHAT_ID: "unit-test-disabled"
+          GOOGLE_SERVICE_ACCOUNT_JSON: "{}"
+          ALERT_API_SECRET: "unit-test-disabled"
+          ALERT_WEB_APP_URL: "https://example.invalid"
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify staging spreadsheet access is read-only
+        env:
+          GOOGLE_SHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os, gspread
+          credentials = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+          client = gspread.service_account_from_dict(credentials)
+          spreadsheet = client.open_by_key(os.environ["GOOGLE_SHEET_ID"])
+          required = {"Watchlist", "MainWatchlist", "Volume_History", "Alert_Log", "Daily_Batch_Log", "News_History"}
+          present = {worksheet.title for worksheet in spreadsheet.worksheets()}
+          missing = sorted(required - present)
+          assert not missing, f"Staging spreadsheet is missing required tabs: {missing}"
+          print("PASS: staging service account can read the isolated spreadsheet and all required tabs")
+          PY
+
 
       - name: Confirm invalid secret is rejected
         env:

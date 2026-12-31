@@ -23,8 +23,8 @@ on:
     # Python enforces weekday and market-hour guards; no exchange holiday lookup.
     - cron: "33,43,53 3 * * 1-5"
     - cron: "3,13,23,33,43,53 4-9 * * 1-5"
-    # TEMPORARILY PAUSED: re-enable only after the NewsBatchUsagePatch.gs
-    # Apps Script staging integration and acceptance checks have passed.
+    # TEMPORARILY PAUSED: re-enable only after staging acceptance AND the reviewed
+    # production Code.gs deployment have both been completed and verified.
     # MainWatchlist AI also has a hard 17:00 IST not-before gate in stock-intel.py.
     # - cron: "40 9 * * *"
     # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
@@ -67,11 +67,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Block MainWatchlist until Apps Script staging is confirmed
-        if: ${{ ((github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist')) && vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true' }}
+      - name: Block MainWatchlist until staging and production Apps Script are confirmed
+        if: ${{ ((github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist')) && (vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true' || vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true') }}
         run: |
-          echo "::error::MainWatchlist execution is paused until the Apps Script news_batch and provider_usage_reserve routes pass staging acceptance."
-          echo "After staging passes, set the repository Actions variable MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED=true and re-enable the 15:10 IST schedule in a reviewed change."
+          echo "::error::MainWatchlist execution remains paused until both staging acceptance and production Apps Script deployment are confirmed."
+          echo "Only after the production Code.gs candidate is explicitly approved, deployed and verified, set repository Actions variables MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED=true and MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED=true. Re-enable the schedule separately in a reviewed change."
           exit 1
 
       - name: Run stock monitor
