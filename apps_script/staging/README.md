@@ -1,63 +1,46 @@
 # Standalone Apps Script staging project
 
-This source combines the standalone Stock Intelligence Automation Apps Script supplied on 31 December 2026 with the reviewed NewsData/Tavily routes.
+This is the isolated staging counterpart to apps_script/production/Code.gs.
 
-## Current staging setup
+## Staging configuration
 
-- The source is configured for staging spreadsheet ID `10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY`.
-- It is deployed in the separate standalone Apps Script project **Stock Intelligence Automation - STAGING**.
-- The staging web app is configured to execute as the owner and allow access to anyone; requests are protected by the staging-only `ALERT_API_SECRET` Script Property.
-- GitHub Actions Environment `staging` contains the matching staging-only `ALERT_WEB_APP_URL` and `ALERT_API_SECRET` secrets.
-- Do not copy this staging configuration or its secret into the production Apps Script project.
-- The production Apps Script deployment, production spreadsheet and separate `Macro.gs` project remain untouched.
+- Spreadsheet ID: 10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY
+- Project: Stock Intelligence Automation - STAGING
+- The staging Script Property ALERT_API_SECRET and GitHub Actions staging environment secrets must match.
+- Do not copy the staging spreadsheet ID, URL, secret or staging-only helper routes into production.
+- Production and staging share the same reviewed route, quota, news-write, volume-recovery and date-handling functions. A parity harness checks the shared function bodies.
 
-## Added routes
+## Supported routes
 
-- `news_batch` -> `saveNewsArticlesBatch(data)`
-- `provider_usage_reserve` -> `reserveProviderCredit(data)`
+- news_batch -> saveNewsArticlesBatch(data)
+- provider_usage_reserve -> reserveProviderCredit(data)
+- daily batch progress get/save and latest
+- single-news archive and sentiment update
+- Alert_Log fallback
+- MainWatchlist volume-history collection
 
-Both routes are behind the existing shared-secret check in `doPost(e)`. Existing daily-batch, single-news, sentiment, Alert_Log fallback and volume-history functions are retained.
+All web routes are protected by ALERT_API_SECRET. The bulk news route supports dryRun: true. The quota route supports dryRun: true and must not change Script Properties during a dry-run.
 
-## Validation
+## Quotas
 
-The unit/integration harnesses run this source under a mocked Apps Script runtime and cover route dispatch, authentication, bulk archive upsert/deduplication, schema guards and provider quota-ledger behaviour.
+- Tavily: 950 monthly credits maximum (300 MainWatchlist, 500 Watchlist, 150 shared reserve), 2 credits per Advanced Search, with daily burst limits of 30 and 50 credits.
+- NewsData.io: 200 rolling-24-hour credits and 30 rolling-15-minute credits. Python request starts are paced 32 seconds apart. HTTP 429 is not retried.
+- Corrupt or unexpectedly missing initialized ledgers fail closed.
 
-The live staging smoke workflow checks:
-1. The staging URL and secrets are configured.
-2. An invalid secret is rejected.
-3. A valid secret can call the empty `news_batch` route without writing rows.
-4. An oversized batch is rejected before spreadsheet access.
+## Safety and data handling
 
-The live smoke checks are intentionally non-mutating. The two write-capable routes also support `dryRun: true`:
+- safeSheetText escapes formula-like news, AI, sentiment and alert strings before sheet writes.
+- Bulk news batches are capped at 100 articles, reject malformed rows individually and report append/merge/reject counts.
+- Volume ticker values are validated before they are interpolated into GOOGLEFINANCE formulas. Valid NSE/BSE symbols containing ampersands, such as M&M, are supported.
+- Volume history uses 25-stock batches, retries up to five failed tickers per continuation, and limits each ticker to three attempts per rotation. Legacy VOLUME_FAILED_TICKERS state is migrated to VOLUME_RETRY_TICKERS.
+- ISO timestamps with explicit time zones are converted to the configured Asia/Kolkata spreadsheet calendar date.
 
-- `news_batch` validates, deduplicates and calculates append/merge/reject counts against the real staging `News_History` rows, but skips every sheet write.
-- `provider_usage_reserve` evaluates the real staging quota ledger and returns the projected allow/deny decision, but skips every Script Properties write.
+## Testing and deployment
 
-Example request bodies (include the staging secret as usual):
+Offline CI checks production/staging parity, 21 quota scenarios, 12 archive/formula-safety scenarios, 9 volume-recovery scenarios and the full Python suite.
 
-```json
-{
-  "type": "news_batch",
-  "dryRun": true,
-  "articles": [{
-    "headline": "Staging dry-run acceptance check",
-    "source": "Staging Test",
-    "articleUrl": "https://example.test/staging-dry-run",
-    "matchedStockCodes": "NSE:DRYRUN",
-    "matchedStockNames": "Dry Run Test",
-    "relevanceScore": 1
-  }]
-}
-```
+The live staging acceptance workflow is separate and must be run only after deploying this staging source to the staging web app. It performs a uniquely tagged staging append, duplicate merge, read-back and scoped cleanup. Never point it at production.
 
-```json
-{
-  "type": "provider_usage_reserve",
-  "provider": "NewsData.io",
-  "purpose": "staging_dry_run",
-  "credits": 1,
-  "dryRun": true
-}
-```
+The production candidate is the complete apps_script/production/Code.gs file. apps_script/NewsBatchUsagePatch.gs is superseded and must not be deployed. After the production candidate is approved, merged and manually deployed, use the manual Production Apps Script Read-only Smoke workflow to verify quota routes and read-only access. That smoke performs dry-runs only and makes no provider API calls.
 
-A dry-run response includes `dryRun: true`. The unit harnesses assert that the sheet rows and Script Properties remain byte-for-byte unchanged. Live dry-run acceptance requires this updated source to be copied into the separate staging Apps Script project and redeployed; no production deployment is involved.
+MainWatchlist remains paused until production deployment is verified and its separate schedule re-enable is approved.
