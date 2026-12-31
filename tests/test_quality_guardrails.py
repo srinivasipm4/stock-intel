@@ -132,6 +132,7 @@ class AppsScriptRouteContractTests(unittest.TestCase):
         self.assertIn('article.get("link") or ""', body)
         self.assertIn('article.get("alert_status") or "COLLECTED"', body)
         self.assertIn('rejected=%s success=%s', SOURCE)
+        self.assertIn('"rejected": 0', SOURCE)
 
 if __name__ == "__main__":
     unittest.main()
