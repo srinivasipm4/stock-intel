@@ -1,0 +1,33 @@
+name: Production Apps Script Read-only Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_deployment:
+        description: "Select DEPLOYED only after copying and deploying the final production Code.gs."
+        required: true
+        type: choice
+        options:
+          - NOT_DEPLOYED
+          - DEPLOYED
+
+permissions:
+  contents: read
+
+jobs:
+  read-only-smoke:
+    if: ${{ inputs.confirm_production_deployment == 'DEPLOYED' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install HTTP client
+        run: pip install requests
+      - name: Verify production Apps Script without writes or provider calls
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: python tests/run_production_apps_script_readonly_smoke.py
