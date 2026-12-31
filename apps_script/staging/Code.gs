@@ -1164,8 +1164,8 @@ function reserveProviderCredit(data) {
     }
 
     timestamps.push(now);
-    properties.setProperty(propertyKey, JSON.stringify(timestamps));
-    if (needsInitialization) {
+    if (!dryRun) properties.setProperty(propertyKey, JSON.stringify(timestamps));
+    if (!dryRun && needsInitialization) {
       properties.setProperty(initializedKey, "true");
     }
     return jsonResponse({
