@@ -128,6 +128,9 @@ class AppsScriptRouteContractTests(unittest.TestCase):
         self.assertIn('result.get("rejected", -1)', body)
         self.assertIn("appended + merged + rejected != len(payload_articles)", body)
         self.assertIn('total["success"] = total["rejected"] == 0', body)
+        self.assertIn("math.isfinite(relevance_score)", body)
+        self.assertIn('article.get("link") or ""', body)
+        self.assertIn('article.get("alert_status") or "COLLECTED"', body)
         self.assertIn('rejected=%s success=%s', SOURCE)
 
 if __name__ == "__main__":
