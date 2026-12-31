@@ -27,7 +27,7 @@ All web routes are protected by ALERT_API_SECRET. The bulk news route supports d
 - NewsData.io: 200 rolling-24-hour credits and 30 rolling-15-minute credits. Python request starts are paced 32 seconds apart. HTTP 429 is not retried.
 - Corrupt or unexpectedly missing initialized ledgers fail closed.
 - Tavily does not publish the timezone for its first-of-month reset. The internal IST ledger holds reservations until 06:00 IST on day one (30 minutes after UTC month rollover), avoiding an early local reset without affecting market-hours monitoring. Because Tavily does not publish the timezone, verify the account dashboard's reset boundary and extend the grace if the provider confirms a later reset timezone.
-- The internal ledger reserves one credit before every attempted v1 request and does not refund ambiguous transport failures. This follows the v1 one-request/one-credit rule and avoids undercounting requests that may have reached the provider.
+- The internal ledger reserves one credit before every attempted v2 request and does not refund ambiguous transport failures. This follows the v2 one-request/one-credit rule and avoids undercounting requests that may have reached the provider.
 
 ## Safety and data handling
 
@@ -47,7 +47,7 @@ OpenRouter is pinned to its free router, and NVIDIA uses free NIM endpoints rath
 
 Offline CI checks production/staging parity, 21 quota scenarios, 12 archive/formula-safety scenarios, 9 volume-recovery scenarios and the full Python suite.
 
-The live staging acceptance workflow is separate and must be run only after deploying this staging source to the staging web app. It performs a uniquely tagged staging append, duplicate merge, read-back and scoped cleanup. Never point it at production.
+The live staging acceptance workflow is separate and must be run only after deploying this staging source to the staging web app. NewsData uses the v2 /api/2/news endpoint; no v1 endpoint is used. It performs a uniquely tagged staging append, duplicate merge, read-back and scoped cleanup. Never point it at production.
 
 The production candidate is the complete apps_script/production/Code.gs file. apps_script/NewsBatchUsagePatch.gs is superseded and must not be deployed. After the production candidate is approved, merged and manually deployed, use the manual Production Apps Script Read-only Smoke workflow to verify quota routes and read-only access. That smoke performs dry-runs only and makes no provider API calls.
 
