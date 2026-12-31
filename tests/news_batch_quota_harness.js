@@ -384,6 +384,39 @@ function testNewsDataMalformedLedgerFailsClosed() {
   }
 }
 
+function testDryRunReservationsNeverPersistLedgerChanges() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
+    mainwatchlist: 299, watchlist: 0, reserve: 0
+  }));
+  h.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201', '4');
+  const beforeTavily = JSON.stringify(h.properties.getProperties());
+  const tavily = h.reserve({ ...TAVILY_MAIN, dryRun: true });
+  assert.strictEqual(tavily.success, true);
+  assert.strictEqual(tavily.allowed, true);
+  assert.strictEqual(tavily.dryRun, true);
+  assert.strictEqual(tavily.used, 301);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), beforeTavily);
+
+  const news = createHarness(Date.UTC(2026, 11, 31, 12, 0, 0));
+  const beforeNews = JSON.stringify(news.properties.getProperties());
+  const newsResult = news.reserve({ ...NEWSDATA, dryRun: true });
+  assert.strictEqual(newsResult.success, true);
+  assert.strictEqual(newsResult.allowed, true);
+  assert.strictEqual(newsResult.dryRun, true);
+  assert.strictEqual(newsResult.used, 1);
+  assert.strictEqual(JSON.stringify(news.properties.getProperties()), beforeNews);
+
+  const denied = createHarness(dayOfDecember(1));
+  denied.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
+    mainwatchlist: 300, watchlist: 500, reserve: 150
+  }));
+  const beforeDenied = JSON.stringify(denied.properties.getProperties());
+  const deniedResult = denied.reserve({ ...TAVILY_MAIN, dryRun: true });
+  assert.strictEqual(deniedResult.allowed, false);
+  assert.strictEqual(JSON.stringify(denied.properties.getProperties()), beforeDenied);
+}
+
 function run() {
   testMonthlyTavilyAllocationsAndHardCap();
   testWatchlistCanUseTheSharedReserve();
@@ -397,7 +430,8 @@ function run() {
   testAdvancedSearchDoesNotExceedDailyCreditCap();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
-  process.stdout.write('Apps Script quota harness: 12 scenarios passed\n');
+  testDryRunReservationsNeverPersistLedgerChanges();
+  process.stdout.write('Apps Script quota harness: 13 scenarios passed\n');
 }
 
 run();
