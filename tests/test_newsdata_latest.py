@@ -182,6 +182,75 @@ class NewsDataPaginationTests(unittest.TestCase):
         self.assertEqual(report["article_count"], 1)
         self.assertEqual(report["http_status"], 429)
 
+    def test_rate_limit_checkpoint_is_not_retried_on_same_day(self):
+        import tempfile
+        from pathlib import Path
+
+        first_page = {
+            "status": "success",
+            "results": [article()],
+            "nextPage": "page-after-first",
+        }
+        rate_limited = response(
+            {"status": "error", "results": {"code": "RateLimit"}},
+            status=429,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint = Path(tmp) / "newsdata-checkpoint.json"
+            first_session = SimpleNamespace(
+                get=Mock(side_effect=[response(first_page), rate_limited])
+            )
+            first = fetch_latest_business_news(
+                "test-key",
+                session=first_session,
+                now=NOW,
+                request_interval_seconds=0,
+                checkpoint_path=checkpoint,
+                checkpoint_every_pages=1,
+            )
+            self.assertEqual(first["request_status"], "partial_success")
+            self.assertEqual(first["stop_reason"], "rate_limited_no_retry")
+            self.assertEqual(first["article_count"], 1)
+            self.assertEqual(first["checkpoint_status"], "rate_limited_no_retry")
+
+            same_day_session = SimpleNamespace(get=Mock())
+            same_day = fetch_latest_business_news(
+                "test-key",
+                session=same_day_session,
+                now=NOW,
+                request_interval_seconds=0,
+                checkpoint_path=checkpoint,
+            )
+            same_day_session.get.assert_not_called()
+            self.assertEqual(same_day["request_status"], "partial_success")
+            self.assertEqual(same_day["stop_reason"], "rate_limited_no_retry")
+            self.assertEqual(same_day["requests_this_invocation"], 0)
+            self.assertEqual(same_day["article_count"], 1)
+
+            next_day_session = SimpleNamespace(
+                get=Mock(return_value=response({
+                    "status": "success",
+                    "results": [article(article_id="next-day")],
+                }))
+            )
+            next_day = fetch_latest_business_news(
+                "test-key",
+                session=next_day_session,
+                now=NOW.replace(day=31),
+                request_interval_seconds=0,
+                checkpoint_path=checkpoint,
+            )
+            self.assertEqual(next_day_session.get.call_count, 1)
+            self.assertEqual(next_day["request_count"], 1)
+            self.assertEqual(next_day["stop_reason"], "no_more_pages")
+
+    def test_mainwatchlist_daily_collector_wires_newsdata_adapter(self):
+        source = Path("stock-intel.py").read_text(encoding="utf-8")
+        self.assertIn("def collect_newsdata_breaking_business_news(", source)
+        self.assertIn("fetch_latest_business_news(", source)
+        self.assertIn('globals().get("collect_newsdata_breaking_business_news")', source)
+        self.assertIn("collectors.append(newsdata_collector)", source)
+
     def test_stops_on_repeated_pagination_token(self):
         page = {"status": "success", "results": [article()], "nextPage": "same-token"}
         session = SimpleNamespace(get=Mock(side_effect=[
