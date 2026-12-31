@@ -121,6 +121,15 @@ class AppsScriptRouteContractTests(unittest.TestCase):
         self.assertIn("VOLUME_FAILED_TICKERS", apps_script)
         self.assertIn('SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8")', SOURCE)
 
+    def test_news_batch_writer_reconciles_all_submitted_rows(self):
+        start = SOURCE.index("def record_news_articles_batch(")
+        end = SOURCE.index("def record_news_sentiment(", start)
+        body = SOURCE[start:end]
+        self.assertIn('result.get("rejected", -1)', body)
+        self.assertIn("appended + merged + rejected != len(payload_articles)", body)
+        self.assertIn('total["success"] = total["rejected"] == 0', body)
+        self.assertIn('rejected=%s success=%s', SOURCE)
+
 if __name__ == "__main__":
     unittest.main()
 
