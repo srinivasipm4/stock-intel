@@ -248,6 +248,26 @@ function testDailyBatchGetMatchesISTDateValues() {
   assert.strictEqual(result.records[0].runDate, '2026-12-30');
 }
 
+
+function testIsoDateStringNormalizesToIndiaCalendarDate() {
+  const p = createProject({ tickers: [] });
+  assert.strictEqual(
+    p.context.normalizeDate('2026-12-29T18:30:00.000Z'),
+    '2026-12-30',
+    'UTC timestamp at 18:30 must become the next India calendar date'
+  );
+  assert.strictEqual(
+    p.context.alertLogDateKey('2026-12-29T18:30:00.000Z'),
+    '2026-12-30',
+    'Alert_Log duplicate keys must use the same India date normalization'
+  );
+  assert.strictEqual(
+    p.context.normalizeDate('2026-12-30'),
+    '2026-12-30',
+    'date-only strings must not be shifted'
+  );
+}
+
 function testFormulaLikeMainWatchlistTickerIsSkipped() {
   const project = createProject({ tickers: ['=IMPORTXML("bad")', 'NSE:SAFE'] });
   project.context.collectVolumeHistory();
@@ -264,6 +284,7 @@ function run() {
   testStandaloneLatestBatchReadUsesConfiguredSpreadsheet();
   testDailyBatchGetMatchesISTDateValues();
   testFormulaLikeMainWatchlistTickerIsSkipped();
-  process.stdout.write('Apps Script volume recovery harness: 7 scenarios passed\n');
+  testIsoDateStringNormalizesToIndiaCalendarDate();
+  process.stdout.write('Apps Script volume recovery harness: 8 scenarios passed\n');
 }
 run();
