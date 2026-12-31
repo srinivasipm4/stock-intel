@@ -627,7 +627,7 @@ def calculate_volume_metrics(volume_rows, stock):
         date_text = str(row[0]).strip()
         stock_code = str(row[1]).strip()
 
-        if stock_code != stock:
+        if _normalise_stock_code(stock_code) != _normalise_stock_code(stock):
             continue
 
         match = re.search(r"\d{4}-\d{2}-\d{2}", date_text)
