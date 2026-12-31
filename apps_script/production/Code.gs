@@ -444,7 +444,7 @@ function doPost(e) {
     if (
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !stock ||
-      !["-2%", "-5%", "-10%"].includes(alertLevel) ||
+      !["WEEKLY_-20%"].includes(alertLevel) ||
       !Number.isFinite(priceChange)
     ) {
       return jsonResponse({
