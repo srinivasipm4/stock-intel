@@ -60,4 +60,4 @@ assert(!production.includes('function cleanupStagingTestArticles('));
 assert(staging.includes('function stagingTestArticlePrefix('));
 assert(staging.includes('function inspectStagingTestArticle('));
 assert(staging.includes('function cleanupStagingTestArticles('));
-process.stdout.write('Production/staging Apps Script parity: 9 shared functions and isolation/quota checks passed\n');
+process.stdout.write('Production/staging Apps Script parity: 10 shared functions and isolation/quota checks passed\n');
