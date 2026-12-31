@@ -56,6 +56,16 @@ All routes remain behind ALERT_API_SECRET in doPost(e).
 - Existing VOLUME_FAILED_TICKERS values are migrated into VOLUME_RETRY_TICKERS. Retry batches are limited to five tickers, with at most three attempts per ticker per rotation; the normal MainWatchlist scan continues within the 25-item batch cap.
 - Malformed retry state fails closed instead of silently dropping failed tickers.
 
+## AI provider and zero-cost guard
+
+The code uses fixed model identifiers rather than arbitrary paid-model overrides: Gemini 3.8 Flash, NVIDIA Nemotron 3.5 Super VL and Lightning free NIM endpoints, Groq GPT-OSS 20B, OpenRouter's openrouter/free router, and Cloudflare Workers AI Llama 3.1 8B Instruct Fast.
+
+- OpenRouter is pinned to openrouter/free; do not replace it with a paid model.
+- NVIDIA calls use the published free NIM endpoints, not partner-hosted paid endpoints.
+- Cloudflare calls use the account's Workers AI endpoint and the free model identifier.
+- Groq GPT-OSS 20B is available on Groq's Free tier, but Groq's Developer tier is token-priced. The code cannot inspect the account's billing tier. Keep the Groq account on Free and do not add/enable Developer billing if the zero-cost requirement remains.
+- Provider API keys and free-tier quotas are account-side settings. A 429/limit response disables that provider for the remainder of the workflow run; HTTP 429 is not retried.
+
 ## Local regression tests
 
 The CI runs the following offline checks:
