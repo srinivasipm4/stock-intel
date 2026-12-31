@@ -68,6 +68,12 @@ function createHarness(startTimeMs) {
         if (format === 'yyyyMMdd') {
           return shifted.toISOString().slice(0, 10).replace(/-/g, '');
         }
+        if (format === 'dd') {
+          return shifted.toISOString().slice(8, 10);
+        }
+        if (format === 'HHmm') {
+          return shifted.toISOString().slice(11, 16).replace(':', '');
+        }
         throw new Error('Unexpected date format: ' + format);
       }
     },
