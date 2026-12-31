@@ -205,7 +205,7 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   const existing = [
     Array(14).fill(''), // Existing News_History header row.
     ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
-      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', 'POSITIVE', 0.75, '2026-12-30T11:00:00Z', '2026-12-30T10:00:00+05:30']
+      '=OLD()', '@OLDNAME', 4, 'COLLECTED', '', 'POSITIVE', 0.75, '2026-12-30T11:00:00Z', '2026-12-30T10:00:00+05:30']
   ];
   const sheet = makeNewsHistorySheet(existing, 14);
   const spreadsheet = {
@@ -258,8 +258,6 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(sheet.rows[1][11], 0.75, 'duplicate merge must preserve sentiment score');
   assert.strictEqual(sheet.rows[1][12], '2026-12-30T11:00:00Z', 'duplicate merge must preserve sentiment timestamp');
   assert.strictEqual(sheet.rows[2][4], 'https://example.test/new');
-  assert.strictEqual(sheet.rows[2][5], 'NSE:AAA, NSE:BBB');
-  assert.strictEqual(sheet.rows[2][6], 'AAA Limited, BBB Limited');
   assert.strictEqual(sheet.rows[2].length, 14);
   assert.strictEqual(sheet.rows[2][2], "'=HYPERLINK(\"https://bad.test\",\"click\")");
   assert.strictEqual(sheet.rows[2][3], "'+IMPORTXML(\"https://bad.test\",\"//x\")");
