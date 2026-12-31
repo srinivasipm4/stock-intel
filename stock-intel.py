@@ -584,7 +584,7 @@ def get_latest_volume(volume_rows, stock):
     for row in volume_rows or []:
         if len(row) < 3 or _normalise_stock_code(row[1]) != target:
             continue
-        match = re.search(r"\\d{4}-\\d{2}-\\d{2}", str(row[0]).strip())
+        match = re.search(r"\d{4}-\d{2}-\d{2}", str(row[0]).strip())
         volume = _market_number(row[2])
         if match and volume is not None:
             records.append((match.group(0), volume))
