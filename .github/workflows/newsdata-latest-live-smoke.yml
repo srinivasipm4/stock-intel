@@ -1,0 +1,42 @@
+name: NewsData.io Latest Business News Live Smoke (Isolated)
+
+on:
+  push:
+    branches:
+      - feature/newsdata-breaking-business
+    paths:
+      - ".github/workflows/newsdata-latest-live-smoke.yml"
+      - "newsdata_latest.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsdata-latest-live-smoke
+  cancel-in-progress: false
+
+jobs:
+  one-request-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile and make exactly one read-only request
+        env:
+          NEWSDATA_API_KEY: ${{ secrets.NEWSDATA_API_KEY || secrets.NEWS_DATA_API_KEY }}
+        run: |
+          python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
+          python newsdata_latest_live_probe.py
+      - name: Upload sanitized report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newsdata-latest-business-live-smoke
+          path: newsdata-latest-live-report.json
+          if-no-files-found: ignore
+          retention-days: 14

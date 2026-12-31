@@ -23,8 +23,8 @@ on:
     # Python enforces weekday and market-hour guards; no exchange holiday lookup.
     - cron: "33,43,53 3 * * 1-5"
     - cron: "3,13,23,33,43,53 4-9 * * 1-5"
-    # Daily MainWatchlist news and AI analysis at 17:01 IST (11:31 UTC).
-    - cron: "31 11 * * *"
+    # MainWatchlist daily collection starts at 15:10 IST (09:40 UTC); paced NewsData fetch finishes near 16:56 IST, then enrichment, archiving and AI run.
+    - cron: "40 9 * * *"
     # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
     - cron: "30 15 * * *"
 
@@ -33,11 +33,11 @@ jobs:
     # Serialize monitor executions so scheduled/manual batches cannot race
     # while selecting stocks or updating Daily_Batch_Log and alert state.
     concurrency:
-      group: stock-intel-monitor-${{ github.event_name == 'schedule' && github.event.schedule == '31 11 * * *' && 'mainwatchlist' || github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist' && 'mainwatchlist' || github.run_id }}
+      group: stock-intel-monitor-${{ github.event_name == 'schedule' && github.event.schedule == '40 9 * * *' && 'mainwatchlist' || github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist' && 'mainwatchlist' || github.run_id }}
       cancel-in-progress: false
     if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test' || github.event.inputs.run_mode == 'sheet_audit')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -54,6 +54,14 @@ jobs:
           restore-keys: |
             stock-intel-rss-${{ github.ref_name }}-
 
+      - name: Restore same-day NewsData pagination checkpoint
+        uses: actions/cache@v4
+        with:
+          path: .cache/stock-intel/newsdata-checkpoint.json
+          key: stock-intel-newsdata-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            stock-intel-newsdata-${{ github.ref_name }}-
+
       - name: Install dependencies
         run: pip install -r requirements.txt
 
@@ -67,6 +75,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           MARKETAUX_API_KEY: ${{ secrets.MARKETAUX_API_KEY }}
+          NEWS_DATA_API_KEY: ${{ secrets.NEWSDATA_API_KEY || secrets.NEWS_DATA_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TEJ_API_KEY: ${{ secrets.TEJ_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
@@ -75,8 +84,9 @@ jobs:
           NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
           NVIDIA_NIM_MODEL: ${{ vars.NVIDIA_NIM_MODEL }}
           RSS_CACHE_DB: .cache/stock-intel/rss.sqlite3
-          # MainWatchlist batch runs on its dedicated 17:00 IST schedule.
-          DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '31 11 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
+          NEWSDATA_CHECKPOINT_PATH: .cache/stock-intel/newsdata-checkpoint.json
+          # MainWatchlist batch starts at 15:10 IST; the NewsData fetch is paced so the AI phase follows after collection.
+          DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
 
 

@@ -1,0 +1,27 @@
+"""One-request read-only NewsData.io Latest endpoint smoke test."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from newsdata_latest import fetch_latest_business_news
+
+if __name__ == "__main__":
+    key = os.getenv("NEWSDATA_API_KEY") or os.getenv("NEWS_DATA_API_KEY", "")
+    report = fetch_latest_business_news(key, max_requests=1)
+    Path("newsdata-latest-live-report.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True, default=str),
+        encoding="utf-8",
+    )
+    print("NEWSDATA_LATEST_REQUEST_STATUS=" + str(report.get("request_status")))
+    print("NEWSDATA_LATEST_HTTP_STATUS=" + str(report.get("http_status", "n/a")))
+    print("NEWSDATA_LATEST_ERROR_CODE=" + str(report.get("error_code", "n/a")))
+    print("NEWSDATA_LATEST_ERROR_MESSAGE=" + str(report.get("error_message", "n/a"))[:240])
+    print("NEWSDATA_LATEST_COVERAGE_STATUS=" + str(report.get("coverage_status")))
+    print("NEWSDATA_LATEST_ARTICLE_COUNT=" + str(report.get("article_count", 0)))
+    print("NEWSDATA_LATEST_CREDITS_USED=" + str(report.get("credits_used", 0)))
+    print("NEWSDATA_LATEST_STOP_REASON=" + str(report.get("stop_reason", "n/a")))
+    print("NEWSDATA_LATEST_COUNTERS=" + json.dumps(report.get("counters", {}), sort_keys=True))
+    print("NEWSDATA_LATEST_DATE_SAMPLES=" + json.dumps(report.get("counters", {}).get("date_samples", []), sort_keys=True))
+    print("SHEETS_ACCESSED=false TELEGRAM_ACCESSED=false")

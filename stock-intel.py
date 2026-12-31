@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import gspread
 import requests
 from rss_cache import fetch_feed, canonicalize_url
+from newsdata_latest import fetch_latest_business_news
 import hashlib
 import time
 from google import genai
@@ -361,9 +362,236 @@ def parse_percentage(value):
     return number
 
 
+
+def _normalise_market_field_name(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def _get_market_field(stock, candidate_names):
+    """Look up a market-data field using case/punctuation-insensitive aliases."""
+    if not isinstance(stock, dict):
+        return None
+    for candidate in candidate_names:
+        wanted = _normalise_market_field_name(candidate)
+        for key, value in stock.items():
+            if (
+                _normalise_market_field_name(key) == wanted
+                and value is not None
+                and str(value).strip()
+            ):
+                return value
+    return None
+
+
+def _normalise_stock_code(value):
+    """Normalise NSE/BSE prefixes and common suffixes for sheet joins."""
+    code = str(value or "").strip().upper()
+    code = re.sub(r"^(NSE|BSE)\s*[:\-]\s*", "", code)
+    code = re.sub(r"\.(NS|BO)$", "", code)
+    return re.sub(r"[^A-Z0-9]", "", code)
+
+
+def load_mainwatchlist_lookup(spreadsheet):
+    """Read MainWatchlist once and index its market fields by normalised stock code."""
+    records = spreadsheet.worksheet(MAIN_WATCHLIST_TAB).get_all_records()
+    lookup = {}
+    for row_number, record in enumerate(records, start=2):
+        code = _get_market_field(
+            record,
+            ("CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker",
+             "Stock Ticker", "NSE Symbol", "BSE Symbol", "NSE Code", "BSE Code"),
+        )
+        key = _normalise_stock_code(code)
+        if not key:
+            logging.warning("MainWatchlist row %s has no usable stock code; skipped.", row_number)
+            continue
+        if key in lookup:
+            logging.warning("Duplicate MainWatchlist record for %s; latest row wins.", code)
+        lookup[key] = dict(record)
+    logging.info("Loaded %s stock records from MainWatchlist for market-data enrichment.", len(lookup))
+    return lookup
+
+
+def enrich_stocks_from_mainwatchlist(stocks, mainwatchlist_lookup):
+    """Merge non-empty market fields from MainWatchlist into Watchlist records."""
+    enriched = []
+    matched = 0
+    identity_fields = {
+        "CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker",
+        "Stock", "STOCK", "Company", "COMPANY", "Aliases", "ALIASES"
+    }
+    for original in stocks or []:
+        stock = dict(original)
+        code = _get_market_field(stock, ("CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker"))
+        main_record = mainwatchlist_lookup.get(_normalise_stock_code(code), {})
+        if main_record:
+            matched += 1
+            for key, value in main_record.items():
+                if key in identity_fields:
+                    continue
+                if (
+                    value is not None
+                    and str(value).strip()
+                    and _is_unavailable_market_value(stock.get(key))
+                ):
+                    stock[key] = value
+        enriched.append(stock)
+    logging.info(
+        "MainWatchlist enrichment for Watchlist: matched=%s unmatched=%s",
+        matched, max(0, len(enriched) - matched)
+    )
+    return enriched
+
+
+def _is_unavailable_market_value(value):
+    return str(value or "").strip().lower() in {
+        "", "-", "--", "na", "n/a", "not available", "none", "null", "#n/a"
+    }
+
+
+def _market_number(value):
+    if _is_unavailable_market_value(value):
+        return None
+    try:
+        return float(
+            str(value).replace(",", "").replace("₹", "").replace("INR", "").strip()
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def _format_percentage_metric(value):
+    if _is_unavailable_market_value(value):
+        return "Not available"
+    raw = str(value).strip()
+    if "%" in raw:
+        try:
+            return f"{float(raw.replace('%', '').replace(',', '').strip()):.2f}%"
+        except ValueError:
+            return raw
+    number = _market_number(raw)
+    if number is None:
+        return raw
+    if -1 < number < 1:
+        number *= 100
+    return f"{number:.2f}%"
+
+
+def _format_market_price(value):
+    if _is_unavailable_market_value(value):
+        return "Not available"
+    raw = str(value).strip()
+    if "₹" in raw:
+        return raw
+    try:
+        number = float(raw.replace(",", "").replace("INR", "").strip())
+    except (TypeError, ValueError):
+        return f"₹{raw}"
+    return f"₹{number:.2f}"
+
+
+def _format_pe_ratio(value):
+    if _is_unavailable_market_value(value):
+        return "Not available"
+    raw = str(value).strip()
+    if raw.lower().endswith("x"):
+        raw = raw[:-1].strip()
+    try:
+        number = float(raw.replace(",", "").strip())
+    except (TypeError, ValueError):
+        return raw
+    return f"{number:,.2f}"
+
+
+def format_market_snapshot(stock, day_change=None):
+    """Format current price, daily move, P/E, 52-week range and SMA from sheet values."""
+    current_price = _get_market_field(
+        stock,
+        (
+            "Current Price", "Current Market Price", "Last Traded Price",
+            "Last Price", "LTP", "CMP", "Price", "Close", "Closing Price"
+        ),
+    )
+    if day_change is None:
+        day_change = _get_market_field(
+            stock, ("Day Change", "Day Change %", "Change", "Change %", "% Change")
+        )
+    pe_ratio = _get_market_field(
+        stock,
+        (
+            "P/E Ratio", "PE Ratio", "P/E Ratio (TTM)", "PE Ratio (TTM)",
+            "Trailing P/E", "P/E (TTM)", "PE (TTM)", "P/E", "PE"
+        ),
+    )
+    week_low = _get_market_field(
+        stock,
+        (
+            "52-Week Low", "52 Week Low", "52W Low", "52 Week Low Price",
+            "52W Low Price", "Year Low", "52 Week Min"
+        ),
+    )
+    week_high = _get_market_field(
+        stock,
+        (
+            "52-Week High", "52 Week High", "52W High", "52 Week High Price",
+            "52W High Price", "Year High", "52 Week Max"
+        ),
+    )
+    sma_value = _get_market_field(
+        stock,
+        (
+            "SMA", "SMA %", "SMA Deviation", "SMA Deviation %",
+            "Price vs SMA", "SMA Distance %", "SMA Change %",
+            "SMA 20D %", "SMA 20 Day %"
+        ),
+    )
+    sma_label = "SMA"
+    if _is_unavailable_market_value(sma_value):
+        sma_price = _get_market_field(
+            stock,
+            (
+                "20 Day SMA", "20-Day SMA", "SMA 20", "SMA20",
+                "50 Day SMA", "50-Day SMA", "SMA 50", "SMA50",
+                "200 Day SMA", "200-Day SMA", "SMA 200", "SMA200"
+            ),
+        )
+        current_num = _market_number(current_price)
+        sma_num = _market_number(sma_price)
+        if current_num is not None and sma_num not in (None, 0):
+            sma_value = (current_num - sma_num) / sma_num * 100
+            sma_label = "SMA deviation"
+        else:
+            sma_value = None
+
+    return (
+        f"Current Price: {_format_market_price(current_price)}\n"
+        f"Day Change: {_format_percentage_metric(day_change)}\n"
+        f"P/E Ratio: {_format_pe_ratio(pe_ratio)}\n"
+        f"52-Week Low/High: {_format_market_price(week_low)} - "
+        f"{_format_market_price(week_high)}\n"
+        f"{sma_label}: {_format_percentage_metric(sma_value)}"
+    )
+
+
 # --------------------------------------------------
 # Read volume history and calculate indicators
 # --------------------------------------------------
+
+def get_latest_volume(volume_rows, stock):
+    """Return the latest recorded volume for a stock from Volume_History."""
+    records = []
+    target = _normalise_stock_code(stock)
+    for row in volume_rows or []:
+        if len(row) < 3 or _normalise_stock_code(row[1]) != target:
+            continue
+        match = re.search(r"\d{4}-\d{2}-\d{2}", str(row[0]).strip())
+        volume = _market_number(row[2])
+        if match and volume is not None:
+            records.append((match.group(0), volume))
+    if not records:
+        return None
+    return sorted(records, key=lambda item: item[0])[-1][1]
+
 
 def calculate_volume_metrics(volume_rows, stock):
     records = []
@@ -375,7 +603,7 @@ def calculate_volume_metrics(volume_rows, stock):
         date_text = str(row[0]).strip()
         stock_code = str(row[1]).strip()
 
-        if stock_code != stock:
+        if _normalise_stock_code(stock_code) != _normalise_stock_code(stock):
             continue
 
         match = re.search(r"\d{4}-\d{2}-\d{2}", date_text)
@@ -694,7 +922,7 @@ NEWS_PROVIDER_DISABLED = {}
 
 def _news_usage_entry(provider_name):
     return NEWS_PROVIDER_USAGE.setdefault(provider_name, {
-        "attempts": 0, "successes": 0, "failures": 0,
+        "attempts": 0, "requests": 0, "successes": 0, "failures": 0,
         "rate_limited": 0, "skipped": 0
     })
 
@@ -725,9 +953,78 @@ def _log_news_provider_usage_summary():
     for provider_name in sorted(NEWS_PROVIDER_USAGE):
         stats = NEWS_PROVIDER_USAGE[provider_name]
         logging.info(
-            "NEWS_USAGE provider=%s attempts=%s successes=%s failures=%s rate_limited=%s skipped_after_breaker=%s",
-            provider_name, stats["attempts"], stats["successes"], stats["failures"], stats["rate_limited"], stats["skipped"]
+            "NEWS_USAGE provider=%s attempts=%s requests=%s successes=%s failures=%s rate_limited=%s skipped_after_breaker=%s",
+            provider_name, stats["attempts"], stats.get("requests", 0), stats["successes"], stats["failures"], stats["rate_limited"], stats["skipped"]
         )
+
+
+# Tavily free-tier budget: keep 50 of 1,000 credits unallocated.
+# Advanced trigger searches cost 2 credits each. The 300/500/150 credit split
+# supports 150 MainWatchlist, 250 Watchlist and 75 shared-reserve searches
+# per month (475 total maximum when the reserve is fully used).
+TAVILY_MONTHLY_PROJECT_CREDIT_LIMIT = 950
+MAINWATCHLIST_TAVILY_MONTHLY_ALLOCATION = 300
+WATCHLIST_TAVILY_MONTHLY_ALLOCATION = 500
+TAVILY_MONTHLY_RESERVE = 150
+TAVILY_ADVANCED_SEARCH_CREDITS = 2
+
+# Daily burst guards are measured in credits, not requests. The 3:5 ratio
+# allows up to 15 MainWatchlist and 25 Watchlist Advanced searches per day.
+MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 30
+WATCHLIST_TAVILY_DAILY_CREDIT_LIMIT = 50
+
+
+def reserve_provider_credit(provider_name, purpose, credits=1):
+    """Atomically reserve provider credits in Apps Script before an external call.
+
+    Tavily trigger searches reserve two credits per Advanced Search. NewsData
+    requests retain their one-request/one-credit reservation. The shared
+    ledger enforces monthly allocations, reserve, hard cap and daily burst guards.
+    """
+    api_url = os.getenv("ALERT_WEB_APP_URL")
+    api_secret = os.getenv("ALERT_API_SECRET")
+    if not api_url or not api_secret:
+        logging.warning(
+            "%s search skipped: provider-credit reservation endpoint is not configured.",
+            provider_name
+        )
+        return False
+
+    try:
+        response = requests.post(
+            api_url,
+            json={
+                "secret": api_secret,
+                "type": "provider_usage_reserve",
+                "provider": provider_name,
+                "purpose": purpose,
+                "credits": credits,
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("success") or not result.get("allowed"):
+            logging.info(
+                "%s search skipped by shared monthly/daily credit gate: "
+                "purpose=%s credits=%s used=%s limit=%s",
+                provider_name, purpose, credits, result.get("used"), result.get("limit")
+            )
+            return False
+        logging.info(
+            "%s credits reserved: purpose=%s reserved=%s used=%s "
+            "monthly_remaining=%s daily_remaining=%s charged_bucket=%s",
+            provider_name, purpose, credits, result.get("used"),
+            result.get("remaining"), result.get("dailyRemaining"),
+            result.get("chargedBucket")
+        )
+        return True
+    except Exception as error:
+        logging.warning(
+            "%s search skipped: could not reserve a free-tier credit safely: %s",
+            provider_name, error
+        )
+        return False
 
 
 def collect_marketaux_news(stocks):
@@ -1633,26 +1930,59 @@ def search_tavily_stock_news(
     stock_name,
     stock_code,
     company_name,
-    aliases=""
+    aliases="",
+    purpose="watchlist_alert",
+    time_range="week",
+    movement_change=None,
+    movement_window="day",
+    return_answer=False,
 ):
-    """Search recent news for one stock when a major price alert occurs."""
+    """Run one Advanced Tavily search and optionally return its generated answer.
+
+    Every trigger search costs two credits. The default list return is retained
+    for compatibility with any existing helper callers; trigger paths request
+    the structured result containing both articles and Tavily's answer.
+    """
+    def finish(articles, answer="", credits=0):
+        if return_answer:
+            return {
+                "articles": articles,
+                "answer": answer,
+                "credits": credits,
+            }
+        return articles
 
     if _news_provider_is_disabled("Tavily"):
-        return []
+        return finish([])
     api_key = os.getenv("TAVILY_API_KEY")
-
     if not api_key:
         logging.warning("Tavily API key is not configured.")
-        return []
+        return finish([])
+
+    if not reserve_provider_credit(
+        "Tavily", purpose, credits=TAVILY_ADVANCED_SEARCH_CREDITS
+    ):
+        _news_usage_entry("Tavily")["skipped"] += 1
+        NEWS_PROVIDER_DISABLED["Tavily"] = (
+            "Shared daily credit reservation denied or unavailable."
+        )
+        return finish([])
 
     identity = company_name or stock_name
-    query = (
-        f'"{identity}" {stock_code} '
-        f'NSE BSE shares stock latest news announcement'
+    movement_text = (
+        f"{movement_window} price change {float(movement_change):+.2f}%"
+        if movement_change is not None
+        else f"{movement_window} price decline"
     )
-
+    query = (
+        f'"{identity}" {stock_code} NSE BSE Indian shares stock '
+        f"{movement_text}. What recent company-specific announcements, "
+        "exchange disclosures, regulatory actions, sector developments or "
+        "market events may explain this fall? Prioritise recent reliable "
+        "sources and distinguish reported facts from possible explanations."
+    )
     if aliases:
-        query += f" {aliases}"
+        query += f" Company aliases: {aliases}"
 
     try:
         _news_usage_entry("Tavily")["attempts"] += 1
@@ -1665,23 +1995,51 @@ def search_tavily_stock_news(
             json={
                 "query": query,
                 "topic": "news",
-                "search_depth": "basic",
-                "days": 7,
+                "search_depth": "advanced",
+                "time_range": time_range,
+                "filter_by_published_date": True,
                 "max_results": 5,
-                "include_answer": False,
-                "include_raw_content": False
+                "include_answer": "basic",
+                "include_raw_content": False,
+                "auto_parameters": False,
+                "include_usage": True,
             },
             timeout=30
         )
 
         response.raise_for_status()
-        _news_usage_entry("Tavily")["successes"] += 1
         payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Tavily returned an invalid response shape.")
+        _news_usage_entry("Tavily")["successes"] += 1
+        usage = payload.get("usage")
+        actual_credits = usage.get("credits") if isinstance(usage, dict) else None
+        logging.info(
+            "TAVILY_USAGE purpose=%s search_depth=advanced reserved_credits=%s "
+            "actual_credits=%s request_id=%s",
+            purpose, TAVILY_ADVANCED_SEARCH_CREDITS, actual_credits,
+            payload.get("request_id", "unavailable")
+        )
+        if actual_credits is not None:
+            try:
+                if int(actual_credits) > TAVILY_ADVANCED_SEARCH_CREDITS:
+                    NEWS_PROVIDER_DISABLED["Tavily"] = (
+                        "Unexpected Tavily usage above the two-credit reservation."
+                    )
+                    logging.error(
+                        "Tavily reported %s credits for a two-credit Advanced Search; "
+                        "disabling further Tavily calls for this run.",
+                        actual_credits
+                    )
+            except (TypeError, ValueError):
+                logging.warning("Tavily returned a non-numeric usage.credits value.")
 
         articles = []
         excluded_non_news = 0
-
         for result in payload.get("results", []):
+            if not isinstance(result, dict):
+                excluded_non_news += 1
+                continue
             title = str(result.get("title", "")).strip()
             link = str(result.get("url", "")).strip()
             published = str(result.get("published_date") or "").strip()
@@ -1700,9 +2058,6 @@ def search_tavily_stock_news(
                     searchable_result
                 ))
             )
-
-            # News results must have a publication date and must not be
-            # generic company profiles or search-provider knowledge pages.
             if is_profile_page or not published:
                 excluded_non_news += 1
                 continue
@@ -1720,19 +2075,21 @@ def search_tavily_stock_news(
                 "link": link,
                 "published": published,
                 "source": source,
-                "description": description
+                "description": description,
+                "provider": "Tavily",
+                "breaking_news": False,
             })
 
         logging.info(
             "Tavily returned %s usable news articles for %s (%s); "
             "excluded %s profile, undated or invalid results",
-            len(articles),
-            stock_name,
-            stock_code,
-            excluded_non_news
+            len(articles), stock_name, stock_code, excluded_non_news
         )
-
-        return articles
+        return finish(
+            articles,
+            str(payload.get("answer") or "").strip(),
+            actual_credits or TAVILY_ADVANCED_SEARCH_CREDITS
+        )
 
     except Exception as error:
         stats = _news_usage_entry("Tavily")
@@ -1740,11 +2097,95 @@ def search_tavily_stock_news(
             _record_news_provider_failure("Tavily", error)
         logging.warning(
             "Tavily search failed for %s (%s): %s",
-            stock_name,
-            stock_code,
-            error
+            stock_name, stock_code, error
         )
-        return []
+        return finish([])
+
+
+def format_tavily_trigger_summary(search_result, max_chars=180):
+    """Extract a brief catalyst explanation without source/provider attribution."""
+    result = search_result if isinstance(search_result, dict) else {}
+    answer = re.sub(r"\s+", " ", str(result.get("answer") or "")).strip()
+    if not answer:
+        answer = "No specific recent catalyst was identified in the available information."
+    answer = re.sub(
+        r"(?i)\b(?:Tavily|Gemini|Groq|OpenRouter|NVIDIA NIM|Nemotron|Cloudflare Workers AI)\b",
+        "available research",
+        answer,
+    )
+
+    limit = max(40, int(max_chars))
+    if len(answer) > limit:
+        clipped = answer[:limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
+        answer = (clipped or answer[:limit - 1]) + "…"
+    return answer
+
+
+def format_trigger_explanation(tavily_summary, ai_analysis, max_ai_chars=850):
+    """Render catalyst, valuation/technical assessment and alert action without provider names."""
+    assessment = re.sub(r"\r\n?", "\n", str(ai_analysis or "")).strip()
+    assessment = re.sub(
+        r"(?i)\b(?:Tavily|Gemini|Groq|OpenRouter|NVIDIA NIM|Nemotron|Cloudflare Workers AI)\b",
+        "available research",
+        assessment,
+    )
+    assessment = re.sub(
+        r"(?im)^\s*(?:AI NEWS ANALYSIS|TAVILY EXPLANATION)\s*:?\s*",
+        "",
+        assessment,
+    ).strip()
+
+    def extract_section(text, heading, next_headings):
+        stop = "|".join(re.escape(item) for item in next_headings)
+        pattern = (
+            r"(?ims)^\s*" + re.escape(heading) + r"\s*:\s*(.*?)"
+            + (r"(?=^\s*(?:" + stop + r")\s*:|\Z)" if stop else r"\Z")
+        )
+        match = re.search(pattern, text)
+        return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
+
+    ai_catalyst = extract_section(
+        assessment,
+        "Drop Catalyst / News",
+        ("Valuation & Technical Context", "Actionable Advice"),
+    )
+    valuation = extract_section(
+        assessment,
+        "Valuation & Technical Context",
+        ("Actionable Advice",),
+    )
+    if not valuation:
+        # Backward-compatible handling for progress records saved by an older run.
+        legacy = re.sub(r"(?im)^\s*(?:NEWS SCAN|RELEVANT DEVELOPMENTS|POSSIBLE IMPACT|ASSESSMENT)\s*:?\s*", "", assessment)
+        legacy = re.sub(r"\s+", " ", legacy).strip()
+        valuation = (
+            legacy[:max_ai_chars].rstrip()
+            if legacy else
+            "P/E, 52-week range, SMA and volume metrics are shown above; "
+            "interpret them alongside sector and earnings context."
+        )
+
+    catalyst = re.sub(r"\s+", " ", str(tavily_summary or "")).strip()
+    if not catalyst:
+        catalyst = ai_catalyst
+    elif ai_catalyst and ai_catalyst.lower() not in catalyst.lower():
+        catalyst = f"{catalyst} {ai_catalyst}"
+
+    if not catalyst:
+        catalyst = "No specific recent catalyst was identified; the reason for the decline remains unverified."
+    if len(catalyst) > 360:
+        catalyst = catalyst[:357].rsplit(" ", 1)[0].rstrip() + "..."
+
+    valuation = re.sub(r"\s+", " ", valuation).strip()
+    if len(valuation) > max_ai_chars:
+        valuation = valuation[:max_ai_chars - 3].rsplit(" ", 1)[0].rstrip() + "..."
+
+    return (
+        f"Drop Catalyst / News: {catalyst}\n"
+        f"Valuation & Technical Context: {valuation}\n"
+        "Actionable Advice: Alert — monitor further disclosures and price/volume "
+        "confirmation; this is not a buy or sell recommendation."
+    )
 
 
 AI_RETRYABLE_STATUS_CODES = {408, 425, 500, 502, 503, 504}
@@ -2169,8 +2610,10 @@ def analyze_stock_drop(
     volume_metrics=None,
     sector="",
     daily_change=None,
-    weekly_change=None
-):    
+    weekly_change=None,
+    market_snapshot="",
+    external_catalyst_summary=""
+):
     """Analyse a stock decline using stock-specific news and AI fallbacks."""
     global GEMINI_QUOTA_EXHAUSTED
 
@@ -2294,6 +2737,11 @@ def analyze_stock_drop(
     stock_context = format_stock_context(
         sector, volume_metrics, daily_change, weekly_change
     )
+    market_snapshot = str(market_snapshot or (
+        f"Day Change: {daily_change:+.2f}%"
+        if daily_change is not None else "Market price and valuation metrics are unavailable."
+    )).strip()
+    external_catalyst_summary = str(external_catalyst_summary or "").strip()
 
     if include_daily_context or include_watchlist_context:
         news_text = "\n\n".join(
@@ -2325,6 +2773,10 @@ Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 {stock_context}
+Market price and valuation metrics from the stock sheet:
+{market_snapshot}
+Additional possible catalyst summary to assess:
+{external_catalyst_summary or "No separate catalyst summary is available."}
 
 The following articles were pre-screened as direct company, related-sector,
 or broad market context. Each is labelled with its relevance category and reason.
@@ -2418,6 +2870,10 @@ Other names / aliases: {aliases}
 Stock code: {stock_code}
 {change_label}: {price_change:.2f}%
 {stock_context}
+Market price and valuation metrics from the stock sheet:
+{market_snapshot}
+Additional possible catalyst summary to assess:
+{external_catalyst_summary or "No separate catalyst summary is available."}
 
 The following articles were selected because they appear relevant
 to this company. Relevance does not prove causation.
@@ -2457,6 +2913,25 @@ Never mention which AI provider or model generated the response, or
 that a backup provider was used.
 Do not use Markdown bold markers or asterisks.
 Keep the response concise.
+"""
+
+    prompt += """
+Return the final alert analysis under these exact headings, in English:
+Drop Catalyst / News: State the strongest evidence-supported possible
+explanation. Incorporate the additional catalyst summary only where it
+agrees with or is supported by the supplied news. Clearly mark uncertain
+explanations as possible, not confirmed. If no catalyst is established,
+say so briefly.
+Valuation & Technical Context: Briefly interpret only the supplied P/E,
+52-week low/high, SMA, price-change and volume figures. Do not call a
+stock cheap, fairly valued, undervalued or a buying opportunity from P/E
+alone; do not invent a peer comparison or missing technical value.
+Actionable Advice: Use "Alert" and give a short monitoring instruction.
+Do not issue a personalised buy/sell recommendation.
+Do not name any search service, AI provider, model or fallback provider.
+Keep the entire response concise and remove provider/source-attribution
+labels. Retain a source name/link only when it directly supports a
+specific factual claim.
 """
 
     test_openrouter_only = os.getenv("TEST_OPENROUTER_ONLY") == "true"
@@ -2608,7 +3083,9 @@ def analyze_weekly_stock_change(
     news_items,
     volume_metrics=None,
     sector="",
-    daily_change=None
+    daily_change=None,
+    market_snapshot="",
+    external_catalyst_summary=""
 ):
     """Analyse a stock using its Weekly % Change and matched news."""
 
@@ -2623,7 +3100,9 @@ def analyze_weekly_stock_change(
         include_daily_context=True,
         volume_metrics=volume_metrics,
         sector=sector,
-        daily_change=daily_change
+        daily_change=daily_change,
+        market_snapshot=market_snapshot,
+        external_catalyst_summary=external_catalyst_summary
     )
 
 def analyze_news_sentiment(article):
@@ -3042,6 +3521,91 @@ def record_news_article(article):
         result.get("duplicate", False)
     )
 
+def record_news_articles_batch(articles, chunk_size=100):
+    """Archive MainWatchlist articles in bounded Apps Script batches.
+
+    The single-article record_news_article() remains unchanged for the
+    frequent Watchlist path. Apps Script's news_batch route must be deployed
+    before this MainWatchlist bulk writer is enabled.
+    """
+    if not articles:
+        return {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+
+    batch_size = max(1, min(int(chunk_size), 100))
+    total = {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+    collected_date = datetime.now(IST).strftime("%Y-%m-%d")
+
+    for start in range(0, len(articles), batch_size):
+        payload_articles = []
+        for article in articles[start:start + batch_size]:
+            try:
+                published_dt = parse_news_datetime(article["published"])
+            except (KeyError, TypeError, ValueError) as error:
+                logging.warning(
+                    "Skipping MainWatchlist archive item with invalid publication date: %s (%s)",
+                    article.get("title", "Unknown"), error
+                )
+                continue
+
+            article_url = str(article.get("link", "")).strip()
+            title = str(article.get("title", "")).strip()
+            source = str(article.get("source", "")).strip()
+            if not article_url.startswith(("https://", "http://")) or not title or not source:
+                logging.warning(
+                    "Skipping invalid MainWatchlist archive item: %s",
+                    title or article_url or "missing title/URL"
+                )
+                continue
+
+            payload_articles.append({
+                "publishedDate": published_dt.strftime("%Y-%m-%d"),
+                "publishedTimestamp": published_dt.isoformat(),
+                "collectedDate": collected_date,
+                "headline": title,
+                "source": source,
+                "articleUrl": article_url,
+                "matchedStockCodes": str(article.get("matched_stock_codes", "")),
+                "matchedStockNames": str(article.get("matched_stock_names", "")),
+                "relevanceScore": article.get("relevance_score", 0),
+                "alertStatus": article.get("alert_status", "COLLECTED"),
+                "lastAnalysedDate": "",
+            })
+
+        if not payload_articles:
+            continue
+
+        response = requests.post(
+            ALERT_WEB_APP_URL,
+            json={
+                "secret": ALERT_API_SECRET,
+                "type": "news_batch",
+                "articles": payload_articles,
+            },
+            timeout=60,
+            allow_redirects=True,
+        )
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as error:
+            raise RuntimeError("News batch archive returned an unreadable response.") from error
+        if not result.get("success"):
+            raise RuntimeError(f"News batch archive rejected a chunk: {result}")
+
+        total["submitted"] += len(payload_articles)
+        total["appended"] += int(result.get("appended", 0) or 0)
+        total["merged"] += int(result.get("merged", 0) or 0)
+        logging.info(
+            "MainWatchlist news archive batch %s: submitted=%s appended=%s merged=%s",
+            (start // batch_size) + 1,
+            len(payload_articles),
+            result.get("appended", 0),
+            result.get("merged", 0),
+        )
+
+    return total
+
+
 def record_news_sentiment(article, sentiment, sentiment_score):
     response = requests.post(
         ALERT_WEB_APP_URL,
@@ -3386,6 +3950,83 @@ def canonicalize_news_url(value):
     return canonicalize_url(value)
 
 
+def collect_newsdata_breaking_business_news():
+    """Fetch bounded paginated India/English business-breaking news for the daily batch only."""
+    provider = "NewsData.io"
+    if _news_provider_is_disabled(provider):
+        return []
+    api_key = os.getenv("NEWSDATA_API_KEY") or os.getenv("NEWS_DATA_API_KEY")
+    if not api_key:
+        logging.info("NewsData.io skipped: NEWSDATA_API_KEY is not configured.")
+        return []
+
+    stats = _news_usage_entry(provider)
+    try:
+        stats["attempts"] += 1
+        stats.setdefault("requests", 0)
+        checkpoint_path = os.getenv(
+            "NEWSDATA_CHECKPOINT_PATH",
+            ".cache/stock-intel/newsdata-checkpoint.json"
+        )
+        report = fetch_latest_business_news(
+            api_key,
+            max_requests=200,
+            request_interval_seconds=32,
+            checkpoint_path=checkpoint_path,
+            before_request=lambda: reserve_provider_credit(
+                "NewsData.io", "mainwatchlist_daily"
+            ),
+        )
+        stats["requests"] += int(report.get("requests_this_invocation", 0) or 0)
+        if report.get("request_status") not in {"success", "partial_success"}:
+            stats["failures"] += 1
+            http_status = report.get("http_status")
+            if http_status == 429 or (
+                isinstance(http_status, int) and 400 <= http_status < 500
+            ):
+                NEWS_PROVIDER_DISABLED[provider] = (
+                    f"HTTP {http_status}: {str(report.get('error_message') or 'provider rejected request')[:180]}"
+                )
+                logging.warning(
+                    "NewsData.io disabled for the remainder of this run: %s",
+                    NEWS_PROVIDER_DISABLED[provider]
+                )
+            logging.warning(
+                "NewsData.io request did not succeed: status=%s http=%s code=%s message=%s",
+                report.get("request_status"), http_status,
+                report.get("error_code"), report.get("error_message")
+            )
+            return []
+        stats["successes"] += 1
+        counters = report.get("counters", {})
+        articles = report.get("articles", [])
+        logging.info(
+            "NEWSDATA_LATEST request_status=%s coverage_status=%s total_results=%s "
+            "accepted=%s rejected_metadata=%s rejected_date=%s rejected_duplicate=%s "
+            "request_count_total=%s credits_used_total=%s requests_this_run=%s "
+            "checkpoint=%s resumed=%s stop_reason=%s",
+            report.get("request_status"),
+            report.get("coverage_status"),
+            report.get("total_results", 0),
+            counters.get("accepted", len(articles)),
+            counters.get("rejected_metadata", 0),
+            counters.get("rejected_date", 0),
+            counters.get("rejected_duplicate", 0),
+            report.get("request_count", 0),
+            report.get("credits_used", report.get("request_count", 0)),
+            report.get("requests_this_invocation", 0),
+            report.get("checkpoint_status", "not_configured"),
+            report.get("resumed_from_checkpoint", False),
+            report.get("stop_reason", "unknown"),
+        )
+        return articles
+    except Exception as error:
+        if stats["attempts"] > stats["successes"] + stats["failures"]:
+            _record_news_provider_failure(provider, error)
+        logging.warning("NewsData.io latest business-news collection failed safely: %s", error)
+        return []
+
+
 def collect_daily_batch_news(stocks):
     """Collect recent RSS and one Marketaux batch for MainWatchlist."""
     all_news = []
@@ -3395,6 +4036,12 @@ def collect_daily_batch_news(stocks):
         collect_media_rss,
         collect_government_rss,
     ]
+    # NewsData.io is called only in this daily MainWatchlist collection path.
+    # Keep the dynamic lookup so focused AST-based tests can load this function
+    # without importing optional provider integrations.
+    newsdata_collector = globals().get("collect_newsdata_breaking_business_news")
+    if callable(newsdata_collector):
+        collectors.append(newsdata_collector)
     seen_urls = {}
 
     def add_recent_articles(articles, collector_name):
@@ -3424,11 +4071,16 @@ def collect_daily_batch_news(stocks):
                 for field in ("description", "summary", "entities", "company_names", "security_codes"):
                     if not existing.get(field) and article.get(field):
                         existing[field] = article[field]
-                for field in ("sector_hint_tags", "macro_event_tags"):
+                for field in ("sector_hint_tags", "macro_event_tags", "ai_tag", "category"):
                     merged_tags = set(existing.get(field, []) or [])
                     merged_tags.update(article.get(field, []) or [])
                     if merged_tags:
                         existing[field] = sorted(merged_tags)
+                for field in ("description", "summary", "provider_article_id", "sentiment"):
+                    if not existing.get(field) and article.get(field):
+                        existing[field] = article[field]
+                if article.get("breaking_news"):
+                    existing["breaking_news"] = True
                 duplicates_merged += 1
                 continue
             article_copy = dict(article)
@@ -3499,7 +4151,8 @@ def _daily_article_search_text(article):
             str(article.get("company_names", "")),
             str(article.get("security_codes", "")),
             str(article.get("sector_hint_tags", "")),
-            str(article.get("macro_event_tags", ""))
+            str(article.get("macro_event_tags", "")),
+            str(article.get("ai_tag", ""))
         ]).lower()
     ).strip()
 
@@ -3870,6 +4523,80 @@ def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days
     return 0 < age_days <= int(lookback_days)
 
 
+def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
+    """Search only fresh weekly -20% priority events, never normal rotation stocks."""
+    explanations = {}
+    if not os.getenv("TAVILY_API_KEY") or not stocks:
+        return daily_news, explanations
+
+    # A two-credit Advanced Search is charged per trigger, not per crossed
+    # threshold. The existing 30-search daily guard is now expressed in credits.
+    max_searches = MAINWATCHLIST_TAVILY_DAILY_CREDIT_LIMIT // TAVILY_ADVANCED_SEARCH_CREDITS
+    priority_stocks = [
+        stock for stock in stocks
+        if bool(stock.get("_fresh_weekly_crossing", False))
+    ]
+    seen_urls = {
+        canonicalize_news_url(str(article.get("link", "")))
+        for article in daily_news
+        if str(article.get("link", "")).strip()
+    }
+    searched = 0
+    added = 0
+
+    for stock in priority_stocks:
+        if searched >= max_searches:
+            logging.warning(
+                "MainWatchlist Tavily daily burst cap reached; %s priority "
+                "trigger(s) remain without Tavily enrichment.",
+                len(priority_stocks) - searched
+            )
+            break
+        code = str(stock.get("CODE", "")).strip()
+        name = str(stock.get("STOCK", code)).strip()
+        if not code:
+            continue
+
+        search_result = search_tavily_stock_news(
+            stock_name=name,
+            stock_code=code,
+            company_name=str(stock.get("COMPANY", "")).strip(),
+            aliases=str(stock.get("ALIASES", "")).strip(),
+            purpose="mainwatchlist_daily",
+            time_range="week",
+            movement_change=stock.get("_priority_crossing_value"),
+            movement_window="week",
+            return_answer=True,
+        )
+        searched += 1
+        explanations[code] = format_tavily_trigger_summary(search_result)
+        results = search_result.get("articles", [])
+        if _news_provider_is_disabled("Tavily"):
+            break
+
+        for article in results:
+            if not is_within_news_window(article, hours=48):
+                continue
+            url = str(article.get("link", "")).strip()
+            canonical = canonicalize_news_url(url)
+            if not url or not canonical or canonical in seen_urls:
+                continue
+            seen_urls.add(canonical)
+            article_copy = dict(article)
+            article_copy["provider"] = "Tavily"
+            article_copy["breaking_news"] = False
+            daily_news.append(article_copy)
+            added += 1
+
+    logging.info(
+        "MainWatchlist trigger-only Tavily searches completed: priority_triggers=%s "
+        "searched=%s daily_max=%s new_recent_articles=%s; normal rotation uses "
+        "no Tavily credits.",
+        len(priority_stocks), searched, max_searches, added
+    )
+    return daily_news, explanations
+
+
 def run_daily_mainwatchlist_batch():
     """Update every MainWatchlist stock daily; Telegram only on a -20% weekly crossing."""
 
@@ -3881,6 +4608,18 @@ def run_daily_mainwatchlist_batch():
         get_main_watchlist_stocks(spreadsheet)
     )
     daily_news = collect_daily_batch_news(all_stocks)
+
+    # News collection is intentionally long-paced to use the free-tier daily
+    # NewsData allowance. Refresh the MainWatchlist snapshot after collection
+    # so weekly -20% crossings, price context and the AI priority queue use
+    # post-market values rather than the pre-collection snapshot.
+    all_stocks = prioritise_main_watchlist_stocks(
+        get_main_watchlist_stocks(spreadsheet)
+    )
+    logging.info(
+        "Refreshed MainWatchlist snapshot after news collection: %s stocks.",
+        len(all_stocks)
+    )
 
     # Reuse existing sheet data. Daily_Batch_Log is the per-stock daily record;
     # News_History archives evidence; Volume_History enriches priority alerts.
@@ -3960,6 +4699,20 @@ def run_daily_mainwatchlist_batch():
         MAINWATCHLIST_ROTATION_DAYS
     )
 
+    # Do not repeat a Tavily search for a trigger whose Telegram delivery is
+    # already confirmed or awaiting reconciliation on this run date.
+    tavily_eligible_stocks = [
+        stock for stock in stocks
+        if today_by_code.get(str(stock.get("CODE", "")).strip(), {}).get("status")
+        not in ("TELEGRAM_SENT", "ALERT_PENDING")
+    ]
+    # Tavily Advanced Search is reserved exclusively for fresh weekly
+    # -20% crossings and their eligible completion retries; normal rotation
+    # stocks never spend this trigger-only allocation.
+    daily_news, tavily_explanations = enrich_mainwatchlist_news_with_tavily(
+        tavily_eligible_stocks, daily_news
+    )
+
     volume_rows = spreadsheet.worksheet(VOLUME_TAB).get_all_values()
     # News_History is an archive; sentiment inference is not run over the
     # full MainWatchlist news universe in this batch.
@@ -3998,6 +4751,33 @@ def run_daily_mainwatchlist_batch():
                 articles_to_archive[article_url]["matched_stock_names"].add(archive_name)
             if archive_company:
                 articles_to_archive[article_url]["matched_stock_names"].add(archive_company)
+
+    # Archive the complete matched-news set in batches of at most 100 articles.
+    # Watchlist alert archiving continues to use the established single-row route.
+    archive_rows = []
+    for article in articles_to_archive.values():
+        article["matched_stock_codes"] = ", ".join(sorted(article["matched_stock_codes"]))
+        article["matched_stock_names"] = ", ".join(sorted(article["matched_stock_names"]))
+        archive_rows.append(article)
+
+    try:
+        archive_result = record_news_articles_batch(archive_rows, chunk_size=100)
+        logging.info(
+            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s",
+            archive_result.get("submitted", 0),
+            archive_result.get("appended", 0),
+            archive_result.get("merged", 0),
+        )
+    except Exception as error:
+        logging.exception(
+            "MainWatchlist bulk News_History archive failed; %s article(s) may need replay: %s",
+            len(archive_rows), error
+        )
+
+        # Preserve the article archive without running broad sentiment AI.
+        # Provider quota is reserved for fresh-crossing stock analysis first,
+        # followed by the selected fortnightly stock-analysis rotation.
+
 
     processed = 0
     skipped = 0
@@ -4054,7 +4834,11 @@ def run_daily_mainwatchlist_batch():
                         weekly_change, matched_news,
                         volume_metrics=calculate_volume_metrics(volume_rows, code),
                         sector=str(stock.get("Sector", "")).strip(),
-                        daily_change=parse_percentage(stock.get("Change"))
+                        daily_change=parse_percentage(stock.get("Change")),
+                        market_snapshot=format_market_snapshot(
+                            stock, parse_percentage(stock.get("Change"))
+                        ),
+                        external_catalyst_summary=tavily_explanations.get(code, "")
                     )
                 )
                 if not analysis or "AI analysis unavailable" in analysis:
@@ -4092,23 +4876,35 @@ def run_daily_mainwatchlist_batch():
                 day_volume_change, average_multiple = calculate_volume_metrics(
                     volume_rows, code
                 )
+                latest_volume = get_latest_volume(volume_rows, code)
+                daily_change = parse_percentage(stock.get("Change"))
                 message = (
-                    "🚨 MAINWATCHLIST WEEKLY DECLINE ALERT\n\n"
-                    f"Stock: {name}\n"
-                    f"Code: {code}\n"
-                    f"Current weekly % change: {weekly_change:.2f}%\n"
-                    f"Original -20% crossing: {stock.get('_priority_crossing_value') if stock.get('_priority_crossing_value') is not None else weekly_change:.2f}% "
+                    f"STOCK ALERT: {name}\n"
+                    f"{format_market_snapshot(stock, daily_change)}\n"
+                    f"Current weekly % change: {weekly_change:+.2f}%\n"
+                    f"Original -20% crossing: "
+                    f"{stock.get('_priority_crossing_value') if stock.get('_priority_crossing_value') is not None else weekly_change:.2f}% "
                     f"on {stock.get('_priority_crossing_date') or run_date}\n"
                 )
-                if day_volume_change is not None:
-                    message += (
-                        f"\nVolume vs previous session: {day_volume_change:+.1f}%"
-                    )
-                if average_multiple is not None:
-                    message += (
-                        f"\nVolume vs 20-day average: {average_multiple:.2f}x"
-                    )
-                message += f"\n\n📰 AI NEWS ANALYSIS\n{analysis}"
+                message += (
+                    f"Volume vs Previous Session: {day_volume_change:+.1f}%\n"
+                    if day_volume_change is not None
+                    else "Volume vs Previous Session: Not available\n"
+                )
+                message += (
+                    f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
+                    if average_multiple is not None
+                    else "Volume vs 20-Day Average: Not available\n"
+                )
+                message += (
+                    f"Latest Volume: {latest_volume:,.0f}\n"
+                    if latest_volume is not None
+                    else "Latest Volume: Not available\n"
+                )
+                explanation = format_trigger_explanation(
+                    tavily_explanations.get(code), analysis
+                )
+                message += f"\n{explanation}\n"
 
                 send_telegram_message(message)
                 telegram_sent = True
@@ -4157,24 +4953,6 @@ def run_daily_mainwatchlist_batch():
             except Exception:
                 logging.exception("Could not save failure status for %s (%s)", name, code)
 
-    # Reuse News_History and the existing sentiment updater; no duplicate tabs.
-    for article in articles_to_archive.values():
-        article["matched_stock_codes"] = ", ".join(sorted(article["matched_stock_codes"]))
-        article["matched_stock_names"] = ", ".join(sorted(article["matched_stock_names"]))
-        article_url = str(article.get("link", "")).strip()
-        try:
-            record_news_article(article)
-        except Exception as error:
-            logging.warning(
-                "Could not archive MainWatchlist article '%s': %s",
-                article.get("title", "Unknown"), error
-            )
-            continue
-
-        # Preserve the article archive without running broad sentiment AI.
-        # Provider quota is reserved for fresh-crossing stock analysis first,
-        # followed by the selected fortnightly stock-analysis rotation.
-
     logging.info(
         "Daily MainWatchlist batch finished. Processed=%s Skipped=%s Telegram sent=%s Failed=%s",
         processed, skipped, sent, failed
@@ -4217,9 +4995,11 @@ def run_watchlist_monitor():
         
     spreadsheet = connect_to_spreadsheet()
 
-    watchlist = spreadsheet.worksheet(
-        WATCHLIST_TAB
-    ).get_all_records()
+    mainwatchlist_lookup = load_mainwatchlist_lookup(spreadsheet)
+    watchlist = enrich_stocks_from_mainwatchlist(
+        spreadsheet.worksheet(WATCHLIST_TAB).get_all_records(),
+        mainwatchlist_lookup
+    )
 
     
     volume_rows = spreadsheet.worksheet(
@@ -4474,24 +5254,26 @@ def run_watchlist_monitor():
             )
             continue
 
-        # Search Tavily only for newly triggered -5% or -10% alerts.
-        tavily_news = []
-        major_drop_triggered = any(
-            level in ("-5%", "-10%")
-            for _, level in new_levels
+        # One Advanced Tavily Search per newly triggered stock event, even
+        # when multiple thresholds are crossed in the same monitoring run.
+        # All Watchlist levels (-2%, -5%, -10%) receive the same explanation.
+        tavily_result = search_tavily_stock_news(
+            stock_name=stock_name,
+            stock_code=stock,
+            company_name=str(
+                stock_row.get("COMPANY", "")
+            ).strip(),
+            aliases=str(
+                stock_row.get("ALIASES", "")
+            ).strip(),
+            purpose="watchlist_alert",
+            time_range="week",
+            movement_change=price_change,
+            movement_window="day",
+            return_answer=True,
         )
-
-        if major_drop_triggered:
-            tavily_news = search_tavily_stock_news(
-                stock_name=stock_name,
-                stock_code=stock,
-                company_name=str(
-                    stock_row.get("COMPANY", "")
-                ).strip(),
-                aliases=str(
-                    stock_row.get("ALIASES", "")
-                ).strip()
-            )
+        tavily_news = tavily_result.get("articles", [])
+        tavily_summary = format_tavily_trigger_summary(tavily_result)
 
         # Send one consolidated message if several levels
         # were crossed between scheduled scans.
@@ -4502,6 +5284,7 @@ def run_watchlist_monitor():
         day_volume_change, average_multiple = (
             calculate_volume_metrics(volume_rows, stock)
         )
+        latest_volume = get_latest_volume(volume_rows, stock)
 
         company_name = str(
             stock_row.get("COMPANY", "")
@@ -4514,42 +5297,31 @@ def run_watchlist_monitor():
         # Deliver the price alert immediately. AI analysis is optional
         # enrichment and runs only after the notification is confirmed.
         message = (
-            "🚨 INDIAN STOCK PRICE ALERT\n\n"
-            f"Stock: {stock_name}\n"
-            f"Code: {stock}\n"
-            f"Today's price change: {price_change:.2f}%\n"
-            f"New threshold(s) crossed: {', '.join(breached_levels)}\n"
+            f"STOCK ALERT: {stock_name}\n"
+            f"{format_market_snapshot(stock_row, price_change)}\n"
+            f"New Threshold(s) Crossed: {', '.join(breached_levels)}\n"
         )
 
         if day_volume_change is not None:
-            message += (
-                f"\nVolume vs previous session: "
-                f"{day_volume_change:+.1f}%"
-            )
+            message += f"Volume vs Previous Session: {day_volume_change:+.1f}%\n"
         else:
-            message += (
-                "\nVolume vs previous session: Not available"
-            )
+            message += "Volume vs Previous Session: Not available\n"
 
         if average_multiple is not None:
-            message += (
-                f"\nVolume vs 20-day average: "
-                f"{average_multiple:.2f}x"
-            )
+            message += f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
         else:
-            message += (
-                "\nVolume vs 20-day average: "
-                "Not enough history"
-            )
+            message += "Volume vs 20-Day Average: Not available\n"
 
-        ai_placeholder = (
-            "Analysis pending. This alert was triggered by the "
-            "Watchlist price threshold; no cause has been verified."
-        )
         message += (
-            "\n\n📰 AI NEWS ANALYSIS\n"
-            f"{ai_placeholder}"
+            f"Latest Volume: {latest_volume:,.0f}\n"
+            if latest_volume is not None
+            else "Latest Volume: Not available\n"
         )
+
+        explanation_placeholder = (
+            "Analysis pending. The alert is based on the detected price movement."
+        )
+        message += f"\n{explanation_placeholder}\n"
 
         try:
             telegram_message_id = send_telegram_message(message)
@@ -4592,7 +5364,9 @@ def run_watchlist_monitor():
         pending_ai_updates.append({
             "message_id": telegram_message_id,
             "message": message,
-            "ai_placeholder": ai_placeholder,
+            "explanation_placeholder": explanation_placeholder,
+            "tavily_summary": tavily_summary,
+            "stock_row": dict(stock_row),
             "stock_name": stock_name,
             "stock": stock,
             "company_name": company_name,
@@ -4623,7 +5397,11 @@ def run_watchlist_monitor():
                 include_watchlist_context=True,
                 volume_metrics=alert["volume_metrics"],
                 sector=alert["sector"],
-                weekly_change=alert["weekly_change"]
+                weekly_change=alert["weekly_change"],
+                market_snapshot=format_market_snapshot(
+                    alert["stock_row"], alert["price_change"]
+                ),
+                external_catalyst_summary=alert.get("tavily_summary", "")
             )
         except Exception:
             logging.exception(
@@ -4637,14 +5415,18 @@ def run_watchlist_monitor():
                 "Watchlist threshold; no cause has been verified."
             )
 
+        combined_explanation = format_trigger_explanation(
+            alert.get("tavily_summary", ""), drop_analysis
+        )
         update_watchlist_alert_with_analysis(
             alert["message_id"],
             alert["message"],
-            alert["ai_placeholder"],
-            drop_analysis,
+            alert["explanation_placeholder"],
+            combined_explanation,
             alert["stock_name"],
             alert["stock"]
         )
+
 
     logging.info(
         "Agent completed. Notifications sent: %s",

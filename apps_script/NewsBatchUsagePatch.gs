@@ -1,0 +1,557 @@
+/**
+ * Indian Stock Intelligence — additive Apps Script patch.
+ *
+ * IMPORTANT:
+ * 1. Back up the current deployed Apps Script project first.
+ * 2. In the existing doPost(e), add these routes after the existing
+ *    `if (data.type === "news") { return saveNewsArticle(data); }` route:
+ *
+ *    if (data.type === "news_batch") {
+ *      return saveNewsArticlesBatch(data);
+ *    }
+ *    if (data.type === "provider_usage_reserve") {
+ *      return reserveProviderCredit(data);
+ *    }
+ *
+ * 3. Paste the two functions below into the same Apps Script project.
+ * 4. Deploy a new web-app version and verify both routes with test payloads.
+ *
+ * The existing price-alert, daily-batch and single-news routes are not changed.
+ */
+
+/**
+ * Atomically reserves provider credits before an external request.
+ *
+ * Tavily trigger searches use Advanced Search and reserve 2 credits per call.
+ * The 950-credit monthly hard cap is allocated as 300 MainWatchlist, 500
+ * Watchlist and 150 shared reserve; 50 of the free allowance stays untouched.
+ * Daily burst guards are 30 MainWatchlist credits (15 searches) and 50
+ * Watchlist credits (25 searches), measured in credits rather than requests.
+ *
+ * NewsData.io remains one request per reservation, with 200 requests in any
+ * rolling 24-hour window, shared across overlapping/manual runs.
+ */
+function reserveProviderCredit(data) {
+  const provider = String(data.provider || "").trim().toUpperCase();
+  if (provider !== "TAVILY" && provider !== "NEWSDATA.IO") {
+    return jsonResponse({
+      success: false,
+      allowed: false,
+      error: "Unsupported provider."
+    });
+  }
+
+  const requestedCredits = data.credits === undefined
+    ? 1
+    : Number(data.credits);
+  if (
+    !Number.isSafeInteger(requestedCredits) ||
+    requestedCredits < 1 ||
+    requestedCredits > 2 ||
+    (provider === "TAVILY" && requestedCredits !== 2) ||
+    (provider === "NEWSDATA.IO" && requestedCredits !== 1)
+  ) {
+    return jsonResponse({
+      success: false,
+      allowed: false,
+      error: "Invalid provider credit reservation amount."
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    return jsonResponse({
+      success: false,
+      allowed: false,
+      error: "Could not acquire provider quota lock; fail closed."
+    });
+  }
+
+  try {
+    const properties = PropertiesService.getScriptProperties();
+
+    if (provider === "TAVILY") {
+      const purpose = String(data.purpose || "").trim().toUpperCase();
+      let bucket = "";
+      let monthlyAllocation = 0;
+      let dailyLimit = 0;
+
+      if (purpose === "MAINWATCHLIST_DAILY") {
+        bucket = "MAINWATCHLIST";
+        monthlyAllocation = 300;
+        dailyLimit = 30;
+      } else if (purpose === "WATCHLIST_ALERT") {
+        bucket = "WATCHLIST";
+        monthlyAllocation = 500;
+        dailyLimit = 50;
+      } else {
+        return jsonResponse({
+          success: false,
+          allowed: false,
+          error: "Unsupported Tavily purpose."
+        });
+      }
+
+      const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
+      const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
+      const hardMonthlyLimit = 950;
+      const reserveLimit = 150;
+      const dailyDateKey = Utilities.formatDate(
+        new Date(),
+        "Asia/Kolkata",
+        "yyyyMMdd"
+      );
+      // Use a new namespace so the next month's legacy migration cannot
+      // re-import daily burst counters written by this monthly-ledger version.
+      const dailyKey = "TAVILY_BURST_CREDITS_" + bucket + "_" + dailyDateKey;
+
+      function validatedCounter(value, label) {
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 0) {
+          throw new Error("Invalid saved Tavily counter: " + label);
+        }
+        return parsed;
+      }
+
+      let ledger;
+      const storedLedger = properties.getProperty(usageKey);
+      if (storedLedger === null) {
+        // One-time migration preserves this month's legacy per-day usage.
+        const existingProperties = properties.getProperties();
+        let legacyMain = 0;
+        let legacyWatch = 0;
+        Object.keys(existingProperties).forEach(key => {
+          const match = key.match(
+            /^TAVILY_DAILY_CREDITS_(MAINWATCHLIST|WATCHLIST)_(\d{8})$/
+          );
+          if (!match || match[2].slice(0, 6) !== monthKey) {
+            return;
+          }
+          const amount = validatedCounter(existingProperties[key], key);
+          if (match[1] === "MAINWATCHLIST") {
+            legacyMain += amount;
+          } else {
+            legacyWatch += amount;
+          }
+        });
+        ledger = {
+          mainwatchlist: legacyMain,
+          watchlist: legacyWatch,
+          reserve: 0
+        };
+      } else {
+        let parsedLedger;
+        try {
+          parsedLedger = JSON.parse(storedLedger);
+        } catch (error) {
+          throw new Error("Tavily monthly ledger is unreadable; fail closed.");
+        }
+        if (
+          !parsedLedger ||
+          typeof parsedLedger !== "object" ||
+          Array.isArray(parsedLedger)
+        ) {
+          throw new Error("Tavily monthly ledger has an invalid shape; fail closed.");
+        }
+        ledger = {
+          mainwatchlist: validatedCounter(parsedLedger.mainwatchlist, "mainwatchlist"),
+          watchlist: validatedCounter(parsedLedger.watchlist, "watchlist"),
+          reserve: validatedCounter(parsedLedger.reserve, "reserve")
+        };
+      }
+
+      let monthlyUsed =
+        ledger.mainwatchlist + ledger.watchlist + ledger.reserve;
+      if (!Number.isSafeInteger(monthlyUsed)) {
+        throw new Error("Tavily monthly ledger total is invalid; fail closed.");
+      }
+
+      const storedDaily = properties.getProperty(dailyKey);
+      const dailyUsed = validatedCounter(
+        storedDaily === null ? 0 : storedDaily,
+        dailyKey
+      );
+      if (monthlyUsed > hardMonthlyLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: 0,
+          error: "Saved monthly usage is already above the hard cap."
+        });
+      }
+      if (dailyUsed + requestedCredits > dailyLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          requestedCredits: requestedCredits,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: hardMonthlyLimit - monthlyUsed,
+          dailyUsed: dailyUsed,
+          dailyLimit: dailyLimit,
+          dailyRemaining: Math.max(0, dailyLimit - dailyUsed)
+        });
+      }
+      if (monthlyUsed + requestedCredits > hardMonthlyLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          requestedCredits: requestedCredits,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: Math.max(0, hardMonthlyLimit - monthlyUsed),
+          dailyUsed: dailyUsed,
+          dailyLimit: dailyLimit,
+          dailyRemaining: dailyLimit - dailyUsed
+        });
+      }
+
+      const ledgerField = bucket.toLowerCase();
+      const baseAvailable = Math.max(
+        0, monthlyAllocation - ledger[ledgerField]
+      );
+      const baseCharge = Math.min(requestedCredits, baseAvailable);
+      const reserveCharge = requestedCredits - baseCharge;
+      if (ledger.reserve + reserveCharge > reserveLimit) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          provider: "Tavily",
+          purpose: purpose,
+          requestedCredits: requestedCredits,
+          used: monthlyUsed,
+          limit: hardMonthlyLimit,
+          remaining: hardMonthlyLimit - monthlyUsed,
+          dailyUsed: dailyUsed,
+          dailyLimit: dailyLimit,
+          dailyRemaining: dailyLimit - dailyUsed,
+          reserveUsed: ledger.reserve,
+          reserveLimit: reserveLimit,
+          error: "Purpose allocation and shared reserve are exhausted."
+        });
+      }
+
+      // A two-credit request is all-or-nothing. When only one credit remains
+      // in the protected allocation, charge that credit plus one from reserve.
+      ledger[ledgerField] += baseCharge;
+      ledger.reserve += reserveCharge;
+      monthlyUsed += requestedCredits;
+      const nextDailyUsed = dailyUsed + requestedCredits;
+      const chargedBucket = reserveCharge === 0
+        ? bucket
+        : baseCharge === 0
+          ? "RESERVE"
+          : "BASE+RESERVE";
+
+      properties.setProperty(usageKey, JSON.stringify(ledger));
+      properties.setProperty(dailyKey, String(nextDailyUsed));
+
+      return jsonResponse({
+        success: true,
+        allowed: true,
+        provider: "Tavily",
+        purpose: purpose,
+        requestedCredits: requestedCredits,
+        used: monthlyUsed,
+        limit: hardMonthlyLimit,
+        remaining: hardMonthlyLimit - monthlyUsed,
+        chargedBucket: chargedBucket,
+        chargedBaseCredits: baseCharge,
+        chargedReserveCredits: reserveCharge,
+        mainwatchlistUsed: ledger.mainwatchlist,
+        mainwatchlistLimit: 300,
+        watchlistUsed: ledger.watchlist,
+        watchlistLimit: 500,
+        reserveUsed: ledger.reserve,
+        reserveLimit: reserveLimit,
+        dailyUsed: nextDailyUsed,
+        dailyLimit: dailyLimit,
+        dailyRemaining: dailyLimit - nextDailyUsed
+      });
+    }
+
+    // NewsData is protected by a rolling 24-hour ledger, not just a per-run
+    // limit. This prevents overlapping/manual runs from exceeding 200 calls.
+    const NEWS_DATA_LIMIT = 200;
+    const WINDOW_MS = 24 * 60 * 60 * 1000;
+    const propertyKey = "NEWSDATA_CREDIT_TIMESTAMPS";
+    const initializedKey = "NEWSDATA_CREDIT_LEDGER_INITIALIZED";
+    const now = Date.now();
+    const storedTimestamps = properties.getProperty(propertyKey);
+    const needsInitialization = properties.getProperty(initializedKey) !== "true";
+    let timestamps = [];
+
+    if (storedTimestamps !== null) {
+      let parsedTimestamps;
+      try {
+        parsedTimestamps = JSON.parse(storedTimestamps);
+      } catch (error) {
+        throw new Error("NewsData credit ledger is unreadable; fail closed.");
+      }
+      if (!Array.isArray(parsedTimestamps)) {
+        throw new Error("NewsData credit ledger has an invalid shape; fail closed.");
+      }
+      timestamps = parsedTimestamps.map((value, index) => {
+        const parsed = Number(value);
+        if (
+          !Number.isSafeInteger(parsed) ||
+          parsed <= 0 ||
+          parsed > now + 60000
+        ) {
+          throw new Error(
+            "NewsData credit ledger contains an invalid timestamp at index " + index + "."
+          );
+        }
+        return parsed;
+      }).filter(value => value > now - WINDOW_MS);
+    }
+
+    if (timestamps.length > NEWS_DATA_LIMIT) {
+      throw new Error("NewsData credit ledger exceeds its hard limit; fail closed.");
+    }
+
+    // Seed the one real NewsData smoke-test request once, only while it remains
+    // inside the rolling window. This prevents an accidental 201st call if the
+    // additive Apps Script patch is deployed during that period.
+    if (needsInitialization) {
+      const priorSmokeCreditAt = Date.parse("2026-12-30T15:55:19Z");
+      if (
+        Number.isFinite(priorSmokeCreditAt) &&
+        priorSmokeCreditAt <= now &&
+        priorSmokeCreditAt > now - WINDOW_MS &&
+        !timestamps.includes(priorSmokeCreditAt)
+      ) {
+        timestamps.push(priorSmokeCreditAt);
+      }
+    }
+
+    const used = timestamps.length;
+    if (used >= NEWS_DATA_LIMIT) {
+      properties.setProperty(propertyKey, JSON.stringify(timestamps));
+      if (needsInitialization) {
+        properties.setProperty(initializedKey, "true");
+      }
+      return jsonResponse({
+        success: true,
+        allowed: false,
+        provider: "NewsData.io",
+        purpose: String(data.purpose || ""),
+        used: used,
+        limit: NEWS_DATA_LIMIT,
+        remaining: 0,
+        windowHours: 24
+      });
+    }
+
+    timestamps.push(now);
+    properties.setProperty(propertyKey, JSON.stringify(timestamps));
+    if (needsInitialization) {
+      properties.setProperty(initializedKey, "true");
+    }
+    return jsonResponse({
+      success: true,
+      allowed: true,
+      provider: "NewsData.io",
+      purpose: String(data.purpose || ""),
+      used: timestamps.length,
+      limit: NEWS_DATA_LIMIT,
+      remaining: NEWS_DATA_LIMIT - timestamps.length,
+      windowHours: 24
+    });
+  } catch (error) {
+    return jsonResponse({
+      success: false,
+      allowed: false,
+      error: error.message
+    });
+  } finally {
+    if (lock.hasLock()) {
+      lock.releaseLock();
+    }
+  }
+}
+
+/**
+ * Bulk News_History upsert.
+ *
+ * Input is limited to 100 articles per request. Existing article URLs are
+ * indexed once, duplicate stock matches are merged into F:G, and all new
+ * rows are appended using one setValues() call. The 14-column schema matches
+ * the current News_History layout (A:N).
+ */
+function saveNewsArticlesBatch(data) {
+  const articles = Array.isArray(data.articles) ? data.articles : [];
+
+  if (articles.length > 100) {
+    return jsonResponse({
+      success: false,
+      error: "A news_batch request may contain at most 100 articles."
+    });
+  }
+
+  if (articles.length === 0) {
+    return jsonResponse({
+      success: true,
+      appended: 0,
+      merged: 0,
+      rejected: 0
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    const sheet = ss.getSheetByName("News_History");
+
+    if (!sheet) {
+      throw new Error("News_History sheet not found.");
+    }
+    if (sheet.getMaxColumns() < 14) {
+      throw new Error("News_History must retain its existing 14-column A:N schema.");
+    }
+
+    const lastRow = sheet.getLastRow();
+    const existingRows = lastRow >= 2
+      ? sheet.getRange(2, 5, lastRow - 1, 3).getValues()
+      : [];
+
+    // URL -> { kind: "existing", offset } or { kind: "new", offset }.
+    const urlIndex = new Map();
+    existingRows.forEach((row, offset) => {
+      const url = String(row[0] || "").trim();
+      if (url) {
+        urlIndex.set(url, { kind: "existing", offset: offset });
+      }
+    });
+
+    const existingMatchValues = existingRows.map(row => [
+      String(row[1] || ""),
+      String(row[2] || "")
+    ]);
+    const changedExistingOffsets = new Set();
+    const newRows = [];
+    let merged = 0;
+    let rejected = 0;
+
+    articles.forEach(article => {
+      const headline = String(article.headline || "").trim();
+      const source = String(article.source || "").trim();
+      const articleUrl = String(article.articleUrl || "").trim();
+      const relevanceScore = Number(
+        article.relevanceScore === undefined ? 0 : article.relevanceScore
+      );
+
+      if (
+        !headline ||
+        !source ||
+        !/^https?:\/\//i.test(articleUrl) ||
+        !Number.isFinite(relevanceScore)
+      ) {
+        rejected += 1;
+        return;
+      }
+
+      const stockCodes = String(article.matchedStockCodes || "").trim();
+      const stockNames = String(article.matchedStockNames || "").trim();
+      const existing = urlIndex.get(articleUrl);
+
+      if (existing) {
+        let currentCodes;
+        let currentNames;
+
+        if (existing.kind === "existing") {
+          currentCodes = existingMatchValues[existing.offset][0];
+          currentNames = existingMatchValues[existing.offset][1];
+        } else {
+          currentCodes = String(newRows[existing.offset][5] || "");
+          currentNames = String(newRows[existing.offset][6] || "");
+        }
+
+        const mergedCodes = [...new Set(
+          currentCodes.split(",").map(value => value.trim()).filter(Boolean)
+            .concat(stockCodes.split(",").map(value => value.trim()).filter(Boolean))
+        )];
+        const mergedNames = [...new Set(
+          currentNames.split(",").map(value => value.trim()).filter(Boolean)
+            .concat(stockNames.split(",").map(value => value.trim()).filter(Boolean))
+        )];
+
+        if (existing.kind === "existing") {
+          existingMatchValues[existing.offset] = [
+            mergedCodes.join(", "),
+            mergedNames.join(", ")
+          ];
+          changedExistingOffsets.add(existing.offset);
+        } else {
+          newRows[existing.offset][5] = mergedCodes.join(", ");
+          newRows[existing.offset][6] = mergedNames.join(", ");
+        }
+
+        merged += 1;
+        return;
+      }
+
+      const row = [
+        String(article.publishedDate || ""),
+        String(article.collectedDate || ""),
+        headline,
+        source,
+        articleUrl,
+        stockCodes,
+        stockNames,
+        relevanceScore,
+        String(article.alertStatus || "COLLECTED"),
+        String(article.lastAnalysedDate || ""),
+        "",
+        "",
+        "",
+        String(article.publishedTimestamp || "")
+      ];
+
+      const newOffset = newRows.length;
+      newRows.push(row);
+      urlIndex.set(articleUrl, { kind: "new", offset: newOffset });
+    });
+
+    // Update all pre-existing stock-match cells in one bounded setValues call.
+    if (changedExistingOffsets.size > 0) {
+      const offsets = Array.from(changedExistingOffsets).sort((a, b) => a - b);
+      const first = offsets[0];
+      const last = offsets[offsets.length - 1];
+      const block = existingMatchValues.slice(first, last + 1);
+      sheet.getRange(first + 2, 6, block.length, 2).setValues(block);
+    }
+
+    // Append all genuinely new rows in one bulk write.
+    if (newRows.length > 0) {
+      const startRow = sheet.getLastRow() + 1;
+      sheet.getRange(startRow, 1, newRows.length, 14).setValues(newRows);
+    }
+
+    return jsonResponse({
+      success: true,
+      appended: newRows.length,
+      merged: merged,
+      rejected: rejected
+    });
+  } catch (error) {
+    return jsonResponse({
+      success: false,
+      error: error.message
+    });
+  } finally {
+    if (lock.hasLock()) {
+      lock.releaseLock();
+    }
+  }
+}

@@ -110,6 +110,20 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         self.assertIn("priority fresh -20%% crossings/retries", body)
         self.assertIn("for archive_stock in all_stocks:", body)
 
+    def test_mainwatchlist_refreshes_market_snapshot_after_slow_news_collection(self):
+        start = SOURCE.index("def run_daily_mainwatchlist_batch():")
+        end = SOURCE.index("# Main alert engine", start)
+        body = SOURCE[start:end]
+        collection = body.index("daily_news = collect_daily_batch_news(all_stocks)")
+        refresh = body.index(
+            "all_stocks = prioritise_main_watchlist_stocks(",
+            collection
+        )
+        priority_check = body.index("has_new_weekly_decline_crossing(", refresh)
+        self.assertLess(collection, refresh)
+        self.assertLess(refresh, priority_check)
+        self.assertIn("Refreshed MainWatchlist snapshot after news collection", body)
+
     def test_mainwatchlist_alert_is_persisted_pending_before_send(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
         end = SOURCE.index("# Main alert engine", start)
@@ -123,8 +137,18 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
         self.assertNotIn("analyze_news_sentiment(", body)
-        self.assertIn("record_news_article(article)", body)
+        self.assertIn("record_news_articles_batch(archive_rows, chunk_size=100)", body)
+        self.assertIn("archive_rows.append(article)", body)
+        self.assertIn("def record_news_article(article):", SOURCE)
         self.assertIn("matched_news_by_code = {}", body)
+        self.assertLess(
+            body.index("record_news_articles_batch(archive_rows, chunk_size=100)"),
+            body.index("for stock in stocks:")
+        )
+        self.assertLess(
+            body.index("record_news_articles_batch(archive_rows, chunk_size=100)"),
+            body.index("analyze_weekly_stock_change(")
+        )
 
 class MainWatchlistPriorityRetryTests(unittest.TestCase):
     def test_ai_failure_retries_priority_event_within_seven_days(self):
@@ -191,5 +215,7 @@ class MainWatchlistFortnightlyRotationTests(unittest.TestCase):
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
         self.assertIn('for archive_stock in all_stocks:', body)
-        self.assertIn('record_news_article(article)', body)
+        self.assertIn('record_news_articles_batch(archive_rows, chunk_size=100)', body)
+        self.assertIn('for archive_stock in all_stocks:', body)
+        self.assertIn('def record_news_article(article):', SOURCE)
         self.assertNotIn('analyze_news_sentiment(', body)

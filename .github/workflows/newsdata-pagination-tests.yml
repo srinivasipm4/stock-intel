@@ -1,0 +1,63 @@
+name: NewsData.io Pagination Unit Tests (Isolated)
+
+on:
+  push:
+    branches:
+      - feature/newsdata-breaking-business
+    paths:
+      - "newsdata_latest.py"
+      - "newsdata_latest_live_probe.py"
+      - "stock-intel.py"
+      - "tests/test_newsdata_latest.py"
+      - "tests/test_newsdata_daily_integration.py"
+      - "tests/test_news_batch_archiving.py"
+      - "tests/test_tavily_daily_quota.py"
+      - "tests/news_batch_quota_harness.js"
+      - "apps_script/NewsBatchUsagePatch.gs"
+      - ".github/workflows/newsdata-pagination-tests.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "newsdata_latest.py"
+      - "newsdata_latest_live_probe.py"
+      - "stock-intel.py"
+      - "tests/test_newsdata_latest.py"
+      - "tests/test_newsdata_daily_integration.py"
+      - "tests/test_news_batch_archiving.py"
+      - "tests/test_tavily_daily_quota.py"
+      - "tests/news_batch_quota_harness.js"
+      - "apps_script/NewsBatchUsagePatch.gs"
+      - ".github/workflows/newsdata-pagination-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsdata-pagination-tests
+  cancel-in-progress: false
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install adapter dependency
+        run: python -m pip install --disable-pip-version-check requests
+      - name: Compile NewsData adapter
+        run: python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
+      - name: Syntax-check Apps Script quota and bulk-archive patch
+        run: |
+          cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
+          node --check /tmp/NewsBatchUsagePatch.js
+          node --check tests/news_batch_quota_harness.js
+      - name: Exercise Apps Script quota ledger behaviour
+        run: node tests/news_batch_quota_harness.js
+      - name: Run NewsData and bulk-archive tests
+        run: PYTHONPATH=. python -m unittest discover -s tests -p "test_news*.py" -v
+      - name: Run Tavily API parameter and quota-client tests
+        run: PYTHONPATH=. python -m unittest discover -s tests -p "test_tavily_daily_quota.py" -v
