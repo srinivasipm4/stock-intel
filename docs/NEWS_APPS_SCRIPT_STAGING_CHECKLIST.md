@@ -1,70 +1,88 @@
-# NewsData.io Apps Script staging and activation checklist
+# NewsData.io and Tavily Apps Script integration checklist
 
-## Current deployment state
+## Current state
 
-The NewsData.io Python integration and the additive Apps Script patch are merged into `main`, but the Apps Script patch is **not installed in the live Apps Script project**. The daily MainWatchlist schedule is intentionally paused in `.github/workflows/stock-intel.yml`.
+- The combined standalone staging source is `apps_script/staging/Code.gs`.
+- It uses staging spreadsheet ID `10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY` and is intended for the separate **Stock Intelligence Automation - STAGING** project only.
+- The additive production-installable route functions are mirrored in `apps_script/NewsBatchUsagePatch.gs`; this patch is not installed in production.
+- The production Apps Script deployment and production spreadsheet remain unchanged.
+- The MainWatchlist daily schedule remains paused until staging acceptance, review and explicit release approval.
 
-The repository contains only the additive patch, not the current live Apps Script project source. A Library upload named `Pasted text(20261215-111448).txt` is a **15 December 2026 snapshot** of the standalone `Stock Intelligence Automation` Apps Script project; it is useful for understanding the existing handler but is not a live read of the editor or deployed runtime. It shows that `doPost(e)` reads `ALERT_API_SECRET` from Script Properties, checks the secret before routing, has existing `news` and `sentiment_update` routes, and uses `jsonResponse(...)` and `CONFIG.SPREADSHEET_ID`. The same snapshot shows the 14-column `News_History` row layout with article URL in E and matched stock codes/names in F:G.
+## Source-of-truth rules
 
-Do not modify the user's separate `Macro.gs` project. The intended target is only the standalone `Stock Intelligence Automation` project. Before applying the patch, compare the current live `Code.gs` in the Apps Script editor with the 15 December snapshot and confirm its authentication, `CONFIG`, route list, and tab schema have not changed.
+1. Treat `apps_script/staging/Code.gs` as the canonical combined implementation for route functions and tests.
+2. `apps_script/NewsBatchUsagePatch.gs` mirrors only `reserveProviderCredit(data)` and `saveNewsArticlesBatch(data)` for a future production integration. Keep its two function bodies in sync with the staging copy whenever they are changed.
+3. Never copy the staging CONFIG or staging-only `staging_test_inspect` / `staging_test_cleanup` routes into production.
+4. Before any production installation, compare the current production `Code.gs` with the user's actual live editor source, preserve its CONFIG, existing authentication, all existing routes, tabs and schema, and obtain explicit approval.
+5. Do not change the Telegram alert threshold contract as part of this Apps Script integration.
 
-## Required Apps Script additions
-
-The patch is `apps_script/NewsBatchUsagePatch.gs`. It adds two routes and two functions:
+## Required routes
 
 | Route | Function | Purpose |
 |---|---|---|
-| `news_batch` | `saveNewsArticlesBatch(data)` | Bulk upsert matched MainWatchlist news into the existing `News_History` A:N layout |
-| `provider_usage_reserve` | `reserveProviderCredit(data)` | Lock-protected NewsData rolling-24-hour reservations and Tavily monthly/daily credit reservations |
+| `news_batch` | `saveNewsArticlesBatch(data)` | Bulk upsert MainWatchlist articles into `News_History` A:N; merge duplicate URL stock matches into F:G |
+| `provider_usage_reserve` | `reserveProviderCredit(data)` | Lock-protected Tavily monthly/daily credits and NewsData rolling-24-hour request reservations |
 
-### Integration rules
+Both routes must remain behind the existing `ALERT_API_SECRET` check. Existing daily-batch, single-news, sentiment, Alert_Log and volume-history routes must remain intact.
 
-1. Export/download a versioned backup of the current Apps Script project before editing.
-2. Make a **separate staging copy** of the Apps Script project and connect it only to a staging spreadsheet with the same required tab names and column layouts.
-3. Inspect the live `doPost(e)` authentication block. Preserve it exactly. The 15 December snapshot shows the existing pattern: read `ALERT_API_SECRET` from Script Properties, compare it with `data.secret`, and reject unauthorised calls before any route. Do not add a second weaker authentication path.
-4. In the existing `doPost(e)`, add the `news_batch` and `provider_usage_reserve` route branches after authentication, immediately after or alongside the existing `news` route and before the fallback price-alert parsing. Keep the existing `daily_batch_*`, `news`, `sentiment_update`, and Alert_Log fallback routes unchanged. Do not create a second `doPost(e)`.
-5. Paste the `reserveProviderCredit(data)` and `saveNewsArticlesBatch(data)` functions from the patch into the same standalone project. Check that the function names do not already exist.
-6. Confirm the live project still defines `jsonResponse(...)` and `CONFIG.SPREADSHEET_ID`. Keep the staging spreadsheet ID in staging only. The 15 December snapshot uses a `News_History` tab with 14 columns and columns E:G for article URL and matched stock codes/names; verify the current live header row and layout before integration.
-7. Confirm the Apps Script project uses the same script properties namespace as the deployed web app. Do not clear or reset quota properties during deployment.
-8. Save and deploy a **new staging web-app version**. Point only staging test configuration at the staging deployment URL and staging secret.
+## Quota contract
 
-## Staging acceptance tests
+- Tavily Advanced Search: 2 credits per search.
+- Tavily total monthly hard cap: 950 credits, with 300 MainWatchlist, 500 Watchlist and 150 shared-reserve allocation.
+- Tavily daily burst ceilings: 30 MainWatchlist credits and 50 Watchlist credits.
+- NewsData.io: 200 requests in any rolling 24-hour window.
+- Corrupt, malformed or unexpectedly missing initialized ledger state fails closed.
+- Dry-runs must not modify sheet rows or Script Properties.
+- Preserve the current 429 no-retry / run-level provider circuit-breaker behaviour in Python.
 
-Run the existing local quota harness first:
+## Local validation
+
+Run all three Apps Script harnesses and syntax checks:
 
 ```bash
+cp apps_script/staging/Code.gs /tmp/stock-intelligence-staging.js
+node --check /tmp/stock-intelligence-staging.js
 cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
 node --check /tmp/NewsBatchUsagePatch.js
+node --check tests/apps_script_staging_integration_harness.js
 node --check tests/news_batch_quota_harness.js
+node --check tests/apps_script_volume_recovery_harness.js
+node tests/apps_script_staging_integration_harness.js
 node tests/news_batch_quota_harness.js
+node tests/apps_script_volume_recovery_harness.js
+python -m unittest discover -s tests -v
 ```
 
-The harness must report 12 passing scenarios, including preservation of legacy same-day Tavily burst counters when moving to the new property namespace.
+Expected Apps Script harness coverage:
+- 10 integrated staging scenarios.
+- 16 quota scenarios.
+- 4 volume recovery / standalone spreadsheet scenarios.
 
-Then test the staging deployment and staging spreadsheet:
+CI must run these checks for changes to either Apps Script source, the harnesses or the workflows.
 
-- Invalid shared secret is rejected for both new routes.
-- Unsupported providers and invalid reservation amounts are rejected without changing counters.
-- Tavily reserves exactly two credits per Advanced Search; the monthly 300/500/150 allocations, 950-credit cap, and 30/50 daily burst guards remain enforced.
-- NewsData reserves one request at a time and never allows more than 200 requests in a rolling 24-hour window.
-- Corrupt quota properties and lock failures fail closed.
-- A valid `news_batch` payload appends a row in A:N.
-- Replaying the same URL merges matched stock codes/names rather than appending a duplicate.
-- A payload over 100 articles is rejected.
-- Existing single-article `news`, alert, and daily-batch routes still behave as before.
+## Staging deployment and live acceptance
 
-Use unique staging-only article URLs and a staging-only spreadsheet. Do not test bulk archive writes or quota mutations against production.
+1. Use only the separate staging Apps Script project and staging spreadsheet.
+2. Confirm the staging Script Property `ALERT_API_SECRET` matches the GitHub Actions `staging` environment secret. Never reveal the secret in logs.
+3. Copy the current canonical staging source into the separate staging project and deploy a new version of the existing staging web-app deployment, keeping its URL, execution identity and access settings.
+4. Only after redeployment, manually dispatch `.github/workflows/apps-script-staging-smoke.yml`. The workflow is deliberately manual because it performs one uniquely tagged staging-only append, duplicate merge, inspect and scoped cleanup.
+5. Verify the cleanup read-back is empty. The workflow itself rejects any endpoint other than the exact staging deployment URL.
+6. Record deployment version, timestamp, commit SHA, test output and cleanup confirmation.
 
-## Re-enable sequence
+The live smoke workflow does not run automatically on code pushes or pull requests. This prevents a code-only change from writing into an outdated or unintended deployment.
 
-After all staging tests pass and the staging endpoint is confirmed:
+## Production release gate
 
-1. Record the staging deployment version, test results, staging spreadsheet and endpoint verification in the release record.
-2. Set the GitHub Actions repository variable `MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED` to the literal string `true`. This is an explicit execution guard; without it, manual MainWatchlist dispatch fails before running `stock-intel.py`.
-3. In a reviewed PR, re-enable the `40 9 * * *` cron (15:10 IST) in `.github/workflows/stock-intel.yml`.
-4. Keep the Python 17:00 IST not-before gate. It runs after news collection and before MainWatchlist analysis, including the analysis that may generate Telegram alerts.
-5. Verify the first production run's quota counters, News_History append/merge totals, daily analysis log, and Telegram reconciliation. Do not reset quota properties.
+Do not install the production patch or re-enable MainWatchlist execution until all of these are true:
+
+- Latest CI checks are green.
+- Staging Apps Script has been manually redeployed from the reviewed source.
+- Staging persistent-write, duplicate-merge, read-back and cleanup acceptance all pass.
+- The live production Apps Script source has been compared with the current user-supplied production baseline.
+- Explicit approval is obtained for the production change and the separate schedule re-enable change.
+
+Keep the MainWatchlist daily schedule paused until the separate release PR is approved. Preserve existing Script Properties and quota state; never reset quota counters as a deployment step.
 
 ## Rollback
 
-If staging or first-run verification fails, restore the previous Apps Script deployment, leave the daily cron paused, and remove or set the GitHub variable back to a value other than `true`. Preserve quota properties and logs for investigation. The frequent Watchlist schedule and existing single-news route should remain unchanged.
+If staging verification fails, leave the MainWatchlist schedule paused, restore the previous staging web-app version, and preserve quota properties and logs for diagnosis. Production remains untouched.

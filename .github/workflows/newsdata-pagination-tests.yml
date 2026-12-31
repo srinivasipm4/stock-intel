@@ -18,6 +18,7 @@ on:
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
+      - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
   pull_request:
     branches:
@@ -34,6 +35,7 @@ on:
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
+      - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
 
 permissions:
@@ -62,9 +64,15 @@ jobs:
           node --check /tmp/NewsBatchUsagePatch.js
           node --check tests/news_batch_quota_harness.js
       - name: Syntax-check combined staging Apps Script project
-        run: cp apps_script/staging/Code.gs /tmp/stock-intelligence-staging.js && node --check /tmp/stock-intelligence-staging.js && node --check tests/apps_script_staging_integration_harness.js
+        run: |
+          cp apps_script/staging/Code.gs /tmp/stock-intelligence-staging.js
+          node --check /tmp/stock-intelligence-staging.js
+          node --check tests/apps_script_staging_integration_harness.js
+          node --check tests/apps_script_volume_recovery_harness.js
       - name: Exercise combined Apps Script routes and bulk archive
-        run: node tests/apps_script_staging_integration_harness.js
+        run: |
+          node tests/apps_script_staging_integration_harness.js
+          node tests/apps_script_volume_recovery_harness.js
       - name: Exercise Apps Script quota ledger behaviour
         run: node tests/news_batch_quota_harness.js
       - name: Run NewsData and bulk-archive tests
