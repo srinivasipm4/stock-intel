@@ -52,3 +52,15 @@ jobs:
             --data "$payload" \
             "$ALERT_WEB_APP_URL")"
           echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("appended") == 0 and d.get("merged") == 0 and d.get("rejected") == 0, d; print("PASS: authenticated news_batch empty-payload check; no sheet rows written")'
+
+      - name: Confirm oversized batch is rejected before sheet access
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"news_batch","articles":[{"headline":"smoke","source":"test","articleUrl":"https://example.test/"+str(i)} for i in range(101)]}))')"
+          response="$(curl --silent --show-error --location --max-time 45 \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is False and "at most 100 articles" in d.get("error",""), d; print("PASS: oversized batch rejected before spreadsheet access")'
