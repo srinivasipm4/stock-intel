@@ -18,6 +18,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+# Keep the validated v1 Latest endpoint for now. NewsData.io states API v1
+# will be deprecated on 2027-11-25; migrate this adapter to v2 before then.
 NEWSDATA_LATEST_URL = "https://newsdata.io/api/1/latest"
 IST = ZoneInfo("Asia/Kolkata")
 MAX_RESULTS_FREE = 10
