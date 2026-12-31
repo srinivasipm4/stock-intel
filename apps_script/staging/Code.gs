@@ -1,6 +1,4 @@
 
-const STAGING_BUILD_ID = "STAGING_BUILD_ID_20261231_R1";
-
 const CONFIG = {
   SPREADSHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY",
   WATCHLIST_TAB: "Watchlist",
@@ -308,10 +306,6 @@ function doPost(e) {
         success: false,
         error: "Unauthorized"
       });
-    }
-
-    if (data.type === "staging_build_info") {
-      return jsonResponse({ success: true, buildId: STAGING_BUILD_ID });
     }
 
     if (data.type === "daily_batch_get") {
