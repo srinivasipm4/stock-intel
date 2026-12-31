@@ -197,11 +197,11 @@ function testPermanentTickerFailureHasBoundedRetries() {
 }
 
 function testEndOfListCursorWithoutRetryQueueRestartsFullScan() {
-  const project = makeProject({ tickers: ['NSE:AAA'] });
+  const project = createProject({ tickers: ['NSE:AAA'] });
   project.properties.set('VOLUME_CURSOR', '1');
   project.context.collectVolumeHistory();
   assert.strictEqual(project.formulaCalls['NSE:AAA'], 1);
-  assert.strictEqual(project.history.rows.length, 2);
+  assert.strictEqual(project.rows.length, 2);
   assert.strictEqual(project.properties.has('VOLUME_CURSOR'), false);
   assert.strictEqual(project.properties.has('VOLUME_RETRY_TICKERS'), false);
 }
