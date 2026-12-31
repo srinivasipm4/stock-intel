@@ -251,6 +251,7 @@ function testDailyBatchGetMatchesISTDateValues() {
 function run() {
   testFailedTickerIsRetriedAfterInitialScan();
   testPermanentTickerFailureHasBoundedRetries();
+  testEndOfListCursorWithoutRetryQueueRestartsFullScan();
   testMalformedRetryQueueFailsClosed();
   testStandaloneLatestBatchReadUsesConfiguredSpreadsheet();
   testDailyBatchGetMatchesISTDateValues();

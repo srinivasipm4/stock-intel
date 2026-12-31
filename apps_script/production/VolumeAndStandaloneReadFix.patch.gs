@@ -43,12 +43,6 @@ function normalizeDate(value) {
   return match ? match[1] : "";
 }
 
-
-'alert thresholds will be:'
-'- Volume up 100% or more versus the previous trading day.'
-'- Volume at least 3 times the 20-day average.'
-'- Price movement of 2% or more.'
-
 function collectVolumeHistory() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) {
