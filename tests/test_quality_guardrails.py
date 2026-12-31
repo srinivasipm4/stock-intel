@@ -103,6 +103,23 @@ class AppsScriptDeploymentGateTests(unittest.TestCase):
         self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true'", workflow)
         self.assertIn("|| vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED", workflow)
 
+
+class AppsScriptRouteContractTests(unittest.TestCase):
+    def test_python_apps_script_routes_are_present_and_production_safe(self):
+        apps_script = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
+        self.assertIn('"type": "news_batch"', SOURCE)
+        self.assertIn('data.type === "news_batch"', apps_script)
+        self.assertIn('"type": "provider_usage_reserve"', SOURCE)
+        self.assertIn('data.type === "provider_usage_reserve"', apps_script)
+        self.assertNotIn("staging_test_inspect", apps_script)
+        self.assertNotIn("staging_test_cleanup", apps_script)
+
+    def test_standalone_and_date_handling_guardrails_are_present(self):
+        apps_script = Path("apps_script/production/Code.gs").read_text(encoding="utf-8")
+        self.assertNotIn("getActiveSpreadsheet", apps_script)
+        self.assertIn('Utilities.formatDate(value, "Asia/Kolkata", "yyyy-MM-dd")', apps_script)
+        self.assertIn("VOLUME_FAILED_TICKERS", apps_script)
+
 if __name__ == "__main__":
     unittest.main()
 
