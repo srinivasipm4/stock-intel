@@ -7,7 +7,6 @@ on:
       - fix/apps-script-production-code-review-20261231
     paths:
       - "apps_script/staging/Code.gs"
-      - "apps_script/production/Code.gs"
       - ".github/workflows/apps-script-staging-smoke.yml"
 
 permissions:
@@ -20,7 +19,9 @@ jobs:
     environment: staging
     timeout-minutes: 5
     steps:
-      - name: Check Apps Script syntax for staging and production candidate
+      - uses: actions/checkout@v4
+
+      - name: Check Apps Script source syntax
         run: |
           node --check < apps_script/staging/Code.gs
           node --check < apps_script/production/Code.gs
