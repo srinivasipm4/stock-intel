@@ -291,6 +291,12 @@ function doPost(e) {
     if (data.type === "provider_usage_reserve") {
       return reserveProviderCredit(data);
     }
+    if (data.type === "staging_test_inspect") {
+      return inspectStagingTestArticle(data);
+    }
+    if (data.type === "staging_test_cleanup") {
+      return cleanupStagingTestArticles(data);
+    }
     if (data.type === "sentiment_update") {
       return updateNewsSentiment(data);
     }
@@ -1369,5 +1375,68 @@ function saveNewsArticlesBatch(data) {
     if (lock.hasLock()) {
       lock.releaseLock();
     }
+  }
+}
+
+
+/**
+ * Staging-only acceptance-test helpers.
+ * They are restricted to uniquely tagged example.test URLs and require the
+ * normal shared secret. Never use these routes against production.
+ */
+function stagingTestArticlePrefix(testRunId) {
+  const id = String(testRunId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{12,64}$/.test(id)) {
+    throw new Error("Invalid staging test run ID.");
+  }
+  return "https://example.test/stock-intel-staging-write-test/" + id + "/";
+}
+
+function inspectStagingTestArticle(data) {
+  const prefix = stagingTestArticlePrefix(data.testRunId);
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const sheet = ss.getSheetByName("News_History");
+  if (!sheet) throw new Error("News_History sheet not found.");
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return jsonResponse({success:true,records:[]});
+  const values = sheet.getRange(2,1,lastRow-1,14).getValues();
+  const records = [];
+  values.forEach((row,index) => {
+    const url = String(row[4] || "").trim();
+    if (url.indexOf(prefix) === 0) {
+      records.push({
+        row: index + 2,
+        headline: String(row[2] || ""),
+        source: String(row[3] || ""),
+        articleUrl: url,
+        matchedStockCodes: String(row[5] || ""),
+        matchedStockNames: String(row[6] || ""),
+        relevanceScore: Number(row[7]),
+        alertStatus: String(row[8] || "")
+      });
+    }
+  });
+  return jsonResponse({success:true,records:records});
+}
+
+function cleanupStagingTestArticles(data) {
+  const prefix = stagingTestArticlePrefix(data.testRunId);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    const sheet = ss.getSheetByName("News_History");
+    if (!sheet) throw new Error("News_History sheet not found.");
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) return jsonResponse({success:true,deleted:0});
+    const urls = sheet.getRange(2,5,lastRow-1,1).getValues();
+    const rows = [];
+    urls.forEach((row,index) => {
+      if (String(row[0] || "").trim().indexOf(prefix) === 0) rows.push(index+2);
+    });
+    rows.sort((a,b)=>b-a).forEach(row => sheet.deleteRow(row));
+    return jsonResponse({success:true,deleted:rows.length});
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
   }
 }
