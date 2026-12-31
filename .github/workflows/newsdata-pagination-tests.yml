@@ -17,8 +17,8 @@ on:
       - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
+      - "apps_script/production/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
-      - "apps_script/production/VolumeAndStandaloneReadFix.patch.gs"
       - "tests/apps_script_production_patch_parity_harness.js"
       - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
@@ -36,8 +36,8 @@ on:
       - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
+      - "apps_script/production/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
-      - "apps_script/production/VolumeAndStandaloneReadFix.patch.gs"
       - "tests/apps_script_production_patch_parity_harness.js"
       - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
@@ -62,10 +62,11 @@ jobs:
         run: python -m pip install --disable-pip-version-check requests
       - name: Compile NewsData adapter
         run: python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
-      - name: Syntax-check Apps Script quota and bulk-archive patch
+      - name: Syntax-check production, staging and quota harnesses
         run: |
-          cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
-          node --check /tmp/NewsBatchUsagePatch.js
+          node --check < apps_script/production/Code.gs
+          node --check < apps_script/staging/Code.gs
+          node --check apps_script/NewsBatchUsagePatch.gs
           node --check tests/news_batch_quota_harness.js
       - name: Syntax-check combined staging Apps Script project
         run: |
@@ -79,10 +80,8 @@ jobs:
           node tests/apps_script_volume_recovery_harness.js
       - name: Exercise Apps Script quota ledger behaviour
         run: node tests/news_batch_quota_harness.js
-      - name: Verify production patch parity with staging functions
+      - name: Verify production and staging function parity
         run: |
-          cp apps_script/production/VolumeAndStandaloneReadFix.patch.gs /tmp/VolumeAndStandaloneReadFix.js
-          node --check /tmp/VolumeAndStandaloneReadFix.js
           node --check tests/apps_script_production_patch_parity_harness.js
           node tests/apps_script_production_patch_parity_harness.js
       - name: Run NewsData and bulk-archive tests
