@@ -12,6 +12,8 @@ on:
       - "tests/test_newsdata_daily_integration.py"
       - "tests/test_news_batch_archiving.py"
       - "tests/test_tavily_daily_quota.py"
+      - "tests/test_mainwatchlist_start_gate.py"
+      - ".github/workflows/stock-intel.yml"
       - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
       - ".github/workflows/newsdata-pagination-tests.yml"
@@ -61,3 +63,7 @@ jobs:
         run: PYTHONPATH=. python -m unittest discover -s tests -p "test_news*.py" -v
       - name: Run Tavily API parameter and quota-client tests
         run: PYTHONPATH=. python -m unittest discover -s tests -p "test_tavily_daily_quota.py" -v
+      - name: Compile monitor and MainWatchlist start-gate regression test
+        run: python -m py_compile stock-intel.py tests/test_mainwatchlist_start_gate.py
+      - name: Run MainWatchlist 17:00 IST not-before gate tests
+        run: PYTHONPATH=. python -m unittest discover -s tests -p "test_mainwatchlist_start_gate.py" -v
