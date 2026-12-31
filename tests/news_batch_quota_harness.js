@@ -29,6 +29,10 @@ function createHarness(startTimeMs) {
       store.set(key, String(value));
       return properties;
     },
+    deleteProperty(key) {
+      store.delete(key);
+      return properties;
+    },
     getProperties() {
       return Object.fromEntries(store.entries());
     }
