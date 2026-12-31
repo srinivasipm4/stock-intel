@@ -352,9 +352,19 @@ function testAdvancedSearchDoesNotExceedDailyCreditCap() {
   assert.strictEqual(result.allowed, false);
   assert.strictEqual(result.dailyUsed, 29);
   assert.strictEqual(result.dailyLimit, 30);
+  assert.deepStrictEqual(
+    JSON.parse(h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612')),
+    { mainwatchlist: 0, watchlist: 0, reserve: 0 },
+    'daily-cap denial may initialize an empty monthly ledger but must not reserve credits'
+  );
   assert.strictEqual(
-    h.properties.getProperty('TAVILY_MONTHLY_USAGE_202612'),
-    null
+    h.properties.getProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612'),
+    'true'
+  );
+  assert.strictEqual(
+    h.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201'),
+    '29',
+    'daily-cap denial must not increase the burst counter'
   );
 }
 
