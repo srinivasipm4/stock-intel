@@ -68,6 +68,11 @@ function collectVolumeHistory() {
       properties.deleteProperty("VOLUME_FAILED_TICKERS");
     }
 
+    const activeTickers = new Set(tickers);
+    Array.from(failedTickers).forEach(ticker => {
+      if (!activeTickers.has(ticker)) failedTickers.delete(ticker);
+    });
+
     if (cursor >= tickers.length) {
       Logger.log("All stocks have been processed. Resetting for next collection cycle.");
       properties.deleteProperty("VOLUME_CURSOR");
