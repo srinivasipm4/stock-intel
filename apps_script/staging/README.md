@@ -1,23 +1,31 @@
-# Standalone Apps Script staging copy
+# Standalone Apps Script staging project
 
-This file combines the uploaded 31 December 2026 standalone Stock Intelligence Automation source with the reviewed NewsData/Tavily additions.
+This source combines the standalone Stock Intelligence Automation Apps Script supplied on 31 December 2026 with the reviewed NewsData/Tavily routes.
 
-## Safety
+## Current staging setup
 
-- This is a **staging-only source file**, not a deployed Apps Script project.
-- The staging source is configured to use the staging spreadsheet copy supplied for this test. Do not replace it with the production spreadsheet ID.
-- The existing live project and its `ALERT_API_SECRET` Script Property remain untouched.
-- Do not modify the separate `Macro.gs` project.
-- The staging spreadsheet copy has been created. Open its bound Apps Script project, paste the current `Code.gs` from this directory, and set a staging-only `ALERT_API_SECRET` Script Property before deployment.
-- The two new routes are inserted after the existing authenticated `news` route and before the existing sentiment and Alert_Log fallback routes.
+- The source is configured for staging spreadsheet ID `10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY`.
+- It is deployed in the separate standalone Apps Script project **Stock Intelligence Automation - STAGING**.
+- The staging web app is configured to execute as the owner and allow access to anyone; requests are protected by the staging-only `ALERT_API_SECRET` Script Property.
+- GitHub Actions Environment `staging` contains the matching staging-only `ALERT_WEB_APP_URL` and `ALERT_API_SECRET` secrets.
+- Do not copy this staging configuration or its secret into the production Apps Script project.
+- The production Apps Script deployment, production spreadsheet and separate `Macro.gs` project remain untouched.
 
 ## Added routes
 
 - `news_batch` -> `saveNewsArticlesBatch(data)`
 - `provider_usage_reserve` -> `reserveProviderCredit(data)`
 
-Both routes are behind the original shared-secret check in `doPost(e)`. Existing daily batch, single-news, sentiment, alert fallback, and volume-history functions are retained from the uploaded source.
+Both routes are behind the existing shared-secret check in `doPost(e)`. Existing daily-batch, single-news, sentiment, Alert_Log fallback and volume-history functions are retained.
 
 ## Validation
 
-The repository's combined-source quota harness and integration harness execute this file under a mocked Apps Script runtime. This verifies syntax, route dispatch, authentication gates, bulk-upsert semantics and quota ledger logic. It does not replace an in-Google staging deployment test.
+The unit/integration harnesses run this source under a mocked Apps Script runtime and cover route dispatch, authentication, bulk archive upsert/deduplication, schema guards and provider quota-ledger behaviour.
+
+The live staging smoke workflow checks:
+1. The staging URL and secrets are configured.
+2. An invalid secret is rejected.
+3. A valid secret can call the empty `news_batch` route without writing rows.
+4. An oversized batch is rejected before spreadsheet access.
+
+The live smoke checks are intentionally non-mutating. They do not prove successful insertion into News_History or consumption/reservation of provider credits. Those require a separately approved controlled staging data test.
