@@ -75,7 +75,8 @@ class MarketauxCollectorTests(unittest.TestCase):
             {"CODE": "NSE:ABCIND"},
             {"CODE": "BSE:500123"},
             {"CODE": "NSE:ABCIND"},
-            {"CODE": "NSE:XYZ-RE"}
+            {"CODE": "NSE:XYZ-RE"},
+            {"CODE": "NSE:M&M"}
         ]
         with patch.dict(os.environ, {"MARKETAUX_API_KEY": "test-token"}):
             articles = self.collect(stocks)
@@ -84,7 +85,7 @@ class MarketauxCollectorTests(unittest.TestCase):
         args, kwargs = get.call_args
         self.assertEqual(args[0], "https://api.marketaux.com/v1/news/all")
         params = kwargs["params"]
-        self.assertEqual(params["symbols"], "ABCIND,XYZ-RE")
+        self.assertEqual(params["symbols"], "ABCIND,XYZ-RE,M&M")
         self.assertEqual(params["countries"], "IN")
         self.assertEqual(params["filter_entities"], "true")
         self.assertEqual(params["language"], "en")
