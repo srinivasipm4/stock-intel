@@ -121,7 +121,8 @@ class MainWatchlistStartGateTests(unittest.TestCase):
         )
         self.assertIn("TEMPORARILY PAUSED", WORKFLOW)
         self.assertIn("MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED", WORKFLOW)
-        self.assertIn("news_batch and provider_usage_reserve routes pass staging acceptance", WORKFLOW)
+        self.assertIn("MainWatchlist execution remains paused until both staging acceptance and production Apps Script deployment are confirmed.", WORKFLOW)
+        self.assertIn("MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED", WORKFLOW)
         self.assertIn('cron: "33,43,53 3 * * 1-5"', WORKFLOW)
         self.assertIn('cron: "3,13,23,33,43,53 4-9 * * 1-5"', WORKFLOW)
 
