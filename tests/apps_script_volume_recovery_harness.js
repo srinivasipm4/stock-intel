@@ -269,10 +269,11 @@ function testIsoDateStringNormalizesToIndiaCalendarDate() {
 }
 
 function testFormulaLikeMainWatchlistTickerIsSkipped() {
-  const project = createProject({ tickers: ['=IMPORTXML("bad")', 'NSE:SAFE'] });
+  const project = createProject({ tickers: ['=IMPORTXML("bad")', 'NSE:SAFE', 'NSE:M&M'] });
   project.context.collectVolumeHistory();
   assert.strictEqual(project.formulaCalls['=IMPORTXML("bad")'], undefined);
   assert.strictEqual(project.formulaCalls['NSE:SAFE'], 1);
+  assert.strictEqual(project.formulaCalls['NSE:M&M'], 1, 'valid NSE symbols may contain ampersands');
   assert(project.logs.some(message => message.includes('Skipping invalid MainWatchlist ticker')));
 }
 
