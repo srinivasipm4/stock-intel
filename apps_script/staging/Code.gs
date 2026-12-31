@@ -53,7 +53,7 @@ function collectVolumeHistory() {
       .map(t => String(t || "").trim())
       .filter(t => {
         if (!t) return false;
-        if (!/^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(t)) {
+        if (!/^(?:NSE:|BSE:)?[A-Za-z0-9][A-Za-z0-9&._-]*$/i.test(t)) {
           Logger.log("Skipping invalid MainWatchlist ticker: " + t);
           return false;
         }
