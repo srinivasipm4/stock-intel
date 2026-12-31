@@ -167,7 +167,7 @@ def normalize_latest_business_articles(
                 counters["date_samples"].append({
                     "published": published_text[:100],
                     "age_hours": round(age.total_seconds() / 3600, 2),
-                    "reason": "future" if age < timedelta(0) else "older_than_48h",
+                    "reason": "future" if age < timedelta(0) else "older_than_60h",
                 })
             continue
 
@@ -272,7 +272,7 @@ def fetch_latest_business_news(
     rolling 24-hour budget and rolling 15-minute rate cap before each call.
     Reservations are intentionally not refunded for no-result/error attempts,
     keeping the internal ledger conservative rather than risking a quota overrun.
-    Checkpoints allow a same-day rerun to resume from the last saved nextPage.
+    Checkpoints allow a same-day rerun to resume from the last saved next_page cursor.
     """
     key = str(api_key or "").strip()
     today = _checkpoint_today(now)
@@ -287,23 +287,7 @@ def fetch_latest_business_news(
         }
 
     request_limit = max(1, min(int(max_requests), MAX_REQUESTS_PER_RUN))
-    current = now or datetime.now(IST)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=IST)
-    current_ist = current.astimezone(IST)
-    # The MainWatchlist collector normally starts at 15:10 IST. Starting the
-    # v2 query at 03:10 IST two days earlier gives 48 hours of articles ending
-    # at the Free plan's latest available point (12 hours behind the run).
-    # Keeping this start fixed for the IST day also makes checkpoints resumable.
-    from_date_ist = (
-        datetime.combine(
-            current_ist.date() - timedelta(days=2),
-            datetime.min.time(),
-            tzinfo=IST,
-        )
-        + timedelta(hours=3, minutes=10)
-    )
-    from_date = from_date_ist.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    from_date = _newsdata_v2_from_date(now)
     params = {
         "category": "business",
         "country": "in",
