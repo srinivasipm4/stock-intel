@@ -67,6 +67,8 @@ A dry-run response includes `dryRun: true`. The unit harnesses assert that the s
 
 ## Volume-history recovery
 
+The staging source normalizes spreadsheet Date objects using `CONFIG.SPREADSHEET_TIMEZONE` (currently `Asia/Kolkata`) rather than UTC ISO date extraction. Set this property to the spreadsheet's actual timezone. This keeps volume-history keys and Daily_Batch_Log run dates aligned to the spreadsheet calendar.
+
 The staging source preserves failed GOOGLEFINANCE tickers in the Script Properties key `VOLUME_RETRY_TICKERS`. Up to five queued tickers are retried per continuation, while the remaining batch capacity continues the normal MainWatchlist scan. A ticker is retried at most three times in a rotation; persistent failures are logged and become eligible again in the next full rotation. An unreadable or malformed retry queue fails closed rather than silently discarding failed ticker state. A stale end-of-list cursor with no retry queue restarts the next full scan instead of skipping a cycle. The cursor and retry queue are cleared when the MainWatchlist is empty or the rotation completes.
 
 
@@ -77,3 +79,8 @@ Tavily's dated daily counters are retained only for the active UTC month. On a n
 ## Production-only corrections prepared
 
 The separate file `apps_script/production/VolumeAndStandaloneReadFix.patch.gs` contains only the corrected volume-history function and standalone-safe latest daily-batch read. It contains no spreadsheet ID and is not deployed. Its parity harness checks that the two functions match the reviewed staging implementation. The patch instructions add `RETRY_BATCH_SIZE: 5` and `MAX_VOLUME_RETRY_ATTEMPTS: 3` to the existing production CONFIG without replacing any of its existing ID or first lines.
+
+
+## Production date and volume correction patch
+
+The production-only patch reference now includes `normalizeDate(value)`, `collectVolumeHistory()`, and `getLatestDailyBatchProgress(data)`. The date function uses `Utilities.formatDate` with the production spreadsheet timezone instead of `Date.toISOString()`. Before a production change, confirm the spreadsheet timezone and set `SPREADSHEET_TIMEZONE` in the existing production CONFIG accordingly. The patch remains uninstalled.

@@ -34,6 +34,7 @@ Both routes must remain behind the existing `ALERT_API_SECRET` check. Existing d
 - Dated daily counters from previous UTC months are pruned only after their monthly aggregate has been safely persisted; current-month daily counters remain. Dry-runs never migrate or prune quota properties.
 - NewsData.io: 200 requests in any rolling 24-hour window.
 - Corrupt, malformed or unexpectedly missing initialized ledger state fails closed.
+- Prior-month daily Tavily counters are removed only after current-month aggregate migration is persisted; current-month burst counters are preserved.
 - Dry-runs must not modify sheet rows or Script Properties.
 - Preserve the current 429 no-retry / run-level provider circuit-breaker behaviour in Python.
 
@@ -62,7 +63,7 @@ Expected Apps Script harness coverage:
 - 10 integrated staging scenarios.
 - 18 quota scenarios.
 - 2 production-patch parity/safety checks.
-- 5 volume recovery / standalone spreadsheet scenarios.
+- 6 volume recovery / date-timezone / standalone spreadsheet scenarios.
 
 CI must run these checks for changes to either Apps Script source, the harnesses or the workflows.
 
@@ -96,4 +97,4 @@ If staging verification fails, leave the MainWatchlist schedule paused, restore 
 
 ## Prepared production corrective patch
 
-The uploaded production `Code.gs` baseline was compared with the staging copy. The shared functions were identical except for the intended volume retry change and the `getLatestDailyBatchProgress` standalone spreadsheet fix. The production patch file therefore contains only those two function replacements and two CONFIG additions; it deliberately omits both spreadsheet IDs and leaves authentication, routes, all other functions and the first two CONFIG lines untouched. Apply it only after staging verification and explicit approval.
+The uploaded production `Code.gs` baseline was compared with the staging copy. The shared functions were identical except for the intended timezone-safe date normalization, volume retry change and `getLatestDailyBatchProgress` standalone spreadsheet fix. The production patch file therefore contains only those three function replacements and three CONFIG additions (`SPREADSHEET_TIMEZONE`, `RETRY_BATCH_SIZE`, and `MAX_VOLUME_RETRY_ATTEMPTS`); it deliberately omits both spreadsheet IDs and leaves authentication, routes, all other functions and the first two CONFIG lines untouched. Apply it only after staging verification and explicit approval.
