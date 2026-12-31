@@ -347,6 +347,10 @@ function testAdvancedSearchIsDeniedWithoutPartialReservation() {
 function testAdvancedSearchDoesNotExceedDailyCreditCap() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty(
+    'TAVILY_MONTHLY_USAGE_202612',
+    JSON.stringify({ mainwatchlist: 0, watchlist: 0, reserve: 0 })
+  );
+  h.properties.setProperty(
     'TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201',
     '29'
   );
