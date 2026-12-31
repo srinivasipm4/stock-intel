@@ -4,7 +4,9 @@
 
 The NewsData.io Python integration and the additive Apps Script patch are merged into `main`, but the Apps Script patch is **not installed in the live Apps Script project**. The daily MainWatchlist schedule is intentionally paused in `.github/workflows/stock-intel.yml`.
 
-The repository does not contain the existing production `doPost(e)` implementation or the complete `Macro.gs` project. Therefore, this checklist deliberately does not replace or reconstruct that handler. The existing project must be backed up and its current authentication and response helpers inspected before integration.
+The repository contains only the additive patch, not the current live Apps Script project source. A Library upload named `Pasted text(20261215-111448).txt` is a **15 December 2026 snapshot** of the standalone `Stock Intelligence Automation` Apps Script project; it is useful for understanding the existing handler but is not a live read of the editor or deployed runtime. It shows that `doPost(e)` reads `ALERT_API_SECRET` from Script Properties, checks the secret before routing, has existing `news` and `sentiment_update` routes, and uses `jsonResponse(...)` and `CONFIG.SPREADSHEET_ID`. The same snapshot shows the 14-column `News_History` row layout with article URL in E and matched stock codes/names in F:G.
+
+Do not modify the user's separate `Macro.gs` project. The intended target is only the standalone `Stock Intelligence Automation` project. Before applying the patch, compare the current live `Code.gs` in the Apps Script editor with the 15 December snapshot and confirm its authentication, `CONFIG`, route list, and tab schema have not changed.
 
 ## Required Apps Script additions
 
@@ -19,10 +21,10 @@ The patch is `apps_script/NewsBatchUsagePatch.gs`. It adds two routes and two fu
 
 1. Export/download a versioned backup of the current Apps Script project before editing.
 2. Make a **separate staging copy** of the Apps Script project and connect it only to a staging spreadsheet with the same required tab names and column layouts.
-3. Inspect the current `doPost(e)` authentication block. Preserve it exactly. Both new routes must execute only **after** the existing shared-secret validation succeeds. Do not add a second weaker authentication path.
-4. Add the `news_batch` and `provider_usage_reserve` route branches after authentication and alongside the existing `news` route.
-5. Paste the `reserveProviderCredit(data)` and `saveNewsArticlesBatch(data)` functions from the patch into the same project.
-6. Confirm the existing project defines the `jsonResponse(...)` helper and `CONFIG.SPREADSHEET_ID`. Keep the staging spreadsheet ID in staging only. The patch expects a `News_History` tab with at least 14 columns and uses columns E:G for article URL and matched stock codes/names.
+3. Inspect the live `doPost(e)` authentication block. Preserve it exactly. The 15 December snapshot shows the existing pattern: read `ALERT_API_SECRET` from Script Properties, compare it with `data.secret`, and reject unauthorised calls before any route. Do not add a second weaker authentication path.
+4. In the existing `doPost(e)`, add the `news_batch` and `provider_usage_reserve` route branches after authentication, immediately after or alongside the existing `news` route and before the fallback price-alert parsing. Keep the existing `daily_batch_*`, `news`, `sentiment_update`, and Alert_Log fallback routes unchanged. Do not create a second `doPost(e)`.
+5. Paste the `reserveProviderCredit(data)` and `saveNewsArticlesBatch(data)` functions from the patch into the same standalone project. Check that the function names do not already exist.
+6. Confirm the live project still defines `jsonResponse(...)` and `CONFIG.SPREADSHEET_ID`. Keep the staging spreadsheet ID in staging only. The 15 December snapshot uses a `News_History` tab with 14 columns and columns E:G for article URL and matched stock codes/names; verify the current live header row and layout before integration.
 7. Confirm the Apps Script project uses the same script properties namespace as the deployed web app. Do not clear or reset quota properties during deployment.
 8. Save and deploy a **new staging web-app version**. Point only staging test configuration at the staging deployment URL and staging secret.
 
