@@ -3492,6 +3492,41 @@ def read_existing_alerts(alert_rows):
     return today, sent
 
 
+def weekly_decline_state_request(payload):
+    """Call the atomic Apps Script weekly -20% state endpoint."""
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json={"secret": ALERT_API_SECRET, **payload},
+        timeout=30,
+        allow_redirects=True
+    )
+    response.raise_for_status()
+    try:
+        result = response.json()
+    except ValueError as error:
+        raise RuntimeError("Weekly decline state endpoint returned invalid JSON.") from error
+    if not result.get("success"):
+        raise RuntimeError(f"Weekly decline state endpoint rejected request: {result}")
+    return result
+
+
+def claim_weekly_decline(stock, weekly_change):
+    return weekly_decline_state_request({
+        "type": "weekly_decline_claim",
+        "stock": stock,
+        "weeklyChange": weekly_change,
+    })
+
+
+def complete_weekly_decline(stock, token, delivered):
+    return weekly_decline_state_request({
+        "type": "weekly_decline_complete",
+        "stock": stock,
+        "token": token,
+        "delivered": bool(delivered),
+    })
+
+
 # --------------------------------------------------
 # Record alert through Apps Script
 # --------------------------------------------------
@@ -5200,267 +5235,111 @@ def run_watchlist_monitor():
     matched_article_count = 0
     articles_to_archive = {}
 
-    for stock_row in watchlist:   
-        if is_excluded_from_news(stock_row):
-            continue
-
-        matched_articles = match_news_to_stock(
-            stock_row,
-            alert_news
-        )
-
-        if matched_articles:
-            matched_stock_count += 1
-            matched_article_count += len(matched_articles)
-
-            stock_code = str(stock_row.get("CODE", "")).strip()
-            stock_name = str(stock_row.get("STOCK", "")).strip()
-            company_name = str(stock_row.get("COMPANY", "")).strip()
-
-            logging.info(
-                "News matched: %s (%s) - %s articles",
-                stock_name,
-                stock_code,
-                len(matched_articles)
-            )
-
-            for relevance_score, article in matched_articles:
-                article_url = str(article.get("link", "")).strip()
-
-                if not article_url.startswith(("https://", "http://")):
-                    continue
-
-                if article_url not in articles_to_archive:
-                    articles_to_archive[article_url] = {
-                        **article,
-                        "matched_stock_codes": set(),
-                        "matched_stock_names": set(),
-                        "relevance_score": relevance_score,
-                        "alert_status": "MATCHED"
-                    }
-                else:
-                    articles_to_archive[article_url]["relevance_score"] = max(
-                        articles_to_archive[article_url]["relevance_score"],
-                        relevance_score
-                    )
-                
-                if stock_code:
-                    articles_to_archive[article_url][
-                        "matched_stock_codes"
-                    ].add(stock_code)
-
-                if stock_name:
-                    articles_to_archive[article_url][
-                        "matched_stock_names"
-                    ].add(stock_name)
-
-                if company_name:
-                    articles_to_archive[article_url][
-                        "matched_stock_names"
-                    ].add(company_name)
-
-    for article in articles_to_archive.values():
-        article["matched_stock_codes"] = ", ".join(
-            sorted(article["matched_stock_codes"])
-        )
-        article["matched_stock_names"] = ", ".join(
-            sorted(article["matched_stock_names"])
-        )
-    
-        try:
-            record_news_article(article)
-        except Exception as error:
-            logging.warning(
-                "Could not archive article '%s': %s",
-                article.get("title", "Unknown"),
-                error
-            )
-            continue
-        
-        article_url = str(article.get("link", "")).strip()
-        
-        if article_url and article_url not in analysed_article_urls:
-            try:
-                sentiment, sentiment_score = analyze_news_sentiment(article)
-                record_news_sentiment(
-                    article,
-                    sentiment,
-                    sentiment_score
-                )
-                analysed_article_urls.add(article_url)
-
-            except Exception as error:
-                logging.warning(
-                    "Could not analyse sentiment for '%s': %s",
-                    article.get("title", "Unknown"),
-                    error
-                )
-        
-    logging.info(
-        "News scan completed: %s articles collected; "
-        "%s stocks matched; %s stock-article matches",
-        len(alert_news),
-        matched_stock_count,
-        matched_article_count
-    )
-
-    
     for stock_row in watchlist:
         stock = str(stock_row.get("CODE", "")).strip()
         stock_name = str(stock_row.get("STOCK", stock)).strip()
-
         if not stock:
             continue
 
-        raw_price_change = stock_row.get("Change")
-        price_change = parse_percentage(raw_price_change)
-
-        if price_change is None:
+        raw_weekly_change = stock_row.get("Weekly % Change")
+        weekly_change = parse_percentage(raw_weekly_change)
+        if weekly_change is None:
             logging.warning(
-                "Watchlist threshold check: %s (%s) has an invalid Change value: %r",
-                stock_name,
-                stock,
-                raw_price_change
+                "Weekly -20%% alert check skipped for %s (%s): invalid Weekly %% Change %r",
+                stock_name, stock, raw_weekly_change
             )
             continue
 
-        # Find all newly breached thresholds.
-        already_recorded_levels = [
-            level for _, level in THRESHOLDS
-            if (stock, level) in already_sent
-        ]
-        new_levels = [
-            (threshold, level)
-            for threshold, level in THRESHOLDS
-            if price_change <= threshold
-            and (stock, level) not in already_sent
-        ]
+        try:
+            claim = claim_weekly_decline(stock, weekly_change)
+        except Exception:
+            logging.exception("Could not atomically check weekly -20%% state for %s (%s)", stock_name, stock)
+            continue
 
-        logging.info(
-            "Watchlist threshold check: stock=%s (%s), Change raw=%r, parsed=%.2f%%, "
-            "already_recorded=%s, new_thresholds=%s",
-            stock_name,
-            stock,
-            raw_price_change,
-            price_change,
-            already_recorded_levels,
-            [level for _, level in new_levels]
-        )
-
-        if not new_levels:
+        if not claim.get("claimed"):
             logging.info(
-                "No new Telegram alert for %s (%s): no threshold newly crossed.",
-                stock_name,
-                stock
+                "No weekly -20%% Telegram alert for %s (%s): %s",
+                stock_name, stock, claim.get("reason", "not_claimed")
             )
             continue
 
-        # One Advanced Tavily Search per newly triggered stock event, even
-        # when multiple thresholds are crossed in the same monitoring run.
-        # All Watchlist levels (-2%, -5%, -10%) receive the same explanation.
+        claim_token = str(claim.get("token", "")).strip()
+        if not claim_token:
+            logging.error("Weekly -20%% claim returned no token for %s (%s); failing closed.", stock_name, stock)
+            continue
+
         tavily_result = search_tavily_stock_news(
             stock_name=stock_name,
             stock_code=stock,
-            company_name=str(
-                stock_row.get("COMPANY", "")
-            ).strip(),
-            aliases=str(
-                stock_row.get("ALIASES", "")
-            ).strip(),
+            company_name=str(stock_row.get("COMPANY", "")).strip(),
+            aliases=str(stock_row.get("ALIASES", "")).strip(),
             purpose="watchlist_alert",
             time_range="week",
-            movement_change=price_change,
-            movement_window="day",
+            movement_change=weekly_change,
+            movement_window="week",
             return_answer=True,
         )
         tavily_news = tavily_result.get("articles", [])
         tavily_summary = format_tavily_trigger_summary(tavily_result)
 
-        # Send one consolidated message if several levels
-        # were crossed between scheduled scans.
-        breached_levels = [
-            level for _, level in new_levels
-        ]
-
-        day_volume_change, average_multiple = (
-            calculate_volume_metrics(volume_rows, stock)
-        )
+        day_volume_change, average_multiple = calculate_volume_metrics(volume_rows, stock)
         latest_volume = get_latest_volume(volume_rows, stock)
+        company_name = str(stock_row.get("COMPANY", "")).strip()
+        aliases = str(stock_row.get("ALIASES", "")).strip()
 
-        company_name = str(
-            stock_row.get("COMPANY", "")
-        ).strip()
-
-        aliases = str(
-            stock_row.get("ALIASES", "")
-        ).strip()
-
-        # Deliver the price alert immediately. AI analysis is optional
-        # enrichment and runs only after the notification is confirmed.
         message = (
-            f"STOCK ALERT: {stock_name}\n"
-            f"{format_market_snapshot(stock_row, price_change)}\n"
-            f"New Threshold(s) Crossed: {', '.join(breached_levels)}\n"
+            f"STOCK ALERT: {stock_name}\\n"
+            f"{format_market_snapshot(stock_row, parse_percentage(stock_row.get('Change'))) }\\n"
+            f"Weekly Change: {weekly_change:+.2f}% (threshold: -20%)\\n"
+            "New Threshold Crossed: WEEKLY -20%\\n"
         )
-
-        if day_volume_change is not None:
-            message += f"Volume vs Previous Session: {day_volume_change:+.1f}%\n"
-        else:
-            message += "Volume vs Previous Session: Not available\n"
-
-        if average_multiple is not None:
-            message += f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
-        else:
-            message += "Volume vs 20-Day Average: Not available\n"
-
         message += (
-            f"Latest Volume: {latest_volume:,.0f}\n"
-            if latest_volume is not None
-            else "Latest Volume: Not available\n"
+            f"Volume vs Previous Session: {day_volume_change:+.1f}%\\n"
+            if day_volume_change is not None else
+            "Volume vs Previous Session: Not available\\n"
         )
-
-        explanation_placeholder = (
-            "Analysis pending. The alert is based on the detected price movement."
+        message += (
+            f"Volume vs 20-Day Average: {average_multiple:.2f}x\\n"
+            if average_multiple is not None else
+            "Volume vs 20-Day Average: Not available\\n"
         )
-        message += f"\n{explanation_placeholder}\n"
+        message += (
+            f"Latest Volume: {latest_volume:,.0f}\\n"
+            if latest_volume is not None else
+            "Latest Volume: Not available\\n"
+        )
+        explanation_placeholder = "Analysis pending. Alert triggered by a weekly decline of at least 20%."
+        message += f"\\n{explanation_placeholder}\\n"
 
         try:
             telegram_message_id = send_telegram_message(message)
         except Exception:
-            logging.exception(
-                "Telegram delivery failed for %s (%s); alert not recorded.",
-                stock_name,
-                stock
-            )
+            logging.exception("Telegram delivery failed for weekly -20%% crossing %s (%s).", stock_name, stock)
+            try:
+                complete_weekly_decline(stock, claim_token, False)
+            except Exception:
+                logging.exception("Could not release failed weekly -20%% claim for %s (%s).", stock_name, stock)
             continue
 
-        alerts_sent += 1
-        logging.info(
-            "Telegram delivery confirmed for %s (%s) at %.2f%%",
-            stock_name,
-            stock,
-            price_change
-        )
+        try:
+            complete_weekly_decline(stock, claim_token, True)
+        except Exception:
+            # Telegram has already been delivered. Do not resend blindly: leave
+            # the pending claim to expire and flag reconciliation in logs.
+            logging.exception(
+                "Telegram delivered for %s (%s), but weekly claim confirmation failed; "
+                "the claim lease prevents immediate duplicate delivery.",
+                stock_name, stock
+            )
 
-        # Persist each threshold after Telegram has confirmed delivery,
-        # before any optional/slow AI calls are made.
-        for _, level in new_levels:
-            try:
-                record_alert(
-                    today,
-                    stock,
-                    level,
-                    price_change
-                )
-                already_sent.add((stock, level))
-            except Exception:
-                logging.exception(
-                    "Telegram was delivered for %s (%s), but Alert_Log "
-                    "recording failed for threshold %s.",
-                    stock_name,
-                    stock,
-                    level
-                )
+        alerts_sent += 1
+        logging.info("Weekly -20%% Telegram alert delivered for %s (%s): %.2f%%", stock_name, stock, weekly_change)
+
+        try:
+            record_alert(today, stock, "WEEKLY_-20%", weekly_change)
+            already_sent.add((stock, "WEEKLY_-20%"))
+        except Exception:
+            logging.exception("Telegram delivered for %s (%s), but Alert_Log recording failed.", stock_name, stock)
 
         pending_ai_updates.append({
             "message_id": telegram_message_id,
@@ -5473,8 +5352,8 @@ def run_watchlist_monitor():
             "company_name": company_name,
             "aliases": aliases,
             "sector": str(stock_row.get("Sector", "")).strip(),
-            "weekly_change": parse_percentage(stock_row.get("Weekly % Change")),
-            "price_change": price_change,
+            "weekly_change": weekly_change,
+            "price_change": parse_percentage(stock_row.get("Change")),
             "volume_metrics": {
                 "day_volume_change": day_volume_change,
                 "average_multiple": average_multiple
