@@ -60,9 +60,9 @@ python -m unittest discover -s tests -v
 
 Expected Apps Script harness coverage:
 - 10 integrated staging scenarios.
-- 17 quota scenarios.
+- 18 quota scenarios.
 - 2 production-patch parity/safety checks.
-- 4 volume recovery / standalone spreadsheet scenarios.
+- 5 volume recovery / standalone spreadsheet scenarios.
 
 CI must run these checks for changes to either Apps Script source, the harnesses or the workflows.
 

@@ -67,7 +67,7 @@ A dry-run response includes `dryRun: true`. The unit harnesses assert that the s
 
 ## Volume-history recovery
 
-The staging source preserves failed GOOGLEFINANCE tickers in the Script Properties key `VOLUME_RETRY_TICKERS`. Up to five queued tickers are retried per continuation, while the remaining batch capacity continues the normal MainWatchlist scan. A ticker is retried at most three times in a rotation; persistent failures are logged and become eligible again in the next full rotation. An unreadable or malformed retry queue fails closed rather than silently discarding failed ticker state. The cursor and retry queue are cleared when the MainWatchlist is empty or the rotation completes.
+The staging source preserves failed GOOGLEFINANCE tickers in the Script Properties key `VOLUME_RETRY_TICKERS`. Up to five queued tickers are retried per continuation, while the remaining batch capacity continues the normal MainWatchlist scan. A ticker is retried at most three times in a rotation; persistent failures are logged and become eligible again in the next full rotation. An unreadable or malformed retry queue fails closed rather than silently discarding failed ticker state. A stale end-of-list cursor with no retry queue restarts the next full scan instead of skipping a cycle. The cursor and retry queue are cleared when the MainWatchlist is empty or the rotation completes.
 
 
 ## Quota storage hygiene
