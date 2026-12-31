@@ -77,5 +77,17 @@ class SheetAuditTests(unittest.TestCase):
         self.assertEqual(records[0]["column_3"], "")
 
 
+class IndependentAlertRuleTests(unittest.TestCase):
+    def test_watchlist_daily_thresholds_remain_separate_from_mainwatchlist_weekly_rule(self):
+        from pathlib import Path
+        source = Path("stock-intel.py").read_text(encoding="utf-8")
+        self.assertIn('(-2.0, "-2%")', source)
+        self.assertIn('(-5.0, "-5%")', source)
+        self.assertIn('(-10.0, "-10%")', source)
+        self.assertIn('raw_price_change = stock_row.get("Change")', source)
+        self.assertIn('threshold=-20.0', source)
+        self.assertIn('stock.get("Weekly % Change")', source)
+
+
 if __name__ == "__main__":
     unittest.main()
