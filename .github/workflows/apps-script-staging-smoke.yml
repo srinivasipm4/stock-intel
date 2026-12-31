@@ -51,6 +51,12 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run full repository unit tests
+        env:
+          TELEGRAM_BOT_TOKEN: "unit-test-disabled"
+          TELEGRAM_CHAT_ID: "unit-test-disabled"
+          GOOGLE_SERVICE_ACCOUNT_JSON: "{}"
+          ALERT_API_SECRET: "unit-test-disabled"
+          ALERT_WEB_APP_URL: "https://example.invalid"
         run: python -m unittest discover -s tests -v
 
       - name: Verify staging spreadsheet access is read-only
