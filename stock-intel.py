@@ -391,74 +391,49 @@ def _normalise_stock_code(value):
     return re.sub(r"[^A-Z0-9]", "", code)
 
 
-def load_stock_intelligence_lookup(spreadsheet):
-    """Read the existing Stock_Intelligence tab once and index rows by stock code."""
-    try:
-        worksheet = spreadsheet.worksheet("Stock_Intelligence")
-        records = worksheet.get_all_records()
-    except Exception as error:
-        logging.warning(
-            "Could not read Stock_Intelligence; market enrichment will be unavailable: %s",
-            error
-        )
-        return {}
-
+def load_mainwatchlist_lookup(spreadsheet):
+    """Read MainWatchlist once and index its market fields by normalised stock code."""
+    records = spreadsheet.worksheet(MAIN_WATCHLIST_TAB).get_all_records()
     lookup = {}
     for row_number, record in enumerate(records, start=2):
         code = _get_market_field(
             record,
-            (
-                "CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker",
-                "Stock Ticker", "NSE Symbol", "BSE Symbol", "NSE Code", "BSE Code"
-            ),
+            ("CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker",
+             "Stock Ticker", "NSE Symbol", "BSE Symbol", "NSE Code", "BSE Code"),
         )
         key = _normalise_stock_code(code)
         if not key:
-            logging.warning(
-                "Stock_Intelligence row %s has no usable stock code; skipped.",
-                row_number
-            )
+            logging.warning("MainWatchlist row %s has no usable stock code; skipped.", row_number)
             continue
         if key in lookup:
-            logging.warning(
-                "Duplicate Stock_Intelligence record for %s; latest row wins.",
-                code
-            )
+            logging.warning("Duplicate MainWatchlist record for %s; latest row wins.", code)
         lookup[key] = dict(record)
-
-    logging.info(
-        "Loaded %s stock records from Stock_Intelligence.",
-        len(lookup)
-    )
+    logging.info("Loaded %s stock records from MainWatchlist for market-data enrichment.", len(lookup))
     return lookup
 
 
-def enrich_stocks_from_stock_intelligence(stocks, intelligence_lookup):
-    """Merge non-empty Stock_Intelligence fields into watchlist stock records."""
+def enrich_stocks_from_mainwatchlist(stocks, mainwatchlist_lookup):
+    """Merge non-empty market fields from MainWatchlist into Watchlist records."""
     enriched = []
     matched = 0
+    identity_fields = {
+        "CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker",
+        "Stock", "STOCK", "Company", "COMPANY", "Aliases", "ALIASES"
+    }
     for original in stocks or []:
         stock = dict(original)
-        code = (
-            stock.get("CODE")
-            or stock.get("Stock Code")
-            or stock.get("Symbol")
-            or stock.get("Ticker")
-        )
-        intelligence = intelligence_lookup.get(_normalise_stock_code(code), {})
-        if intelligence:
+        code = _get_market_field(stock, ("CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker"))
+        main_record = mainwatchlist_lookup.get(_normalise_stock_code(code), {})
+        if main_record:
             matched += 1
-            # Keep the watchlist identity fields authoritative, but take the
-            # available market/technical fields from Stock_Intelligence.
-            for key, value in intelligence.items():
-                if key in {"CODE", "Stock Code", "Stock_Code", "Symbol", "Ticker"}:
+            for key, value in main_record.items():
+                if key in identity_fields:
                     continue
                 if value is not None and str(value).strip():
                     stock[key] = value
         enriched.append(stock)
-
     logging.info(
-        "Stock_Intelligence enrichment: matched=%s unmatched=%s",
+        "MainWatchlist enrichment for Watchlist: matched=%s unmatched=%s",
         matched, max(0, len(enriched) - matched)
     )
     return enriched
@@ -4626,11 +4601,8 @@ def run_daily_mainwatchlist_batch():
     logging.info("Starting daily MainWatchlist batch: %s", run_date)
 
     spreadsheet = connect_to_spreadsheet()
-    intelligence_lookup = load_stock_intelligence_lookup(spreadsheet)
     all_stocks = prioritise_main_watchlist_stocks(
-        enrich_stocks_from_stock_intelligence(
-            get_main_watchlist_stocks(spreadsheet), intelligence_lookup
-        )
+        get_main_watchlist_stocks(spreadsheet)
     )
     daily_news = collect_daily_batch_news(all_stocks)
 
@@ -4639,9 +4611,7 @@ def run_daily_mainwatchlist_batch():
     # so weekly -20% crossings, price context and the AI priority queue use
     # post-market values rather than the pre-collection snapshot.
     all_stocks = prioritise_main_watchlist_stocks(
-        enrich_stocks_from_stock_intelligence(
-            get_main_watchlist_stocks(spreadsheet), intelligence_lookup
-        )
+        get_main_watchlist_stocks(spreadsheet)
     )
     logging.info(
         "Refreshed MainWatchlist snapshot after news collection: %s stocks.",
@@ -5016,10 +4986,10 @@ def run_watchlist_monitor():
         
     spreadsheet = connect_to_spreadsheet()
 
-    intelligence_lookup = load_stock_intelligence_lookup(spreadsheet)
-    watchlist = enrich_stocks_from_stock_intelligence(
+    mainwatchlist_lookup = load_mainwatchlist_lookup(spreadsheet)
+    watchlist = enrich_stocks_from_mainwatchlist(
         spreadsheet.worksheet(WATCHLIST_TAB).get_all_records(),
-        intelligence_lookup
+        mainwatchlist_lookup
     )
 
     
