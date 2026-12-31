@@ -206,6 +206,19 @@ function testEndOfListCursorWithoutRetryQueueRestartsFullScan() {
   assert.strictEqual(project.properties.has('VOLUME_RETRY_TICKERS'), false);
 }
 
+
+function testLegacyFailedTickerListMigratesToRetryQueue() {
+  const p = createProject({ tickers: ['NSE:AAA', 'NSE:BBB'] });
+  p.properties.set('VOLUME_CURSOR', '2');
+  p.properties.set('VOLUME_FAILED_TICKERS', JSON.stringify(['NSE:BBB']));
+  p.context.collectVolumeHistory();
+  assert.strictEqual(p.formulaCalls['NSE:AAA'], undefined);
+  assert.strictEqual(p.formulaCalls['NSE:BBB'], 1);
+  assert.strictEqual(p.properties.has('VOLUME_FAILED_TICKERS'), false);
+  assert.strictEqual(p.properties.has('VOLUME_RETRY_TICKERS'), false);
+  assert.strictEqual(p.properties.has('VOLUME_CURSOR'), false);
+}
+
 function testMalformedRetryQueueFailsClosed() {
   const p = createProject({ tickers: ['NSE:AAA'] });
   p.properties.set('VOLUME_RETRY_TICKERS', 'not-json');
@@ -282,10 +295,11 @@ function run() {
   testPermanentTickerFailureHasBoundedRetries();
   testEndOfListCursorWithoutRetryQueueRestartsFullScan();
   testMalformedRetryQueueFailsClosed();
+  testLegacyFailedTickerListMigratesToRetryQueue();
   testStandaloneLatestBatchReadUsesConfiguredSpreadsheet();
   testDailyBatchGetMatchesISTDateValues();
   testFormulaLikeMainWatchlistTickerIsSkipped();
   testIsoDateStringNormalizesToIndiaCalendarDate();
-  process.stdout.write('Apps Script volume recovery harness: 8 scenarios passed\n');
+  process.stdout.write('Apps Script volume recovery harness: 9 scenarios passed\n');
 }
 run();
