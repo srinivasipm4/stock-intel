@@ -241,6 +241,36 @@ function testLegacyTavilyCountersMigrateWithoutResettingUsage() {
   assert.strictEqual(ledger.reserve, 0);
 }
 
+function testLegacyDailyBurstCountersCarryForwardWithoutReset() {
+  const main = createHarness(dayOfDecember(1));
+  main.properties.setProperty(
+    'TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201',
+    '29'
+  );
+  const mainDenied = main.reserve(TAVILY_MAIN);
+  assert.strictEqual(mainDenied.allowed, false);
+  assert.strictEqual(mainDenied.dailyUsed, 29);
+  assert.strictEqual(mainDenied.dailyLimit, 30);
+  assert.strictEqual(
+    main.properties.getProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201'),
+    null
+  );
+
+  const watch = createHarness(dayOfDecember(1));
+  watch.properties.setProperty(
+    'TAVILY_DAILY_CREDITS_WATCHLIST_20261201',
+    '49'
+  );
+  const watchDenied = watch.reserve(TAVILY_WATCH);
+  assert.strictEqual(watchDenied.allowed, false);
+  assert.strictEqual(watchDenied.dailyUsed, 49);
+  assert.strictEqual(watchDenied.dailyLimit, 50);
+  assert.strictEqual(
+    watch.properties.getProperty('TAVILY_BURST_CREDITS_WATCHLIST_20261201'),
+    null
+  );
+}
+
 function testTavilyCorruptLedgerAndLockFailuresFailClosed() {
   const corrupt = createHarness(dayOfDecember(1));
   corrupt.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', '{bad-json');
@@ -358,13 +388,14 @@ function run() {
   testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary();
   testTavilyDailyBurstCaps();
   testLegacyTavilyCountersMigrateWithoutResettingUsage();
+  testLegacyDailyBurstCountersCarryForwardWithoutReset();
   testTavilyCorruptLedgerAndLockFailuresFailClosed();
   testAdvancedSearchReservesTwoCreditsAcrossBaseAndReserve();
   testAdvancedSearchIsDeniedWithoutPartialReservation();
   testAdvancedSearchDoesNotExceedDailyCreditCap();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
-  process.stdout.write('Apps Script quota harness: 11 scenarios passed\\n');
+  process.stdout.write('Apps Script quota harness: 12 scenarios passed\\n');
 }
 
 run();
