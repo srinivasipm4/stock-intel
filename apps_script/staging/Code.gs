@@ -1043,13 +1043,39 @@ function reserveProviderCredit(data) {
 
       // Monthly and daily quota windows use the India-market calendar (IST).
       // This keeps the month aggregate aligned with IST daily burst keys.
-      const monthKey = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM");
+      const nowDate = new Date();
+      const monthKey = Utilities.formatDate(nowDate, "Asia/Kolkata", "yyyyMM");
+      const utcMonthKey = Utilities.formatDate(nowDate, "UTC", "yyyyMM");
+      const istDay = Utilities.formatDate(nowDate, "Asia/Kolkata", "dd");
+      const istTime = Number(Utilities.formatDate(nowDate, "Asia/Kolkata", "HHmm"));
+      // Tavily documents a calendar-month reset but does not publish its timezone.
+      // Hold reservations until 06:00 IST on day one: this is 30 minutes after
+      // a UTC month rollover and avoids resetting the local ledger early.
+      if (istDay === "01" && (utcMonthKey !== monthKey || istTime < 600)) {
+        return jsonResponse({
+          success: true,
+          allowed: false,
+          dryRun: dryRun,
+          provider: "Tavily",
+          purpose: purpose,
+          requestedCredits: requestedCredits,
+          used: null,
+          limit: 950,
+          remaining: null,
+          mainwatchlistLimit: 300,
+          watchlistLimit: 500,
+          reserveLimit: 150,
+          resetGrace: true,
+          resetAfter: "06:00 IST",
+          error: "Tavily monthly reset grace window; reservations resume at 06:00 IST on the first day."
+        });
+      }
       const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
       const monthlyInitializedKey = "TAVILY_MONTHLY_LEDGER_INITIALIZED_" + monthKey;
       const hardMonthlyLimit = 950;
       const reserveLimit = 150;
       const dailyDateKey = Utilities.formatDate(
-        new Date(),
+        nowDate,
         "Asia/Kolkata",
         "yyyyMMdd"
       );
