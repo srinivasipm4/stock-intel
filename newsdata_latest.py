@@ -563,6 +563,8 @@ def fetch_latest_business_news(
 
     checkpoint_status = (
         "complete" if stop_reason == "no_more_pages"
+        else "rate_limited_no_retry"
+        if stop_reason == "rate_limited_no_retry" and checkpoint_path and request_count_total
         else "incomplete" if checkpoint_path and request_count_total
         else "not_configured"
     )
