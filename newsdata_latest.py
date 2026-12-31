@@ -231,9 +231,10 @@ def fetch_latest_business_news(
 ) -> dict[str, Any]:
     """Fetch paginated latest Indian English business news within a daily credit budget.
 
-    Free users receive at most 10 articles per page. Requests are paced below
-    the published 30-credit/15-minute Free limit. An optional reservation
-    callback enforces the account-wide daily credit ceiling before each call.
+    Free users receive at most 10 articles per page. Requests are paced at
+    32-second intervals, below the published 30-credit/15-minute Free limit.
+    The Apps Script reservation callback enforces both the account-wide
+    rolling 24-hour budget and rolling 15-minute rate cap before each call.
     Checkpoints allow a same-day rerun to resume from the last saved nextPage.
     """
     key = str(api_key or "").strip()
