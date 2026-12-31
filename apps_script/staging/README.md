@@ -28,7 +28,9 @@ The live staging smoke workflow checks:
 3. A valid secret can call the empty `news_batch` route without writing rows.
 4. An oversized batch is rejected before spreadsheet access.
 
-The live smoke checks are intentionally non-mutating. The two write-capable routes also support `dryRun: true`:
+The smoke workflow includes non-mutating authentication, empty-batch, oversized-batch and dry-run checks. It also runs an explicitly scoped persistent-write acceptance test in the staging spreadsheet: it appends a uniquely tagged example.test article, inspects it, merges a duplicate stock match, then deletes only that test-run's rows and verifies cleanup. Do not point this workflow at production.
+
+The two write-capable routes also support `dryRun: true`:
 
 - `news_batch` validates, deduplicates and calculates append/merge/reject counts against the real staging `News_History` rows, but skips every sheet write.
 - `provider_usage_reserve` evaluates the real staging quota ledger and returns the projected allow/deny decision, but skips every Script Properties write.
@@ -61,3 +63,8 @@ Example request bodies (include the staging secret as usual):
 ```
 
 A dry-run response includes `dryRun: true`. The unit harnesses assert that the sheet rows and Script Properties remain byte-for-byte unchanged. Live dry-run acceptance requires this updated source to be copied into the separate staging Apps Script project and redeployed; no production deployment is involved.
+
+
+## Volume-history recovery
+
+The staging source preserves failed GOOGLEFINANCE tickers in the Script Properties key `VOLUME_RETRY_TICKERS`. Up to five queued tickers are retried per continuation, while the remaining batch capacity continues the normal MainWatchlist scan. A ticker is retried at most three times in a rotation; persistent failures are logged and become eligible again in the next full rotation. An unreadable or malformed retry queue fails closed rather than silently discarding failed ticker state. The cursor and retry queue are cleared when the MainWatchlist is empty or the rotation completes.

@@ -384,6 +384,17 @@ function testNewsDataMalformedLedgerFailsClosed() {
   }
 }
 
+function testNewsDataMissingInitializedLedgerFailsClosed() {
+  const h = createHarness(Date.UTC(2026, 11, 31, 12, 0, 0));
+  h.properties.setProperty('NEWSDATA_CREDIT_LEDGER_INITIALIZED', 'true');
+  const before = JSON.stringify(h.properties.getProperties());
+  const result = h.reserve(NEWSDATA);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.allowed, false);
+  assert.match(result.error, /marked initialized but is missing/);
+  assert.strictEqual(JSON.stringify(h.properties.getProperties()), before);
+}
+
 function testDryRunReservationsNeverPersistLedgerChanges() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
@@ -443,8 +454,9 @@ function run() {
   testAdvancedSearchDoesNotExceedDailyCreditCap();
   testNewsDataRollingTwentyFourHourBudgetAndExpiry();
   testNewsDataMalformedLedgerFailsClosed();
+  testNewsDataMissingInitializedLedgerFailsClosed();
   testDryRunReservationsNeverPersistLedgerChanges();
-  process.stdout.write('Apps Script quota harness: 13 scenarios passed\n');
+  process.stdout.write('Apps Script quota harness: 14 scenarios passed\n');
 }
 
 run();

@@ -911,6 +911,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: "Unsupported provider."
     });
   }
@@ -928,6 +929,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: "Invalid provider credit reservation amount."
     });
   }
@@ -937,6 +939,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: "Could not acquire provider quota lock; fail closed."
     });
   }
@@ -962,6 +965,7 @@ function reserveProviderCredit(data) {
         return jsonResponse({
           success: false,
           allowed: false,
+      dryRun: dryRun,
           error: "Unsupported Tavily purpose."
         });
       }
@@ -1177,6 +1181,9 @@ function reserveProviderCredit(data) {
     const now = Date.now();
     const storedTimestamps = properties.getProperty(propertyKey);
     const needsInitialization = properties.getProperty(initializedKey) !== "true";
+    if (!needsInitialization && storedTimestamps === null) {
+      throw new Error("NewsData credit ledger is marked initialized but is missing; fail closed.");
+    }
     let timestamps = [];
 
     if (storedTimestamps !== null) {
@@ -1262,6 +1269,7 @@ function reserveProviderCredit(data) {
     return jsonResponse({
       success: false,
       allowed: false,
+      dryRun: dryRun,
       error: error.message
     });
   } finally {
@@ -1281,12 +1289,20 @@ function reserveProviderCredit(data) {
  */
 function saveNewsArticlesBatch(data) {
   const dryRun = data.dryRun === true;
-  const articles = Array.isArray(data.articles) ? data.articles : [];
+  if (!Array.isArray(data.articles)) {
+    return jsonResponse({
+      success: false,
+      error: "A news_batch request must provide articles as an array.",
+      dryRun: dryRun
+    });
+  }
+  const articles = data.articles;
 
   if (articles.length > 100) {
     return jsonResponse({
       success: false,
-      error: "A news_batch request may contain at most 100 articles."
+      error: "A news_batch request may contain at most 100 articles.",
+      dryRun: dryRun
     });
   }
 
@@ -1447,7 +1463,8 @@ function saveNewsArticlesBatch(data) {
   } catch (error) {
     return jsonResponse({
       success: false,
-      error: error.message
+      error: error.message,
+      dryRun: dryRun
     });
   } finally {
     if (lock.hasLock()) {

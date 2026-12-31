@@ -261,6 +261,13 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(sheet.rows[2].length, 14);
 }
 
+function testBulkArchiveRequiresAnArticlesArray() {
+  const { context } = loadProject();
+  const result = context.saveNewsArticlesBatch({ articles: { headline: 'Not an array' } });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /articles as an array/);
+}
+
 function testBulkArchiveRejectsMalformedArrayItemsWithoutAbortingValidItems() {
   const sheet = makeNewsHistorySheet([Array(14).fill('')], 14);
   const spreadsheet = {
@@ -354,10 +361,11 @@ function run() {
   testLegacyAlertFallbackStillRejectsMalformedRequests();
   testBulkArchiveMergesExistingAndIntraBatchDuplicates();
   testBulkArchiveRejectsMalformedArrayItemsWithoutAbortingValidItems();
+  testBulkArchiveRequiresAnArticlesArray();
   testBulkArchiveRejectsMoreThanOneHundredArticles();
   testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow();
   testBulkArchiveDryRunCalculatesWithoutWriting();
-  process.stdout.write('Apps Script integrated staging harness: 9 scenarios passed\n');
+  process.stdout.write('Apps Script integrated staging harness: 10 scenarios passed\n');
 }
 
 run();
