@@ -4847,10 +4847,12 @@ def run_daily_mainwatchlist_batch():
     try:
         archive_result = record_news_articles_batch(archive_rows, chunk_size=100)
         logging.info(
-            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s",
+            "MainWatchlist News_History bulk archive: submitted=%s appended=%s merged=%s rejected=%s success=%s",
             archive_result.get("submitted", 0),
             archive_result.get("appended", 0),
             archive_result.get("merged", 0),
+            archive_result.get("rejected", 0),
+            archive_result.get("success", False),
         )
     except Exception as error:
         logging.exception(
