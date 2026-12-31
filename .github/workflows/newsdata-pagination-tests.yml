@@ -81,7 +81,8 @@ jobs:
         run: node tests/news_batch_quota_harness.js
       - name: Verify production patch parity with staging functions
         run: |
-          node --check apps_script/production/VolumeAndStandaloneReadFix.patch.gs
+          cp apps_script/production/VolumeAndStandaloneReadFix.patch.gs /tmp/VolumeAndStandaloneReadFix.js
+          node --check /tmp/VolumeAndStandaloneReadFix.js
           node --check tests/apps_script_production_patch_parity_harness.js
           node tests/apps_script_production_patch_parity_harness.js
       - name: Run NewsData and bulk-archive tests
