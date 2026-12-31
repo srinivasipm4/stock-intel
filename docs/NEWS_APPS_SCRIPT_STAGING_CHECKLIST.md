@@ -64,7 +64,7 @@ Expected Apps Script harness coverage:
 - 11 integrated staging scenarios.
 - 18 quota scenarios.
 - 10 production function parity comparisons and 9 production patch safety checks.
-- 6 volume recovery / date-timezone / standalone spreadsheet scenarios.
+- 7 volume recovery / date-timezone / standalone spreadsheet scenarios.
 
 CI must run these checks for changes to either Apps Script source, the harnesses or the workflows.
 

@@ -1418,8 +1418,8 @@ function saveNewsArticlesBatch(data) {
     });
 
     const existingMatchValues = existingRows.map(row => [
-      String(row[1] || ""),
-      String(row[2] || "")
+      safeSheetText(String(row[1] || "")),
+      safeSheetText(String(row[2] || ""))
     ]);
     const changedExistingOffsets = new Set();
     const newRows = [];

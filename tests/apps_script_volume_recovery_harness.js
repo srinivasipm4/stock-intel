@@ -248,6 +248,14 @@ function testDailyBatchGetMatchesISTDateValues() {
   assert.strictEqual(result.records[0].runDate, '2026-12-30');
 }
 
+function testFormulaLikeMainWatchlistTickerIsSkipped() {
+  const project = createProject({ tickers: ['=IMPORTXML("bad")', 'NSE:SAFE'] });
+  project.context.collectVolumeHistory();
+  assert.strictEqual(project.formulaCalls['=IMPORTXML("bad")'], undefined);
+  assert.strictEqual(project.formulaCalls['NSE:SAFE'], 1);
+  assert(project.logs.some(message => message.includes('Skipping invalid MainWatchlist ticker')));
+}
+
 function run() {
   testFailedTickerIsRetriedAfterInitialScan();
   testPermanentTickerFailureHasBoundedRetries();
@@ -255,6 +263,7 @@ function run() {
   testMalformedRetryQueueFailsClosed();
   testStandaloneLatestBatchReadUsesConfiguredSpreadsheet();
   testDailyBatchGetMatchesISTDateValues();
-  process.stdout.write('Apps Script volume recovery harness: 6 scenarios passed\n');
+  testFormulaLikeMainWatchlistTickerIsSkipped();
+  process.stdout.write('Apps Script volume recovery harness: 7 scenarios passed\n');
 }
 run();

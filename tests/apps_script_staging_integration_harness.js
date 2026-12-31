@@ -252,8 +252,8 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(result.rejected, 1);
   assert.strictEqual(sheet.rows.length, 3);
   assert.strictEqual(sheet.rows[1][4], 'https://example.test/existing');
-  assert.strictEqual(sheet.rows[1][5], 'NSE:AAA, NSE:BBB');
-  assert.strictEqual(sheet.rows[1][6], 'AAA Limited, BBB Limited');
+  assert.strictEqual(sheet.rows[1][5], "'=OLD(), NSE:BBB");
+  assert.strictEqual(sheet.rows[1][6], "'@OLDNAME, BBB Limited");
   assert.strictEqual(sheet.rows[1][10], 'POSITIVE', 'duplicate merge must preserve sentiment');
   assert.strictEqual(sheet.rows[1][11], 0.75, 'duplicate merge must preserve sentiment score');
   assert.strictEqual(sheet.rows[1][12], '2026-12-30T11:00:00Z', 'duplicate merge must preserve sentiment timestamp');
