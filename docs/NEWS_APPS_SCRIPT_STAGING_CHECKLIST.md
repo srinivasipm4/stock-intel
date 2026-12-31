@@ -41,7 +41,7 @@ All routes remain behind ALERT_API_SECRET in doPost(e).
 - The free-tier contract enforced by the Apps Script ledger is 200 requests/credits in a rolling 24-hour window and 30 in any rolling 15-minute window.
 - The Python adapter spaces request starts by 32 seconds, below the 30/15-minute limit.
 - Every request reserves one credit before the HTTP call. The shared Script Properties ledger and script lock protect overlapping/manual runs.
-- This is intentionally conservative: the internal ledger counts attempted requests even if NewsData later returns no results or an error that the provider does not bill. It prioritizes staying below the free-tier caps over maximizing every last credit.
+- The internal ledger reserves one credit before every attempted v1 request and never refunds ambiguous transport failures. This matches the v1 credit documentation's one-request/one-credit rule regardless of returned result count, and prevents undercounting when a request may have reached the provider but the response was lost.
 - HTTP 429 is not retried. The adapter stops the current pagination run and the Python provider circuit breaker prevents repeated calls during that workflow run.
 - The validated Latest endpoint remains /api/1/latest. NewsData has announced API v1 retirement for 2027-11-25; migrate to v2 before that date and re-run the full pagination and acceptance tests.
 
