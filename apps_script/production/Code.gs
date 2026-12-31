@@ -286,27 +286,33 @@ function normalizeDate(value) {
     return "";
   }
 
-  let dateText;
-
+  const timezone = CONFIG.SPREADSHEET_TIMEZONE || "Asia/Kolkata";
   if (value instanceof Date) {
-    const timezone = CONFIG.SPREADSHEET_TIMEZONE || "Asia/Kolkata";
-    dateText = Utilities.formatDate(value, timezone, "yyyy-MM-dd");
-  } else if (typeof value === "object") {
-    dateText = JSON.stringify(value);
+    if (!Number.isFinite(value.getTime())) return "";
+    return Utilities.formatDate(value, timezone, "yyyy-MM-dd");
+  }
+
+  let dateText;
+  if (typeof value === "string") {
+    dateText = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
+      return dateText;
+    }
+    // ISO timestamps with an explicit zone must be normalised to the sheet's
+    // India calendar date; extracting the UTC prefix can shift midnight rows.
+    if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(dateText)) {
+      const parsed = new Date(dateText);
+      if (Number.isFinite(parsed.getTime())) {
+        return Utilities.formatDate(parsed, timezone, "yyyy-MM-dd");
+      }
+    }
   } else {
-    dateText = String(value);
+    dateText = typeof value === "object" ? JSON.stringify(value) : String(value).trim();
   }
 
   const match = dateText.match(/(\d{4}-\d{2}-\d{2})/);
-
   return match ? match[1] : "";
 }
-
-
-'alert thresholds will be:'
-'- Volume up 100% or more versus the previous trading day.'
-'- Volume at least 3 times the 20-day average.'
-'- Price movement of 2% or more.'
 
 
 function analyseVolumeSpikes() {
@@ -696,17 +702,9 @@ function saveNewsArticle(data) {
 
 
 function alertLogDateKey(value) {
-  if (value instanceof Date) {
-    return Utilities.formatDate(
-      value,
-      "Asia/Kolkata",
-      "yyyy-MM-dd"
-    );
-  }
-
-  const match = String(value || "").match(/\d{4}-\d{2}-\d{2}/);
-  return match ? match[0] : "";
+  return normalizeDate(value);
 }
+
 
 function jsonResponse(data) {
   return ContentService
