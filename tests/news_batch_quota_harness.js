@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 
-const sourcePath = 'apps_script/NewsBatchUsagePatch.gs';
+const sourcePath = 'apps_script/staging/Code.gs';
 const source = fs.readFileSync(sourcePath, 'utf8');
 
 function createHarness(startTimeMs) {
@@ -72,6 +72,8 @@ function createHarness(startTimeMs) {
 
   vm.createContext(context);
   vm.runInContext(source, context, { filename: sourcePath });
+  // Use a plain result object, matching the quota harness assertions.
+  context.jsonResponse = value => value;
 
   return {
     reserve(data) { return context.reserveProviderCredit(data); },
