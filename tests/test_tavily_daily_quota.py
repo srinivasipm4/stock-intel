@@ -273,6 +273,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
             "52 Week Low": 8588.0,
             "52 Week High": 12899.0,
             "SMA": 2.79,
+            "Volume": 123456,
         }, day_change=-6.0)
 
         self.assertIn("Current Price: ₹11593.00", snapshot)
@@ -280,6 +281,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertIn("P/E Ratio: 13.89", snapshot)
         self.assertIn("52-Week Low/High: ₹8588.00 - ₹12899.00", snapshot)
         self.assertIn("SMA: 2.79%", snapshot)
+        self.assertIn("Current Volume: 123,456", snapshot)
         self.assertNotIn("Tavily", snapshot)
         self.assertNotIn("AI", snapshot)
 
