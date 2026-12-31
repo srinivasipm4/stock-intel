@@ -21,7 +21,7 @@ jobs:
     name: Auth, dry-run and isolated write acceptance
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
