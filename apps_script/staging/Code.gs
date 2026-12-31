@@ -12,6 +12,12 @@ const CONFIG = {
   WAIT_MS: 0
 };
 
+function safeSheetText(value) {
+  const text = String(value === null || value === undefined ? "" : value);
+  // Store untrusted feed/AI text literally; never let it become a cell formula.
+  return /^\s*[=+\-@]/.test(text) ? "'" + text : text;
+}
+
 function collectVolumeHistory() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) {
@@ -43,7 +49,14 @@ function collectVolumeHistory() {
     const tickers = watchlist.getRange(2, 2, lastRow - 1, 1)
       .getDisplayValues().flat()
       .map(t => String(t || "").trim())
-      .filter(t => t !== "");
+      .filter(t => {
+        if (!t) return false;
+        if (!/^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(t)) {
+          Logger.log("Skipping invalid MainWatchlist ticker: " + t);
+          return false;
+        }
+        return true;
+      });
 
     if (tickers.length === 0) {
       Logger.log("No valid tickers found in MainWatchlist.");
@@ -434,7 +447,7 @@ function doPost(e) {
 
     sheet.appendRow([
       date,
-      stock,
+      safeSheetText(stock),
       alertLevel,
       priceChange
     ]);
@@ -604,8 +617,8 @@ function saveNewsArticle(data) {
         ])];
 
         sheet.getRange(targetRow, 6, 1, 2).setValues([[
-          mergedCodes.join(", "),
-          mergedNames.join(", ")
+          safeSheetText(mergedCodes.join(", ")),
+          safeSheetText(mergedNames.join(", "))
         ]]);
 
         return jsonResponse({
@@ -618,20 +631,20 @@ function saveNewsArticle(data) {
     const publishedTimestamp = String(data.publishedTimestamp || "").trim();
 
     sheet.appendRow([
-      publishedDate,
-      collectedDate,
-      headline,
-      source,
-      articleUrl,
-      stockCodes,
-      stockNames,
+      safeSheetText(publishedDate),
+      safeSheetText(collectedDate),
+      safeSheetText(headline),
+      safeSheetText(source),
+      safeSheetText(articleUrl),
+      safeSheetText(stockCodes),
+      safeSheetText(stockNames),
       relevanceScore,
-      alertStatus,
-      lastAnalysedDate,
+      safeSheetText(alertStatus),
+      safeSheetText(lastAnalysedDate),
       "",
       "",
       "",
-      publishedTimestamp
+      safeSheetText(publishedTimestamp)
     ]);
 
     return jsonResponse({
@@ -734,7 +747,7 @@ function updateNewsSentiment(data) {
     const targetRow = rowIndex + 2;
 
     sheet.getRange(targetRow, 11, 1, 3).setValues([[
-      sentiment,
+      safeSheetText(sentiment),
       sentimentScore,
       new Date()
     ]]);
@@ -881,17 +894,17 @@ function saveDailyBatchProgress(data) {
       : String(existing[10] || "");
 
     const row = [
-      runDate,
-      stockCode,
-      stockName || existing[2] || "",
+      safeSheetText(runDate),
+      safeSheetText(stockCode),
+      safeSheetText(stockName || existing[2] || ""),
       weeklyChange,
-      priority || existing[4] || "",
-      status,
-      analysis,
-      telegramSentAt,
+      safeSheetText(priority || existing[4] || ""),
+      safeSheetText(status),
+      safeSheetText(analysis),
+      typeof telegramSentAt === "string" ? safeSheetText(telegramSentAt) : telegramSentAt,
       new Date(),
-      error,
-      savedFingerprint
+      safeSheetText(error),
+      safeSheetText(savedFingerprint)
     ];
 
     if (targetRow !== -1) {
@@ -1463,13 +1476,13 @@ function saveNewsArticlesBatch(data) {
 
         if (existing.kind === "existing") {
           existingMatchValues[existing.offset] = [
-            mergedCodes.join(", "),
-            mergedNames.join(", ")
+            safeSheetText(mergedCodes.join(", ")),
+            safeSheetText(mergedNames.join(", "))
           ];
           changedExistingOffsets.add(existing.offset);
         } else {
-          newRows[existing.offset][5] = mergedCodes.join(", ");
-          newRows[existing.offset][6] = mergedNames.join(", ");
+          newRows[existing.offset][5] = safeSheetText(mergedCodes.join(", "));
+          newRows[existing.offset][6] = safeSheetText(mergedNames.join(", "));
         }
 
         merged += 1;
@@ -1477,20 +1490,20 @@ function saveNewsArticlesBatch(data) {
       }
 
       const row = [
-        String(article.publishedDate || ""),
-        String(article.collectedDate || ""),
-        headline,
-        source,
-        articleUrl,
-        stockCodes,
-        stockNames,
+        safeSheetText(article.publishedDate || ""),
+        safeSheetText(article.collectedDate || ""),
+        safeSheetText(headline),
+        safeSheetText(source),
+        safeSheetText(articleUrl),
+        safeSheetText(stockCodes),
+        safeSheetText(stockNames),
         relevanceScore,
-        String(article.alertStatus || "COLLECTED"),
-        String(article.lastAnalysedDate || ""),
+        safeSheetText(article.alertStatus || "COLLECTED"),
+        safeSheetText(article.lastAnalysedDate || ""),
         "",
         "",
         "",
-        String(article.publishedTimestamp || "")
+        safeSheetText(article.publishedTimestamp || "")
       ];
 
       const newOffset = newRows.length;

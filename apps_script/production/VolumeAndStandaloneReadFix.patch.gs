@@ -1,26 +1,27 @@
 /*
  * Production Code.gs corrective patch (not deployed).
  *
- * This patch applies only the reviewed date, volume-retry and standalone
- * spreadsheet-access corrections to the supplied production Code.gs.
- * It deliberately contains no spreadsheet ID and does not replace the
- * production CONFIG, authentication, doPost routes, or the first two
- * existing CONFIG lines.
+ * Applies literal-text protection to untrusted news/AI content and the
+ * reviewed date, volume-retry and standalone spreadsheet fixes.
+ * Contains no spreadsheet ID. Preserve production CONFIG, authentication,
+ * doPost routes and the initial CONFIG lines.
  *
- * Before applying, add these properties to the existing CONFIG object:
- *
+ * Add to the existing production CONFIG:
  *   SPREADSHEET_TIMEZONE: "Asia/Kolkata",
  *   RETRY_BATCH_SIZE: 5,
  *   MAX_VOLUME_RETRY_ATTEMPTS: 3,
  *
- * SPREADSHEET_TIMEZONE must match the production spreadsheet's timezone.
- * Asia/Kolkata is the expected timezone for this Indian-market workbook.
- *
- * Replace normalizeDate(), collectVolumeHistory(), and
- * getLatestDailyBatchProgress(data) with the functions below.
- * Keep the existing production SPREADSHEET_ID, tabs, routes and alert
- * thresholds unchanged. Do not deploy until separate approval is given.
+ * Insert safeSheetText(value) and replace the functions below. In the
+ * existing doPost Alert_Log appendRow, pass safeSheetText(stock) for the
+ * stock cell. Verify the actual production spreadsheet timezone before
+ * using SPREADSHEET_TIMEZONE. Do not deploy before separate approval.
  */
+
+function safeSheetText(value) {
+  const text = String(value === null || value === undefined ? "" : value);
+  // Store untrusted feed/AI text literally; never let it become a cell formula.
+  return /^\s*[=+\-@]/.test(text) ? "'" + text : text;
+}
 
 function normalizeDate(value) {
   if (value === null || value === undefined || value === "") {
@@ -42,6 +43,12 @@ function normalizeDate(value) {
 
   return match ? match[1] : "";
 }
+
+
+'alert thresholds will be:'
+'- Volume up 100% or more versus the previous trading day.'
+'- Volume at least 3 times the 20-day average.'
+'- Price movement of 2% or more.'
 
 function collectVolumeHistory() {
   const lock = LockService.getScriptLock();
@@ -74,7 +81,14 @@ function collectVolumeHistory() {
     const tickers = watchlist.getRange(2, 2, lastRow - 1, 1)
       .getDisplayValues().flat()
       .map(t => String(t || "").trim())
-      .filter(t => t !== "");
+      .filter(t => {
+        if (!t) return false;
+        if (!/^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(t)) {
+          Logger.log("Skipping invalid MainWatchlist ticker: " + t);
+          return false;
+        }
+        return true;
+      });
 
     if (tickers.length === 0) {
       Logger.log("No valid tickers found in MainWatchlist.");
@@ -334,3 +348,302 @@ function getLatestDailyBatchProgress(data) {
     }))
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+function saveNewsArticle(data) {
+  const lock = LockService.getScriptLock();
+
+  try {
+    const publishedDate = String(data.publishedDate || "").trim();
+    const collectedDate = String(data.collectedDate || "").trim();
+    const headline = String(data.headline || "").trim();
+    const source = String(data.source || "").trim();
+    const articleUrl = String(data.articleUrl || "").trim();
+
+    const stockCodes = String(data.matchedStockCodes || "").trim();
+    const stockNames = String(data.matchedStockNames || "").trim();
+
+    const relevanceScore = Number(data.relevanceScore || 0);
+    const alertStatus = String(data.alertStatus || "NEW").trim();
+    const lastAnalysedDate = String(data.lastAnalysedDate || "").trim();
+
+    if (!headline || !source || !articleUrl) {
+      return jsonResponse({
+        success: false,
+        error: "Missing headline, source or article URL"
+      });
+    }
+
+    if (!/^https?:\/\//i.test(articleUrl)) {
+      return jsonResponse({
+        success: false,
+        error: "Invalid article URL"
+      });
+    }
+
+    if (!Number.isFinite(relevanceScore)) {
+      return jsonResponse({
+        success: false,
+        error: "Invalid relevance score"
+      });
+    }
+
+    lock.waitLock(10000);
+
+    const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    const sheet = ss.getSheetByName("News_History");
+
+    if (!sheet) {
+      throw new Error("News_History sheet not found.");
+    }
+
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow >= 2) {
+      const existingRows = sheet
+        .getRange(2, 5, lastRow - 1, 3)
+        .getValues();
+
+      const duplicateIndex = existingRows.findIndex(row =>
+        String(row[0] || "").trim() === articleUrl
+      );
+
+      if (duplicateIndex !== -1) {
+        const targetRow = duplicateIndex + 2;
+
+        const existingCodes = String(
+          existingRows[duplicateIndex][1] || ""
+        )
+          .split(",")
+          .map(value => value.trim())
+          .filter(Boolean);
+
+        const existingNames = String(
+          existingRows[duplicateIndex][2] || ""
+        )
+          .split(",")
+          .map(value => value.trim())
+          .filter(Boolean);
+
+        const mergedCodes = [...new Set([
+          ...existingCodes,
+          ...stockCodes.split(",").map(value => value.trim()).filter(Boolean)
+        ])];
+
+        const mergedNames = [...new Set([
+          ...existingNames,
+          ...stockNames.split(",").map(value => value.trim()).filter(Boolean)
+        ])];
+
+        sheet.getRange(targetRow, 6, 1, 2).setValues([[
+          safeSheetText(mergedCodes.join(", ")),
+          safeSheetText(mergedNames.join(", "))
+        ]]);
+
+        return jsonResponse({
+          success: true,
+          duplicate: true,
+          stockMatchesUpdated: true
+        });
+      }
+    }
+    const publishedTimestamp = String(data.publishedTimestamp || "").trim();
+
+    sheet.appendRow([
+      safeSheetText(publishedDate),
+      safeSheetText(collectedDate),
+      safeSheetText(headline),
+      safeSheetText(source),
+      safeSheetText(articleUrl),
+      safeSheetText(stockCodes),
+      safeSheetText(stockNames),
+      relevanceScore,
+      safeSheetText(alertStatus),
+      safeSheetText(lastAnalysedDate),
+      "",
+      "",
+      "",
+      safeSheetText(publishedTimestamp)
+    ]);
+
+    return jsonResponse({
+      success: true,
+      duplicate: false
+    });
+
+  } catch (error) {
+    return jsonResponse({
+      success: false,
+      error: error.message
+    });
+
+  } finally {
+    if (lock.hasLock()) {
+      lock.releaseLock();
+    }
+  }
+}
+
+function updateNewsSentiment(data) {
+  const articleUrl = String(data.articleUrl || "").trim();
+  const sentiment = String(data.sentiment || "").trim();
+  const sentimentScore = Number(data.sentimentScore);
+
+  if (!articleUrl || !sentiment || !Number.isFinite(sentimentScore)) {
+    throw new Error("Missing or invalid sentiment data.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    const sheet = ss.getSheetByName("News_History");
+
+    if (!sheet) {
+      throw new Error("News_History sheet not found.");
+    }
+
+    const lastRow = sheet.getLastRow();
+
+    if (lastRow < 2) {
+      throw new Error("No news articles found.");
+    }
+
+    const urls = sheet.getRange(2, 5, lastRow - 1, 1).getValues();
+    const rowIndex = urls.findIndex(
+      row => String(row[0]).trim() === articleUrl
+    );
+
+    if (rowIndex === -1) {
+      throw new Error("Article URL not found.");
+    }
+
+    const targetRow = rowIndex + 2;
+
+    sheet.getRange(targetRow, 11, 1, 3).setValues([[
+      safeSheetText(sentiment),
+      sentimentScore,
+      new Date()
+    ]]);
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        success: true,
+        message: "Sentiment updated."
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveDailyBatchProgress(data) {
+  const runDate = String(data.runDate || "").trim();
+  const stockCode = String(data.stockCode || "").trim();
+  const stockName = String(data.stockName || "").trim();
+  const priority = String(data.priority || "").trim();
+  const status = String(data.status || "").trim();
+  const newsFingerprint = data.newsFingerprint !== undefined
+    ? String(data.newsFingerprint)
+    : "";
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(runDate) || !stockCode || !status) {
+    return jsonResponse({
+      success: false,
+      error: "Missing or invalid runDate, stockCode or status."
+    });
+  }
+
+  const weeklyChange =
+    data.weeklyChange === "" || data.weeklyChange === null ||
+    data.weeklyChange === undefined
+      ? ""
+      : Number(data.weeklyChange);
+
+  if (weeklyChange !== "" && !Number.isFinite(weeklyChange)) {
+    return jsonResponse({
+      success: false,
+      error: "Invalid weeklyChange."
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    const sheet = ss.getSheetByName("Daily_Batch_Log");
+
+    if (!sheet) {
+      throw new Error("Daily_Batch_Log sheet not found.");
+    }
+
+    const lastRow = sheet.getLastRow();
+    let targetRow = -1;
+
+    if (lastRow >= 2) {
+      const existingRows = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+
+      const index = existingRows.findIndex(row =>
+        normalizeDate(row[0]) === runDate &&
+        String(row[1] || "").trim() === stockCode
+      );
+
+      if (index !== -1) {
+        targetRow = index + 2;
+      }
+    }
+
+    const existing = targetRow !== -1
+      ? sheet.getRange(targetRow, 1, 1, 11).getValues()[0]
+      : [];
+
+    const analysis = data.analysis !== undefined
+      ? String(data.analysis)
+      : String(existing[6] || "");
+
+    const telegramSentAt = data.telegramSentAt !== undefined
+      ? data.telegramSentAt
+      : (existing[7] || "");
+
+    const error = data.error !== undefined
+      ? String(data.error)
+      : "";
+
+    const savedFingerprint = data.newsFingerprint !== undefined
+      ? String(data.newsFingerprint)
+      : String(existing[10] || "");
+
+    const row = [
+      safeSheetText(runDate),
+      safeSheetText(stockCode),
+      safeSheetText(stockName || existing[2] || ""),
+      weeklyChange,
+      safeSheetText(priority || existing[4] || ""),
+      safeSheetText(status),
+      safeSheetText(analysis),
+      typeof telegramSentAt === "string" ? safeSheetText(telegramSentAt) : telegramSentAt,
+      new Date(),
+      safeSheetText(error),
+      safeSheetText(savedFingerprint)
+    ];
+
+    if (targetRow !== -1) {
+      sheet.getRange(targetRow, 1, 1, 11).setValues([row]);
+    } else {
+      sheet.appendRow(row);
+    }
+
+    return jsonResponse({
+      success: true,
+      updated: targetRow !== -1,
+      stockCode: stockCode
+    });
+
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// --- Additive NewsData.io / Tavily endpoints from the reviewed patch ---

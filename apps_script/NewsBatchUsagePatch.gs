@@ -1,22 +1,16 @@
 /**
  * Indian Stock Intelligence — additive Apps Script patch.
- *
- * Canonical route implementations are kept in apps_script/staging/Code.gs.
- * This file mirrors only the two production-installable route functions.
- * Do not paste this into production until staging acceptance and explicit
- * approval. Preserve the existing CONFIG, authentication, and doPost routes.
- *
- * Required existing helpers: CONFIG.SPREADSHEET_ID, jsonResponse(data).
- * Required Apps Script services: LockService, PropertiesService, SpreadsheetApp,
- * Utilities, and Date.
- *
- * Supported routes to add after the existing shared-secret check:
- *   news_batch             -> saveNewsArticlesBatch(data)
- *   provider_usage_reserve -> reserveProviderCredit(data)
- *
- * Both functions support dryRun:true. Quota ledger corruption or loss fails
- * closed. Tavily reserves 2 credits/request; NewsData.io reserves 1 request.
+ * Canonical implementations are in apps_script/staging/Code.gs.
+ * Mirrors safeSheetText plus the two production-installable routes.
+ * Do not install until staging acceptance and explicit approval.
+ * Preserve existing CONFIG, authentication and doPost routes.
  */
+
+function safeSheetText(value) {
+  const text = String(value === null || value === undefined ? "" : value);
+  // Store untrusted feed/AI text literally; never let it become a cell formula.
+  return /^\s*[=+\-@]/.test(text) ? "'" + text : text;
+}
 
 function reserveProviderCredit(data) {
   const dryRun = data.dryRun === true;
@@ -569,13 +563,13 @@ function saveNewsArticlesBatch(data) {
 
         if (existing.kind === "existing") {
           existingMatchValues[existing.offset] = [
-            mergedCodes.join(", "),
-            mergedNames.join(", ")
+            safeSheetText(mergedCodes.join(", ")),
+            safeSheetText(mergedNames.join(", "))
           ];
           changedExistingOffsets.add(existing.offset);
         } else {
-          newRows[existing.offset][5] = mergedCodes.join(", ");
-          newRows[existing.offset][6] = mergedNames.join(", ");
+          newRows[existing.offset][5] = safeSheetText(mergedCodes.join(", "));
+          newRows[existing.offset][6] = safeSheetText(mergedNames.join(", "));
         }
 
         merged += 1;
@@ -583,20 +577,20 @@ function saveNewsArticlesBatch(data) {
       }
 
       const row = [
-        String(article.publishedDate || ""),
-        String(article.collectedDate || ""),
-        headline,
-        source,
-        articleUrl,
-        stockCodes,
-        stockNames,
+        safeSheetText(article.publishedDate || ""),
+        safeSheetText(article.collectedDate || ""),
+        safeSheetText(headline),
+        safeSheetText(source),
+        safeSheetText(articleUrl),
+        safeSheetText(stockCodes),
+        safeSheetText(stockNames),
         relevanceScore,
-        String(article.alertStatus || "COLLECTED"),
-        String(article.lastAnalysedDate || ""),
+        safeSheetText(article.alertStatus || "COLLECTED"),
+        safeSheetText(article.lastAnalysedDate || ""),
         "",
         "",
         "",
-        String(article.publishedTimestamp || "")
+        safeSheetText(article.publishedTimestamp || "")
       ];
 
       const newOffset = newRows.length;

@@ -2,55 +2,41 @@
 const assert = require('assert');
 const fs = require('fs');
 const staging = fs.readFileSync('apps_script/staging/Code.gs', 'utf8');
-const patch = fs.readFileSync('apps_script/production/VolumeAndStandaloneReadFix.patch.gs', 'utf8');
 const quotaPatch = fs.readFileSync('apps_script/NewsBatchUsagePatch.gs', 'utf8');
+const productionPatch = fs.readFileSync('apps_script/production/VolumeAndStandaloneReadFix.patch.gs', 'utf8');
 
-function extract(source, name) {
+function between(source, name, nextName) {
   const start = source.indexOf('function ' + name + '(');
   assert(start >= 0, 'Missing function: ' + name);
-  const brace = source.indexOf('{', start);
-  let depth = 0;
-  let quote = null;
-  let escaped = false;
-  let lineComment = false;
-  let blockComment = false;
-  for (let i = brace; i < source.length; i += 1) {
-    const ch = source[i], next = source[i + 1];
-    if (lineComment) { if (ch === '\n') lineComment = false; continue; }
-    if (blockComment) { if (ch === '*' && next === '/') { blockComment = false; i += 1; } continue; }
-    if (quote) {
-      if (escaped) { escaped = false; continue; }
-      if (ch === '\\') { escaped = true; continue; }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '/' && next === '/') { lineComment = true; i += 1; continue; }
-    if (ch === '/' && next === '*') { blockComment = true; i += 1; continue; }
-    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
-    if (ch === '{') depth += 1;
-    if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) return source.slice(start, i + 1);
-    }
-  }
-  throw new Error('Unclosed function: ' + name);
+  if (!nextName) return source.slice(start).trim();
+  const end = source.indexOf('\nfunction ' + nextName + '(', start + 1);
+  assert(end > start, 'Missing following function: ' + nextName);
+  return source.slice(start, end).trim();
 }
 
-for (const name of ['normalizeDate', 'collectVolumeHistory', 'getLatestDailyBatchProgress']) {
-  assert.strictEqual(extract(patch, name), extract(staging, name),
-    name + ' must remain identical to the reviewed staging implementation');
-}
-for (const name of ['reserveProviderCredit', 'saveNewsArticlesBatch']) {
-  assert.strictEqual(extract(quotaPatch, name), extract(staging, name),
-    name + ' must remain identical to the reviewed staging implementation');
+const comparisons = [
+  [quotaPatch, 'safeSheetText', 'reserveProviderCredit', staging, 'safeSheetText', 'collectVolumeHistory'],
+  [quotaPatch, 'reserveProviderCredit', 'saveNewsArticlesBatch', staging, 'reserveProviderCredit', 'saveNewsArticlesBatch'],
+  [quotaPatch, 'saveNewsArticlesBatch', null, staging, 'saveNewsArticlesBatch', 'stagingTestArticlePrefix'],
+  [productionPatch, 'safeSheetText', 'normalizeDate', staging, 'safeSheetText', 'collectVolumeHistory'],
+  [productionPatch, 'normalizeDate', 'collectVolumeHistory', staging, 'normalizeDate', 'analyseVolumeSpikes'],
+  [productionPatch, 'collectVolumeHistory', 'getLatestDailyBatchProgress', staging, 'collectVolumeHistory', 'normalizeDate'],
+  [productionPatch, 'getLatestDailyBatchProgress', 'saveNewsArticle', staging, 'getLatestDailyBatchProgress', 'saveNewsArticle'],
+  [productionPatch, 'saveNewsArticle', 'updateNewsSentiment', staging, 'saveNewsArticle', 'alertLogDateKey'],
+  [productionPatch, 'updateNewsSentiment', 'saveDailyBatchProgress', staging, 'updateNewsSentiment', 'getDailyBatchProgress'],
+  [productionPatch, 'saveDailyBatchProgress', null, staging, 'saveDailyBatchProgress', 'reserveProviderCredit']
+];
+for (const [left, leftName, leftNext, right, rightName, rightNext] of comparisons) {
+  assert.strictEqual(between(left, leftName, leftNext), between(right, rightName, rightNext),
+    leftName + ' must remain identical to its reviewed staging implementation');
 }
 assert(!quotaPatch.includes('staging_test_inspect'));
 assert(!quotaPatch.includes('staging_test_cleanup'));
-assert(patch.includes('SPREADSHEET_TIMEZONE: "Asia/Kolkata"'));
-assert(patch.includes('RETRY_BATCH_SIZE: 5'));
-assert(patch.includes('MAX_VOLUME_RETRY_ATTEMPTS: 3'));
-assert(!patch.includes('10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY'),
-  'Production patch must not contain the staging spreadsheet ID');
-assert(!/SPREADSHEET_ID:\s*["'][^"']+["']/.test(patch),
-  'Production patch must retain the private spreadsheet ID supplied by the user rather than hardcoding one');
-process.stdout.write('Production patch parity harness: 5 functions and 5 safety checks passed\n');
+assert(!productionPatch.includes('SPREADSHEET_ID:'));
+assert(!productionPatch.includes('10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY'));
+assert(!/SPREADSHEET_ID:\\s*["'][^"']+["']/.test(productionPatch));
+assert(productionPatch.includes('safeSheetText(stock)'));
+assert(productionPatch.includes('SPREADSHEET_TIMEZONE: "Asia/Kolkata"'));
+assert(productionPatch.includes('RETRY_BATCH_SIZE: 5'));
+assert(productionPatch.includes('MAX_VOLUME_RETRY_ATTEMPTS: 3'));
+process.stdout.write('Production patch parity harness: 10 function comparisons and 9 safety checks passed\n');

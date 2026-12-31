@@ -34,6 +34,7 @@ Both routes must remain behind the existing `ALERT_API_SECRET` check. Existing d
 - Dated daily counters from previous UTC months are pruned only after their monthly aggregate has been safely persisted; current-month daily counters remain. Dry-runs never migrate or prune quota properties.
 - NewsData.io: 200 requests in any rolling 24-hour window.
 - Corrupt, malformed or unexpectedly missing initialized ledger state fails closed.
+- Untrusted news and AI text is stored literally to prevent formula injection.
 - Prior-month daily Tavily counters are removed only after current-month aggregate migration is persisted; current-month burst counters are preserved.
 - Dry-runs must not modify sheet rows or Script Properties.
 - Preserve the current 429 no-retry / run-level provider circuit-breaker behaviour in Python.
@@ -60,9 +61,9 @@ python -m unittest discover -s tests -v
 ```
 
 Expected Apps Script harness coverage:
-- 10 integrated staging scenarios.
+- 11 integrated staging scenarios.
 - 18 quota scenarios.
-- 2 production-patch parity/safety checks.
+- 10 production function parity comparisons and 9 production patch safety checks.
 - 6 volume recovery / date-timezone / standalone spreadsheet scenarios.
 
 CI must run these checks for changes to either Apps Script source, the harnesses or the workflows.
