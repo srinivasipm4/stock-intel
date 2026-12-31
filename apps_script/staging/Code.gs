@@ -1025,7 +1025,7 @@ function reserveProviderCredit(data) {
         const existingProperties = properties.getProperties();
         const hasUnreconciledBurstCounter = Object.keys(existingProperties).some(key => {
           const match = key.match(
-            /^TAVILY_BURST_CREDITS_(?:MAINWATCHLIST|WATCHLIST)_(\\d{8})(?:_INITIALIZED)?$/
+            /^TAVILY_BURST_CREDITS_(?:MAINWATCHLIST|WATCHLIST)_(\d{8})(?:_INITIALIZED)?$/
           );
           return match && match[1].slice(0, 6) === monthKey;
         });
