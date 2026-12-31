@@ -992,6 +992,17 @@ function reserveProviderCredit(data) {
         return parsed;
       }
 
+      function cleanupObsoleteTavilyDailyCounters() {
+        const allProperties = properties.getProperties();
+        const obsoleteDailyKey = /^TAVILY_(?:DAILY_CREDITS|BURST_CREDITS)_(?:MAINWATCHLIST|WATCHLIST)_(\d{8})(?:_INITIALIZED)?$/;
+        Object.keys(allProperties).forEach(key => {
+          const match = key.match(obsoleteDailyKey);
+          if (match && match[1].slice(0, 6) < monthKey) {
+            properties.deleteProperty(key);
+          }
+        });
+      }
+
       let ledger;
       const storedLedger = properties.getProperty(usageKey);
       if (storedLedger === null &&
@@ -1070,11 +1081,17 @@ function reserveProviderCredit(data) {
             : legacyDaily,
         storedDaily !== null ? dailyKey : legacyDailyKey
       );
-      if (!dryRun && storedLedger !== null) {
+      if (!dryRun) {
+        // Persist migrated monthly totals before pruning the old daily keys.
+        // Past-month daily counters no longer affect the current monthly cap.
+        if (storedLedger === null) {
+          properties.setProperty(usageKey, JSON.stringify(ledger));
+        }
         properties.setProperty(monthlyInitializedKey, "true");
-      }
-      if (!dryRun && storedDaily !== null) {
-        properties.setProperty(dailyInitializedKey, "true");
+        if (storedDaily !== null) {
+          properties.setProperty(dailyInitializedKey, "true");
+        }
+        cleanupObsoleteTavilyDailyCounters();
       }
 
       if (monthlyUsed > hardMonthlyLimit) {

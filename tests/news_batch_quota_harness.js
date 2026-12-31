@@ -384,6 +384,35 @@ function testNewsDataMalformedLedgerFailsClosed() {
   }
 }
 
+function testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration() {
+  const h = createHarness(dayOfDecember(1));
+  h.properties.setProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130', '12');
+  h.properties.setProperty('TAVILY_DAILY_CREDITS_WATCHLIST_20261130', '20');
+  h.properties.setProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201', '4');
+  const result = h.reserve(TAVILY_MAIN);
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.allowed, true);
+  assert.strictEqual(h.properties.has('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130'), false);
+  assert.strictEqual(h.properties.has('TAVILY_DAILY_CREDITS_WATCHLIST_20261130'), false);
+  assert.strictEqual(h.properties.get('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201'), '4');
+  const monthly = JSON.parse(h.properties.get('TAVILY_MONTHLY_USAGE_202612'));
+  assert.strictEqual(monthly.mainwatchlist, 6);
+  assert.strictEqual(monthly.watchlist, 0);
+  assert.strictEqual(h.properties.get('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612'), 'true');
+
+  const dryRun = createHarness(dayOfDecember(1));
+  dryRun.properties.setProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130', '12');
+  const beforeDryRun = JSON.stringify(dryRun.properties.getProperties());
+  const dryResult = dryRun.reserve({ ...TAVILY_MAIN, dryRun: true });
+  assert.strictEqual(dryResult.success, true);
+  assert.strictEqual(dryResult.dryRun, true);
+  assert.strictEqual(
+    JSON.stringify(dryRun.properties.getProperties()),
+    beforeDryRun,
+    'dry-run must not prune legacy daily counters or write migrated ledgers'
+  );
+}
+
 function testTavilyMissingInitializedMonthlyLedgerFailsClosed() {
   const h = createHarness(dayOfDecember(1));
   h.properties.setProperty('TAVILY_MONTHLY_LEDGER_INITIALIZED_202612', 'true');
@@ -471,6 +500,7 @@ function run() {
   testWatchlistCanUseTheSharedReserve();
   testTavilyMonthlyLedgerRollsOverAtUtcMonthBoundary();
   testTavilyDailyBurstCaps();
+  testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration();
   testLegacyTavilyCountersMigrateWithoutResettingUsage();
   testLegacyDailyBurstCountersCarryForwardWithoutReset();
   testTavilyCorruptLedgerAndLockFailuresFailClosed();
@@ -483,7 +513,7 @@ function run() {
   testTavilyMissingInitializedMonthlyLedgerFailsClosed();
   testTavilyMissingInitializedDailyCounterFailsClosed();
   testDryRunReservationsNeverPersistLedgerChanges();
-  process.stdout.write('Apps Script quota harness: 16 scenarios passed\n');
+  process.stdout.write('Apps Script quota harness: 17 scenarios passed\n');
 }
 
 run();
