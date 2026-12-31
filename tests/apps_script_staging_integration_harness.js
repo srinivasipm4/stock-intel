@@ -115,7 +115,7 @@ function makeNewsHistorySheet(initialRows = [], maxColumns = 14) {
 function testStagingConfigDoesNotPointAtProduction() {
   const { context } = loadProject();
   const configuredId = vm.runInContext('CONFIG.SPREADSHEET_ID', context);
-  assert.strictEqual(configuredId, 'REPLACE_WITH_STAGING_SPREADSHEET_ID');
+  assert.strictEqual(configuredId, '10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY');
   assert(!source.includes('1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8'));
 }
 
