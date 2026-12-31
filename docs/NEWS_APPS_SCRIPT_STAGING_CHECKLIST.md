@@ -63,7 +63,7 @@ The code uses fixed model identifiers rather than arbitrary paid-model overrides
 - OpenRouter is pinned to openrouter/free; do not replace it with a paid model.
 - NVIDIA calls use the published free NIM endpoints, not partner-hosted paid endpoints.
 - Cloudflare calls use the account's Workers AI endpoint and the free model identifier.
-- Groq GPT-OSS 20B is available on Groq's Free tier, but Groq's Developer tier is token-priced. The code cannot inspect the account's billing tier. Keep the Groq account on Free and do not add/enable Developer billing if the zero-cost requirement remains.
+- Groq GPT-OSS 20B is available on Groq's Free tier (published base limits: 10 requests/minute, 100 requests/day, 8,000 tokens/minute and 200,000 tokens/day). Groq's Developer tier is token-priced and requires a payment method. The code cannot inspect the account's billing tier. Keep the Groq account on Free and do not add/enable Developer billing if the zero-cost requirement remains.
 - Provider API keys and free-tier quotas are account-side settings. A 429/limit response disables that provider for the remainder of the workflow run; HTTP 429 is not retried.
 
 ## Local regression tests
