@@ -541,22 +541,6 @@ def format_market_snapshot(stock, day_change=None):
             "SMA 20D %", "SMA 20 Day %"
         ),
     )
-    volume_value = _get_market_field(
-        stock,
-        (
-            "Current Volume", "Volume", "Trading Volume",
-            "Daily Volume", "Volume (Shares)", "Total Volume"
-        ),
-    )
-    if _is_unavailable_market_value(volume_value):
-        formatted_volume = "Not available"
-    else:
-        volume_number = _market_number(volume_value)
-        formatted_volume = (
-            f"{volume_number:,.0f}" if volume_number is not None
-            else str(volume_value).strip()
-        )
-
     sma_label = "SMA"
     if _is_unavailable_market_value(sma_value):
         sma_price = _get_market_field(
@@ -581,8 +565,7 @@ def format_market_snapshot(stock, day_change=None):
         f"P/E Ratio: {_format_pe_ratio(pe_ratio)}\n"
         f"52-Week Low/High: {_format_market_price(week_low)} - "
         f"{_format_market_price(week_high)}\n"
-        f"{sma_label}: {_format_percentage_metric(sma_value)}\n"
-        f"Current Volume: {formatted_volume}"
+        f"{sma_label}: {_format_percentage_metric(sma_value)}"
     )
 
 
@@ -4889,6 +4872,7 @@ def run_daily_mainwatchlist_batch():
                 day_volume_change, average_multiple = calculate_volume_metrics(
                     volume_rows, code
                 )
+                latest_volume = get_latest_volume(volume_rows, code)
                 daily_change = parse_percentage(stock.get("Change"))
                 message = (
                     f"STOCK ALERT: {name}\n"
@@ -4907,6 +4891,11 @@ def run_daily_mainwatchlist_batch():
                     f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
                     if average_multiple is not None
                     else "Volume vs 20-Day Average: Not available\n"
+                )
+                message += (
+                    f"Latest Volume: {latest_volume:,.0f}\n"
+                    if latest_volume is not None
+                    else "Latest Volume: Not available\n"
                 )
                 explanation = format_trigger_explanation(
                     tavily_explanations.get(code), analysis
@@ -5291,6 +5280,7 @@ def run_watchlist_monitor():
         day_volume_change, average_multiple = (
             calculate_volume_metrics(volume_rows, stock)
         )
+        latest_volume = get_latest_volume(volume_rows, stock)
 
         company_name = str(
             stock_row.get("COMPANY", "")
@@ -5317,6 +5307,12 @@ def run_watchlist_monitor():
             message += f"Volume vs 20-Day Average: {average_multiple:.2f}x\n"
         else:
             message += "Volume vs 20-Day Average: Not available\n"
+
+        message += (
+            f"Latest Volume: {latest_volume:,.0f}\n"
+            if latest_volume is not None
+            else "Latest Volume: Not available\n"
+        )
 
         explanation_placeholder = (
             "Analysis pending. The alert is based on the detected price movement."
