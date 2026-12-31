@@ -18,8 +18,6 @@ on:
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
-      - "apps_script/staging/Code.gs"
-      - "tests/apps_script_staging_integration_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
   pull_request:
     branches:
@@ -34,6 +32,8 @@ on:
       - "tests/test_tavily_daily_quota.py"
       - "tests/news_batch_quota_harness.js"
       - "apps_script/NewsBatchUsagePatch.gs"
+      - "apps_script/staging/Code.gs"
+      - "tests/apps_script_staging_integration_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
 
 permissions:
