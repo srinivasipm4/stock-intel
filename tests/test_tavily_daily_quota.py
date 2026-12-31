@@ -221,6 +221,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         )
 
 
+    # These tests use mocked worksheet records; no live Sheets writes or provider calls.
     def test_stock_intelligence_rows_are_loaded_and_normalised_by_code(self):
         ns, _, _ = self.load_functions(Mock())
         records = [
