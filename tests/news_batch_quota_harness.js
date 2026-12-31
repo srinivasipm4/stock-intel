@@ -607,6 +607,4 @@ for (const path of ['apps_script/production/Code.gs', 'apps_script/staging/Code.
   source = fs.readFileSync(sourcePath, 'utf8');
   runSuite();
 }
-process.stdout.write('Apps Script quota harness: 21 scenarios passed for production and staging\\n');
-
-run();
+process.stdout.write('Apps Script quota harness: 21 scenarios passed for production and staging\n');
