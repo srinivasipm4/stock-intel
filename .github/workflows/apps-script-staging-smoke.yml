@@ -53,6 +53,25 @@ jobs:
             "$ALERT_WEB_APP_URL")"
           echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("appended") == 0 and d.get("merged") == 0 and d.get("rejected") == 0, d; print("PASS: authenticated news_batch empty-payload check; no sheet rows written")'
 
+      - name: Confirm bulk news dry-run against staging without writes
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"news_batch","dryRun":True,"articles":[{"headline":"Staging dry-run acceptance check","source":"Staging Test","articleUrl":"https://example.test/stock-intel-staging-dry-run-20261231","matchedStockCodes":"NSE:DRYRUN","matchedStockNames":"Dry Run Test","relevanceScore":1}]}))')"
+          response="$(curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data "$payload" "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("dryRun") is True and d.get("appended") == 1 and d.get("merged") == 0 and d.get("rejected") == 0, d; print("PASS: positive bulk archive dry-run validated against staging rows; no sheet writes")'
+
+      - name: Confirm provider quota dry-run is repeatable and non-persistent
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"provider_usage_reserve","provider":"NewsData.io","purpose":"STAGING_ACCEPTANCE_DRY_RUN","credits":1,"dryRun":True}))')"
+          first="$(curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data "$payload" "$ALERT_WEB_APP_URL")"
+          second="$(curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data "$payload" "$ALERT_WEB_APP_URL")"
+          python -c 'import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); assert a.get("success") is True and a.get("allowed") is True and a.get("dryRun") is True, a; assert b.get("success") is True and b.get("allowed") is True and b.get("dryRun") is True, b; assert a.get("used") == b.get("used"), (a,b); print("PASS: quota reservation dry-run repeated with unchanged usage; no ledger writes")' "$first" "$second"
+
       - name: Confirm oversized batch is rejected before sheet access
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
