@@ -31,7 +31,7 @@ const context = {
       const y=shifted.getUTCFullYear(), m=String(shifted.getUTCMonth()+1).padStart(2,"0"), day=String(shifted.getUTCDate()).padStart(2,"0");
       return pattern==="yyyyMM"?String(y)+m:pattern==="yyyyMMdd"?String(y)+m+day:String(y)+"-"+m+"-"+day;
     },
-    sleep:()=>{}
+    sleep:()=>{},\n    getUuid:()=> "weekly-claim-test-token"
   },
   ContentService:{createTextOutput:s=>({getContent:()=>s,setMimeType:()=>({getContent:()=>s})}),MimeType:{JSON:"application/json"}},
   ScriptApp:{getProjectTriggers:()=>[],deleteTrigger:()=>{},newTrigger:()=>({timeBased:()=>({after:()=>({create:()=>{}})})})},
@@ -53,6 +53,34 @@ assert.equal(quota.used,2,"January ledger must not inherit December monthly usag
 assert.equal(quota.mainwatchlistUsed,2);
 assert.equal(properties.has("TAVILY_MONTHLY_USAGE_202701"),false,"dry-run must not persist ledger");
 assert.equal(properties.has("TAVILY_DAILY_CREDITS_MAINWATCHLIST_20270101"),false,"dry-run must not persist daily usage");
+
+// Weekly -20% crossing state is atomic, repeat-safe, recoverable and re-armable.
+const claim1=JSON.parse(context.claimWeeklyDecline({stock:"NSE:WEEKLY",weeklyChange:-21}).getContent());
+assert.equal(claim1.claimed,true,"first weekly -20% crossing should be claimed");
+const claim2=JSON.parse(context.claimWeeklyDecline({stock:"NSE:WEEKLY",weeklyChange:-23}).getContent());
+assert.equal(claim2.claimed,false,"ongoing decline must not create a duplicate claim");
+assert.equal(claim2.reason,"claim_in_progress");
+const complete1=JSON.parse(context.completeWeeklyDecline({
+  stock:"NSE:WEEKLY",token:claim1.token,delivered:true
+}).getContent());
+assert.equal(complete1.success,true);
+const claim3=JSON.parse(context.claimWeeklyDecline({stock:"NSE:WEEKLY",weeklyChange:-25}).getContent());
+assert.equal(claim3.claimed,false,"sent crossing must not repeat while still below -20%");
+const recovery=JSON.parse(context.claimWeeklyDecline({stock:"NSE:WEEKLY",weeklyChange:-12}).getContent());
+assert.equal(recovery.claimed,false);
+assert.equal(recovery.reason,"recovered");
+const claim4=JSON.parse(context.claimWeeklyDecline({stock:"NSE:WEEKLY",weeklyChange:-22}).getContent());
+assert.equal(claim4.claimed,true,"recovery followed by a fresh decline should re-arm alert");
+const released=JSON.parse(context.completeWeeklyDecline({
+  stock:"NSE:WEEKLY",token:claim4.token,delivered:false
+}).getContent());
+assert.equal(released.success,true);
+const claim5=JSON.parse(context.claimWeeklyDecline({stock:"NSE:WEEKLY",weeklyChange:-24}).getContent());
+assert.equal(claim5.claimed,true,"failed Telegram delivery should release the claim for retry");
+const wrongToken=JSON.parse(context.completeWeeklyDecline({
+  stock:"NSE:WEEKLY",token:"wrong-token",delivered:true
+}).getContent());
+assert.equal(wrongToken.success,false,"a stale or foreign claim token must not complete state");
 
 // Volume failure is retained and a later successful cycle clears it and stores history.
 let mode="fail";
@@ -87,4 +115,4 @@ assert.equal(historyRows[0][0],"2027-01-01");
 assert.equal(historyRows[0][1],"NSE:TESTVOL");
 assert.equal(historyRows[0][2],12345);
 
-console.log("PASS: Apps Script date normalisation, volume failure/recovery, and India-month quota rollover");
+console.log("PASS: Apps Script date normalisation, weekly -20% claim/recovery/re-crossing, volume failure/recovery, and India-month quota rollover");
