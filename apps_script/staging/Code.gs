@@ -166,22 +166,16 @@ Logger.log("Rows received for " + ticker + ": " + values.length);
 }
 
 function normalizeDate(value) {
-  if (value === null || value === undefined || value === "") {
-    return "";
-  }
-
-  let dateText;
+  if (value === null || value === undefined || value === "") return "";
 
   if (value instanceof Date) {
-    dateText = value.toISOString();
-  } else if (typeof value === "object") {
-    dateText = JSON.stringify(value);
-  } else {
-    dateText = String(value);
+    if (!Number.isFinite(value.getTime())) return "";
+    // Preserve the Indian spreadsheet calendar date instead of shifting through UTC.
+    return Utilities.formatDate(value, "Asia/Kolkata", "yyyy-MM-dd");
   }
 
+  const dateText = typeof value === "object" ? JSON.stringify(value) : String(value).trim();
   const match = dateText.match(/(\d{4}-\d{2}-\d{2})/);
-
   return match ? match[1] : "";
 }
 
@@ -259,7 +253,14 @@ function doPost(e) {
       .getScriptProperties()
       .getProperty("ALERT_API_SECRET");
 
+    if (!e || !e.postData || typeof e.postData.contents !== "string") {
+      return jsonResponse({ success: false, error: "Invalid request body." });
+    }
+
     const data = JSON.parse(e.postData.contents);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return jsonResponse({ success: false, error: "Request body must be a JSON object." });
+    }
 
     if (!secret || data.secret !== secret) {
       return jsonResponse({
@@ -379,7 +380,7 @@ function doPost(e) {
 }
 
 function getLatestDailyBatchProgress(data) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   const sheet = ss.getSheetByName("Daily_Batch_Log");
 
   if (!sheet) {
@@ -741,13 +742,13 @@ function saveDailyBatchProgress(data) {
     });
   }
 
-  const weeklyChange =
-    data.weeklyChange === "" || data.weeklyChange === null ||
-    data.weeklyChange === undefined
+  const weeklyChange = data.weeklyChange === undefined
+    ? undefined
+    : data.weeklyChange === "" || data.weeklyChange === null
       ? ""
       : Number(data.weeklyChange);
 
-  if (weeklyChange !== "" && !Number.isFinite(weeklyChange)) {
+  if (weeklyChange !== undefined && weeklyChange !== "" && !Number.isFinite(weeklyChange)) {
     return jsonResponse({
       success: false,
       error: "Invalid weeklyChange."
@@ -795,7 +796,7 @@ function saveDailyBatchProgress(data) {
 
     const error = data.error !== undefined
       ? String(data.error)
-      : "";
+      : String(existing[9] || "");
 
     const savedFingerprint = data.newsFingerprint !== undefined
       ? String(data.newsFingerprint)
