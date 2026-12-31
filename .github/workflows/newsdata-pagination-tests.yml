@@ -18,6 +18,8 @@ on:
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
+      - "apps_script/production/VolumeAndStandaloneReadFix.patch.gs"
+      - "tests/apps_script_production_patch_parity_harness.js"
       - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
   pull_request:
@@ -35,6 +37,8 @@ on:
       - "apps_script/NewsBatchUsagePatch.gs"
       - "apps_script/staging/Code.gs"
       - "tests/apps_script_staging_integration_harness.js"
+      - "apps_script/production/VolumeAndStandaloneReadFix.patch.gs"
+      - "tests/apps_script_production_patch_parity_harness.js"
       - "tests/apps_script_volume_recovery_harness.js"
       - ".github/workflows/newsdata-pagination-tests.yml"
 
@@ -75,6 +79,11 @@ jobs:
           node tests/apps_script_volume_recovery_harness.js
       - name: Exercise Apps Script quota ledger behaviour
         run: node tests/news_batch_quota_harness.js
+      - name: Verify production patch parity with staging functions
+        run: |
+          node --check apps_script/production/VolumeAndStandaloneReadFix.patch.gs
+          node --check tests/apps_script_production_patch_parity_harness.js
+          node tests/apps_script_production_patch_parity_harness.js
       - name: Run NewsData and bulk-archive tests
         run: PYTHONPATH=. python -m unittest discover -s tests -p "test_news*.py" -v
       - name: Run Tavily API parameter and quota-client tests

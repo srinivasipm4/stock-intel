@@ -68,3 +68,12 @@ A dry-run response includes `dryRun: true`. The unit harnesses assert that the s
 ## Volume-history recovery
 
 The staging source preserves failed GOOGLEFINANCE tickers in the Script Properties key `VOLUME_RETRY_TICKERS`. Up to five queued tickers are retried per continuation, while the remaining batch capacity continues the normal MainWatchlist scan. A ticker is retried at most three times in a rotation; persistent failures are logged and become eligible again in the next full rotation. An unreadable or malformed retry queue fails closed rather than silently discarding failed ticker state. The cursor and retry queue are cleared when the MainWatchlist is empty or the rotation completes.
+
+
+## Quota storage hygiene
+
+Tavily's dated daily counters are retained only for the active UTC month. On a non-dry-run reservation, the code first persists the current month's aggregate ledger, then removes obsolete daily counter keys from prior months. Current-month counters are retained so the same-day burst guard is not reset. Dry-run requests do not migrate or delete properties. This limits long-term growth against the Apps Script Properties store's 500 KB total storage limit.
+
+## Production-only corrections prepared
+
+The separate file `apps_script/production/VolumeAndStandaloneReadFix.patch.gs` contains only the corrected volume-history function and standalone-safe latest daily-batch read. It contains no spreadsheet ID and is not deployed. Its parity harness checks that the two functions match the reviewed staging implementation. The patch instructions add `RETRY_BATCH_SIZE: 5` and `MAX_VOLUME_RETRY_ATTEMPTS: 3` to the existing production CONFIG without replacing any of its existing ID or first lines.

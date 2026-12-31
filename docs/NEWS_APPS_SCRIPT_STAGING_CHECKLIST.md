@@ -5,6 +5,7 @@
 - The combined standalone staging source is `apps_script/staging/Code.gs`.
 - It uses staging spreadsheet ID `10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY` and is intended for the separate **Stock Intelligence Automation - STAGING** project only.
 - The additive production-installable route functions are mirrored in `apps_script/NewsBatchUsagePatch.gs`; this patch is not installed in production.
+- `apps_script/production/VolumeAndStandaloneReadFix.patch.gs` contains the production-only fixes for volume ticker retry and standalone spreadsheet access. It is a patch reference, not a deployed production file.
 - The production Apps Script deployment and production spreadsheet remain unchanged.
 - The MainWatchlist daily schedule remains paused until staging acceptance, review and explicit release approval.
 
@@ -30,6 +31,7 @@ Both routes must remain behind the existing `ALERT_API_SECRET` check. Existing d
 - Tavily Advanced Search: 2 credits per search.
 - Tavily total monthly hard cap: 950 credits, with 300 MainWatchlist, 500 Watchlist and 150 shared-reserve allocation.
 - Tavily daily burst ceilings: 30 MainWatchlist credits and 50 Watchlist credits.
+- Dated daily counters from previous UTC months are pruned only after their monthly aggregate has been safely persisted; current-month daily counters remain. Dry-runs never migrate or prune quota properties.
 - NewsData.io: 200 requests in any rolling 24-hour window.
 - Corrupt, malformed or unexpectedly missing initialized ledger state fails closed.
 - Dry-runs must not modify sheet rows or Script Properties.
@@ -47,15 +49,19 @@ node --check /tmp/NewsBatchUsagePatch.js
 node --check tests/apps_script_staging_integration_harness.js
 node --check tests/news_batch_quota_harness.js
 node --check tests/apps_script_volume_recovery_harness.js
+node --check apps_script/production/VolumeAndStandaloneReadFix.patch.gs
+node --check tests/apps_script_production_patch_parity_harness.js
 node tests/apps_script_staging_integration_harness.js
 node tests/news_batch_quota_harness.js
 node tests/apps_script_volume_recovery_harness.js
+node tests/apps_script_production_patch_parity_harness.js
 python -m unittest discover -s tests -v
 ```
 
 Expected Apps Script harness coverage:
 - 10 integrated staging scenarios.
-- 16 quota scenarios.
+- 17 quota scenarios.
+- 2 production-patch parity/safety checks.
 - 4 volume recovery / standalone spreadsheet scenarios.
 
 CI must run these checks for changes to either Apps Script source, the harnesses or the workflows.
@@ -86,3 +92,8 @@ Keep the MainWatchlist daily schedule paused until the separate release PR is ap
 ## Rollback
 
 If staging verification fails, leave the MainWatchlist schedule paused, restore the previous staging web-app version, and preserve quota properties and logs for diagnosis. Production remains untouched.
+
+
+## Prepared production corrective patch
+
+The uploaded production `Code.gs` baseline was compared with the staging copy. The shared functions were identical except for the intended volume retry change and the `getLatestDailyBatchProgress` standalone spreadsheet fix. The production patch file therefore contains only those two function replacements and two CONFIG additions; it deliberately omits both spreadsheet IDs and leaves authentication, routes, all other functions and the first two CONFIG lines untouched. Apply it only after staging verification and explicit approval.

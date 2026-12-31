@@ -22,13 +22,19 @@ jobs:
         run: python -m unittest discover -s tests -p "test_hdfcbank_banking_reconciliation.py" -v
       - name: Run full repository unit tests
         run: python -m unittest discover -s tests -v
-      - name: Syntax-check and test Apps Script staging source
+      - name: Syntax-check and test Apps Script sources and parity patches
         run: |
           cp apps_script/staging/Code.gs /tmp/stock-intelligence-staging.js
+          cp apps_script/NewsBatchUsagePatch.gs /tmp/NewsBatchUsagePatch.js
+          cp apps_script/production/VolumeAndStandaloneReadFix.patch.gs /tmp/VolumeAndStandaloneReadFix.js
           node --check /tmp/stock-intelligence-staging.js
+          node --check /tmp/NewsBatchUsagePatch.js
+          node --check /tmp/VolumeAndStandaloneReadFix.js
           node --check tests/apps_script_staging_integration_harness.js
           node --check tests/news_batch_quota_harness.js
           node --check tests/apps_script_volume_recovery_harness.js
+          node --check tests/apps_script_production_patch_parity_harness.js
           node tests/apps_script_staging_integration_harness.js
           node tests/news_batch_quota_harness.js
           node tests/apps_script_volume_recovery_harness.js
+          node tests/apps_script_production_patch_parity_harness.js
