@@ -262,7 +262,7 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(sheet.rows[2][2], "'=HYPERLINK(\"https://bad.test\",\"click\")");
   assert.strictEqual(sheet.rows[2][3], "'+IMPORTXML(\"https://bad.test\",\"//x\")");
   assert.strictEqual(sheet.rows[2][5], "'=CMD(), NSE:BBB");
-  assert.strictEqual(sheet.rows[2][6], "'@SUM(1,1), BBB Limited");
+  assert.strictEqual(sheet.rows[2][6], "'@SUM(1, 1), BBB Limited");
 }
 
 function testBulkArchiveRequiresAnArticlesArray() {
