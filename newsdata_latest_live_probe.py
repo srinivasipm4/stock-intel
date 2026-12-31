@@ -1,4 +1,4 @@
-"""One-request read-only NewsData.io Latest endpoint smoke test."""
+"""One-request read-only NewsData.io v2 News endpoint smoke test."""
 from __future__ import annotations
 
 import json
@@ -14,6 +14,7 @@ if __name__ == "__main__":
         json.dumps(report, indent=2, sort_keys=True, default=str),
         encoding="utf-8",
     )
+    print("NEWSDATA_API_VERSION=2")
     print("NEWSDATA_LATEST_REQUEST_STATUS=" + str(report.get("request_status")))
     print("NEWSDATA_LATEST_HTTP_STATUS=" + str(report.get("http_status", "n/a")))
     print("NEWSDATA_LATEST_ERROR_CODE=" + str(report.get("error_code", "n/a")))
