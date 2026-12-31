@@ -429,7 +429,11 @@ def enrich_stocks_from_mainwatchlist(stocks, mainwatchlist_lookup):
             for key, value in main_record.items():
                 if key in identity_fields:
                     continue
-                if value is not None and str(value).strip():
+                if (
+                    value is not None
+                    and str(value).strip()
+                    and _is_unavailable_market_value(stock.get(key))
+                ):
                     stock[key] = value
         enriched.append(stock)
     logging.info(
