@@ -1539,8 +1539,8 @@ function saveNewsArticlesBatch(data) {
         return;
       }
 
-      const stockCodes = String(article.matchedStockCodes || "").trim();
-      const stockNames = String(article.matchedStockNames || "").trim();
+      const stockCodes = safeSheetText(String(article.matchedStockCodes || "").trim());
+      const stockNames = safeSheetText(String(article.matchedStockNames || "").trim());
       const existing = urlIndex.get(articleUrl);
 
       if (existing) {
