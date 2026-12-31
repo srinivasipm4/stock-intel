@@ -1,6 +1,7 @@
 name: NewsData.io Latest Business News Live Smoke (Isolated)
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/newsdata-breaking-business
@@ -29,6 +30,8 @@ jobs:
       - name: Compile and make exactly one read-only request
         env:
           NEWSDATA_API_KEY: ${{ secrets.NEWSDATA_API_KEY || secrets.NEWS_DATA_API_KEY }}
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
         run: |
           python -m py_compile newsdata_latest.py newsdata_latest_live_probe.py
           python newsdata_latest_live_probe.py
