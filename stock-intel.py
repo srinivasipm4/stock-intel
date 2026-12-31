@@ -386,8 +386,8 @@ def _get_market_field(stock, candidate_names):
 def _normalise_stock_code(value):
     """Normalise NSE/BSE prefixes and common suffixes for sheet joins."""
     code = str(value or "").strip().upper()
-    code = re.sub(r"^(NSE|BSE)\\s*[:\\-]\\s*", "", code)
-    code = re.sub(r"\\.(NS|BO)$", "", code)
+    code = re.sub(r"^(NSE|BSE)\s*[:\-]\s*", "", code)
+    code = re.sub(r"\.(NS|BO)$", "", code)
     return re.sub(r"[^A-Z0-9]", "", code)
 
 
