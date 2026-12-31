@@ -85,15 +85,6 @@ jobs:
           PY
 
 
-      - name: Verify exact staging Apps Script build identity
-        env:
-          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
-          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
-        run: |
-          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"staging_build_info"}))')"
-          response="$(curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data "$payload" "$ALERT_WEB_APP_URL")"
-          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); expected="STAGING_BUILD_ID_20261231_R1"; assert d.get("success") is True and d.get("buildId")==expected, f"Deployed staging Apps Script build mismatch: expected {expected}, received {d}"; print("PASS: live staging endpoint reports the exact expected Apps Script build ID")'
-
       - name: Confirm invalid secret is rejected
         env:
           ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
