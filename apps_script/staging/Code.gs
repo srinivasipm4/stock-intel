@@ -1190,6 +1190,12 @@ function reserveProviderCredit(data) {
           used: monthlyUsed,
           limit: hardMonthlyLimit,
           remaining: 0,
+          mainwatchlistUsed: ledger.mainwatchlist,
+          mainwatchlistLimit: 300,
+          watchlistUsed: ledger.watchlist,
+          watchlistLimit: 500,
+          reserveUsed: ledger.reserve,
+          reserveLimit: reserveLimit,
           error: "Saved monthly usage is already above the hard cap."
         });
       }
@@ -1206,7 +1212,13 @@ function reserveProviderCredit(data) {
           remaining: hardMonthlyLimit - monthlyUsed,
           dailyUsed: dailyUsed,
           dailyLimit: dailyLimit,
-          dailyRemaining: Math.max(0, dailyLimit - dailyUsed)
+          dailyRemaining: Math.max(0, dailyLimit - dailyUsed),
+          mainwatchlistUsed: ledger.mainwatchlist,
+          mainwatchlistLimit: 300,
+          watchlistUsed: ledger.watchlist,
+          watchlistLimit: 500,
+          reserveUsed: ledger.reserve,
+          reserveLimit: reserveLimit
         });
       }
       if (monthlyUsed + requestedCredits > hardMonthlyLimit) {
@@ -1222,7 +1234,13 @@ function reserveProviderCredit(data) {
           remaining: Math.max(0, hardMonthlyLimit - monthlyUsed),
           dailyUsed: dailyUsed,
           dailyLimit: dailyLimit,
-          dailyRemaining: dailyLimit - dailyUsed
+          dailyRemaining: dailyLimit - dailyUsed,
+          mainwatchlistUsed: ledger.mainwatchlist,
+          mainwatchlistLimit: 300,
+          watchlistUsed: ledger.watchlist,
+          watchlistLimit: 500,
+          reserveUsed: ledger.reserve,
+          reserveLimit: reserveLimit
         });
       }
 
@@ -1246,6 +1264,10 @@ function reserveProviderCredit(data) {
           dailyUsed: dailyUsed,
           dailyLimit: dailyLimit,
           dailyRemaining: dailyLimit - dailyUsed,
+          mainwatchlistUsed: ledger.mainwatchlist,
+          mainwatchlistLimit: 300,
+          watchlistUsed: ledger.watchlist,
+          watchlistLimit: 500,
           reserveUsed: ledger.reserve,
           reserveLimit: reserveLimit,
           error: "Purpose allocation and shared reserve are exhausted."
