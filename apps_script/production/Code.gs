@@ -929,7 +929,7 @@ function reserveProviderCredit(data) {
         });
       }
 
-      const monthKey = Utilities.formatDate(new Date(), "UTC", "yyyyMM");
+      const monthKey = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyyMM");
       const usageKey = "TAVILY_MONTHLY_USAGE_" + monthKey;
       const hardMonthlyLimit = 950;
       const reserveLimit = 150;
