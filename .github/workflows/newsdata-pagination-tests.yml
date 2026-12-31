@@ -66,7 +66,7 @@ jobs:
         run: |
           node --check < apps_script/production/Code.gs
           node --check < apps_script/staging/Code.gs
-          node --check apps_script/NewsBatchUsagePatch.gs
+          node --check < apps_script/NewsBatchUsagePatch.gs
           node --check tests/news_batch_quota_harness.js
       - name: Syntax-check combined staging Apps Script project
         run: |
