@@ -1105,7 +1105,7 @@ def collect_marketaux_news(stocks):
         if (
             ticker
             and not ticker.isdigit()
-            and re.fullmatch(r"[A-Z0-9.\-]+", ticker)
+            and re.fullmatch(r"[A-Z0-9.&-]+", ticker)
             and ticker not in seen_symbols
         ):
             seen_symbols.add(ticker)
