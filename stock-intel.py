@@ -4095,7 +4095,7 @@ def collect_newsdata_breaking_business_news():
         counters = report.get("counters", {})
         articles = report.get("articles", [])
         logging.info(
-            "NEWSDATA_LATEST request_status=%s coverage_status=%s total_results=%s "
+            "NEWSDATA_V2_NEWS request_status=%s coverage_status=%s total_results=%s "
             "accepted=%s rejected_metadata=%s rejected_date=%s rejected_duplicate=%s "
             "request_count_total=%s credits_used_total=%s requests_this_run=%s "
             "checkpoint=%s resumed=%s stop_reason=%s",
@@ -4117,7 +4117,7 @@ def collect_newsdata_breaking_business_news():
     except Exception as error:
         if stats["attempts"] > stats["successes"] + stats["failures"]:
             _record_news_provider_failure(provider, error)
-        logging.warning("NewsData.io latest business-news collection failed safely: %s", error)
+        logging.warning("NewsData.io v2 business-news collection failed safely: %s", error)
         return []
 
 
