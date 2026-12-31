@@ -3582,7 +3582,7 @@ def record_news_articles_batch(articles, chunk_size=100):
         return {"success": True, "submitted": 0, "appended": 0, "merged": 0}
 
     batch_size = max(1, min(int(chunk_size), 100))
-    total = {"success": True, "submitted": 0, "appended": 0, "merged": 0}
+    total = {"success": True, "submitted": 0, "appended": 0, "merged": 0, "rejected": 0}
     collected_date = datetime.now(IST).strftime("%Y-%m-%d")
 
     for start in range(0, len(articles), batch_size):
@@ -3595,6 +3595,7 @@ def record_news_articles_batch(articles, chunk_size=100):
                     "Skipping MainWatchlist archive item with invalid publication date: %s (%s)",
                     article.get("title", "Unknown"), error
                 )
+                total["rejected"] += 1
                 continue
 
             article_url = str(article.get("link", "")).strip()
@@ -3605,6 +3606,7 @@ def record_news_articles_batch(articles, chunk_size=100):
                     "Skipping invalid MainWatchlist archive item: %s",
                     title or article_url or "missing title/URL"
                 )
+                total["rejected"] += 1
                 continue
 
             payload_articles.append({
@@ -3642,17 +3644,44 @@ def record_news_articles_batch(articles, chunk_size=100):
         if not result.get("success"):
             raise RuntimeError(f"News batch archive rejected a chunk: {result}")
 
+        try:
+            appended = int(result.get("appended", -1))
+            merged = int(result.get("merged", -1))
+            rejected = int(result.get("rejected", -1))
+        except (TypeError, ValueError) as error:
+            raise RuntimeError(
+                f"News batch archive returned invalid row counts: {result}"
+            ) from error
+
+        if (
+            min(appended, merged, rejected) < 0
+            or appended + merged + rejected != len(payload_articles)
+        ):
+            raise RuntimeError(
+                "News batch archive row counts do not reconcile with the submitted "
+                f"payload ({len(payload_articles)}): {result}"
+            )
+
         total["submitted"] += len(payload_articles)
-        total["appended"] += int(result.get("appended", 0) or 0)
-        total["merged"] += int(result.get("merged", 0) or 0)
+        total["appended"] += appended
+        total["merged"] += merged
+        total["rejected"] += rejected
+        if rejected:
+            logging.warning(
+                "Apps Script rejected %s MainWatchlist archive item(s) in batch %s.",
+                rejected,
+                (start // batch_size) + 1,
+            )
         logging.info(
-            "MainWatchlist news archive batch %s: submitted=%s appended=%s merged=%s",
+            "MainWatchlist news archive batch %s: submitted=%s appended=%s merged=%s rejected=%s",
             (start // batch_size) + 1,
             len(payload_articles),
-            result.get("appended", 0),
-            result.get("merged", 0),
+            appended,
+            merged,
+            rejected,
         )
 
+    total["success"] = total["rejected"] == 0
     return total
 
 
