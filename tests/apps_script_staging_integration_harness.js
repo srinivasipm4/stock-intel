@@ -108,7 +108,8 @@ function makeNewsHistorySheet(initialRows = [], maxColumns = 14) {
           });
         }
       };
-    }
+    },
+    appendRow(row) { rows.push(row.slice()); }
   };
 }
 
@@ -204,7 +205,7 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   const existing = [
     Array(14).fill(''), // Existing News_History header row.
     ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
-      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', '', '', '', '2026-12-30T10:00:00+05:30']
+      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', 'POSITIVE', 0.75, '2026-12-30T11:00:00Z', '2026-12-30T10:00:00+05:30']
   ];
   const sheet = makeNewsHistorySheet(existing, 14);
   const spreadsheet = {
@@ -223,9 +224,10 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
       },
       {
         publishedDate: '2026-12-31', collectedDate: '2026-12-31',
-        headline: 'New URL first match', source: 'Feed',
+        headline: '=HYPERLINK("https://bad.test","click")',
+        source: '+IMPORTXML("https://bad.test","//x")',
         articleUrl: 'https://example.test/new',
-        matchedStockCodes: 'NSE:AAA', matchedStockNames: 'AAA Limited',
+        matchedStockCodes: '=CMD()', matchedStockNames: '@SUM(1,1)',
         relevanceScore: 8, alertStatus: 'MATCHED'
       },
       {
@@ -250,12 +252,46 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(result.rejected, 1);
   assert.strictEqual(sheet.rows.length, 3);
   assert.strictEqual(sheet.rows[1][4], 'https://example.test/existing');
-  assert.strictEqual(sheet.rows[1][5], 'NSE:AAA, NSE:BBB');
-  assert.strictEqual(sheet.rows[1][6], 'AAA Limited, BBB Limited');
+  assert.strictEqual(sheet.rows[1][5], "'=OLD(), NSE:BBB");
+  assert.strictEqual(sheet.rows[1][6], "'@OLDNAME, BBB Limited");
+  assert.strictEqual(sheet.rows[1][10], 'POSITIVE', 'duplicate merge must preserve sentiment');
+  assert.strictEqual(sheet.rows[1][11], 0.75, 'duplicate merge must preserve sentiment score');
+  assert.strictEqual(sheet.rows[1][12], '2026-12-30T11:00:00Z', 'duplicate merge must preserve sentiment timestamp');
   assert.strictEqual(sheet.rows[2][4], 'https://example.test/new');
   assert.strictEqual(sheet.rows[2][5], 'NSE:AAA, NSE:BBB');
   assert.strictEqual(sheet.rows[2][6], 'AAA Limited, BBB Limited');
   assert.strictEqual(sheet.rows[2].length, 14);
+  assert.strictEqual(sheet.rows[2][2], "'=HYPERLINK(\"https://bad.test\",\"click\")");
+  assert.strictEqual(sheet.rows[2][3], "'+IMPORTXML(\"https://bad.test\",\"//x\")");
+  assert.strictEqual(sheet.rows[2][5], "'=CMD(), NSE:BBB");
+  assert.strictEqual(sheet.rows[2][6], "'@SUM(1,1), BBB Limited");
+}
+
+function testBulkArchiveRequiresAnArticlesArray() {
+  const { context } = loadProject();
+  const result = context.saveNewsArticlesBatch({ articles: { headline: 'Not an array' } });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /articles as an array/);
+}
+
+function testBulkArchiveRejectsMalformedArrayItemsWithoutAbortingValidItems() {
+  const sheet = makeNewsHistorySheet([Array(14).fill('')], 14);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const result = context.saveNewsArticlesBatch({
+    articles: [
+      null,
+      [],
+      { headline: 'Valid article', source: 'Feed', articleUrl: 'https://example.test/valid' }
+    ]
+  });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.appended, 1);
+  assert.strictEqual(result.rejected, 2);
+  assert.strictEqual(sheet.rows.length, 2);
+  assert.strictEqual(sheet.rows[1][4], 'https://example.test/valid');
 }
 
 function testBulkArchiveRejectsMoreThanOneHundredArticles() {
@@ -324,16 +360,100 @@ function testBulkArchiveDryRunCalculatesWithoutWriting() {
   assert.strictEqual(JSON.stringify(sheet.rows), before);
 }
 
+function testFormulaLikeTextIsStoredAsLiteralTextAcrossRoutes() {
+  const newsSheet = makeNewsHistorySheet([Array(14).fill('')], 14);
+  const dailyRows = [Array(11).fill('')];
+  const dailySheet = {
+    rows: dailyRows,
+    getLastRow() { return this.rows.length; },
+    getRange(startRow, startColumn, numRows, numColumns) {
+      return {
+        getValues() {
+          return Array.from({ length: numRows }, (_, r) =>
+            Array.from({ length: numColumns }, (_, c) =>
+              dailyRows[startRow - 1 + r]?.[startColumn - 1 + c] ?? ''
+            )
+          );
+        },
+        setValues(values) {
+          values.forEach((newRow, r) => {
+            while (dailyRows.length <= startRow - 1 + r) dailyRows.push([]);
+            newRow.forEach((value, c) => {
+              dailyRows[startRow - 1 + r][startColumn - 1 + c] = value;
+            });
+          });
+        }
+      };
+    },
+    appendRow(row) { dailyRows.push(row.slice()); }
+  };
+  const spreadsheet = {
+    getSheetByName(name) {
+      if (name === 'News_History') return newsSheet;
+      if (name === 'Daily_Batch_Log') return dailySheet;
+      return null;
+    }
+  };
+  const { context } = loadProject({ spreadsheet });
+  assert.strictEqual(context.safeSheetText('=1+1'), "'=1+1");
+  assert.strictEqual(context.safeSheetText(' +1+1'), "' +1+1");
+  assert.strictEqual(context.safeSheetText('ordinary text'), 'ordinary text');
+
+  const saved = context.saveNewsArticle({
+    headline: '=HYPERLINK("https://bad.test","click")',
+    source: '@IMPORTXML',
+    articleUrl: 'https://example.test/single',
+    matchedStockCodes: '=CMD()',
+    matchedStockNames: '+SUM(1,1)',
+    alertStatus: '-formula'
+  });
+  assert.strictEqual(saved.success, true);
+  assert.strictEqual(newsSheet.rows[1][2], "'=HYPERLINK(\"https://bad.test\",\"click\")");
+  assert.strictEqual(newsSheet.rows[1][3], "'@IMPORTXML");
+  assert.strictEqual(newsSheet.rows[1][5], "'=CMD()");
+  assert.strictEqual(newsSheet.rows[1][6], "'+SUM(1,1)");
+  assert.strictEqual(newsSheet.rows[1][8], "'-formula");
+
+  const daily = context.saveDailyBatchProgress({
+    runDate: '2026-12-31',
+    stockCode: 'NSE:FORMULA',
+    stockName: '=IMPORTXML',
+    priority: '@priority',
+    status: '+queued',
+    analysis: '=HYPERLINK("bad")',
+    error: '-ERROR()',
+    newsFingerprint: '@fingerprint'
+  });
+  assert.strictEqual(daily.success, true);
+  assert.strictEqual(dailyRows[1][2], "'=IMPORTXML");
+  assert.strictEqual(dailyRows[1][4], "'@priority");
+  assert.strictEqual(dailyRows[1][5], "'+queued");
+  assert.strictEqual(dailyRows[1][6], "'=HYPERLINK(\"bad\")");
+  assert.strictEqual(dailyRows[1][9], "'-ERROR()");
+
+  const sentimentText = context.updateNewsSentiment({
+    articleUrl: 'https://example.test/single',
+    sentiment: '=IMPORTXML',
+    sentimentScore: 0.4
+  });
+  const sentiment = JSON.parse(sentimentText.getContent());
+  assert.strictEqual(sentiment.success, true);
+  assert.strictEqual(newsSheet.rows[1][10], "'=IMPORTXML");
+}
+
 function run() {
   testStagingConfigDoesNotPointAtProduction();
   testNewRoutesRemainBehindExistingSharedSecretCheck();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
   testBulkArchiveMergesExistingAndIntraBatchDuplicates();
+  testBulkArchiveRejectsMalformedArrayItemsWithoutAbortingValidItems();
+  testBulkArchiveRequiresAnArticlesArray();
   testBulkArchiveRejectsMoreThanOneHundredArticles();
   testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow();
   testBulkArchiveDryRunCalculatesWithoutWriting();
-  process.stdout.write('Apps Script integrated staging harness: 8 scenarios passed\n');
+  testFormulaLikeTextIsStoredAsLiteralTextAcrossRoutes();
+  process.stdout.write('Apps Script integrated staging harness: 11 scenarios passed\n');
 }
 
 run();
