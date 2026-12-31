@@ -62,7 +62,7 @@ function collectVolumeHistory() {
       cursor = 0;
     }
 
-    const retryOnlyMode = storedCursor !== null && cursor === tickers.length;
+    let retryOnlyMode = storedCursor !== null && cursor === tickers.length;
     const storedRetries = properties.getProperty("VOLUME_RETRY_TICKERS");
     let retryEntries = [];
     if (storedRetries !== null) {
@@ -93,6 +93,13 @@ function collectVolumeHistory() {
           retryEntries.push({ ticker: ticker, attempts: attempts });
         }
       });
+    }
+
+    if (retryOnlyMode && retryEntries.length === 0) {
+      // A stale end-of-list cursor without a retry queue must not skip the next full scan.
+      cursor = 0;
+      retryOnlyMode = false;
+      Logger.log("No volume retries remain at the saved end-of-list cursor; restarting the rotation.");
     }
 
     const existingRows = history.getLastRow() > 1

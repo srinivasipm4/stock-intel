@@ -187,6 +187,16 @@ function testPermanentTickerFailureHasBoundedRetries() {
   assert(p.logs.some(x => x.includes('next full rotation')));
 }
 
+function testEndOfListCursorWithoutRetryQueueRestartsFullScan() {
+  const project = makeProject({ tickers: ['NSE:AAA'] });
+  project.properties.set('VOLUME_CURSOR', '1');
+  project.context.collectVolumeHistory();
+  assert.strictEqual(project.formulaCalls['NSE:AAA'], 1);
+  assert.strictEqual(project.history.rows.length, 2);
+  assert.strictEqual(project.properties.has('VOLUME_CURSOR'), false);
+  assert.strictEqual(project.properties.has('VOLUME_RETRY_TICKERS'), false);
+}
+
 function testMalformedRetryQueueFailsClosed() {
   const p = createProject({ tickers: ['NSE:AAA'] });
   p.properties.set('VOLUME_RETRY_TICKERS', 'not-json');
@@ -216,6 +226,6 @@ function run() {
   testPermanentTickerFailureHasBoundedRetries();
   testMalformedRetryQueueFailsClosed();
   testStandaloneLatestBatchReadUsesConfiguredSpreadsheet();
-  process.stdout.write('Apps Script volume recovery harness: 4 scenarios passed\n');
+  process.stdout.write('Apps Script volume recovery harness: 5 scenarios passed\n');
 }
 run();
