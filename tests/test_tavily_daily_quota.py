@@ -284,7 +284,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         previous_change, average_multiple = ns["calculate_volume_metrics"](
             rows, "NSE:RELIANCE"
         )
-        self.assertAlmostEqual(previous_change, 100.0 / 150.0 * 100.0)
+        self.assertAlmostEqual(previous_change, (200.0 - 150.0) / 150.0 * 100.0)
         self.assertIsNone(average_multiple)
 
     def test_market_snapshot_matches_requested_stock_alert_fields(self):
@@ -303,7 +303,7 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertIn("P/E Ratio: 13.89", snapshot)
         self.assertIn("52-Week Low/High: ₹8588.00 - ₹12899.00", snapshot)
         self.assertIn("SMA: 2.79%", snapshot)
-        self.assertIn("Current Volume: 123,456", snapshot)
+        self.assertNotIn("Current Volume:", snapshot)
         self.assertNotIn("Tavily", snapshot)
         self.assertNotIn("AI", snapshot)
 
