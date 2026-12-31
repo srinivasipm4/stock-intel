@@ -1,0 +1,151 @@
+"""Pure helpers for a comprehensive, strictly read-only Google Sheets audit."""
+from collections import Counter
+
+REQUIRED_TABS = (
+    "Watchlist", "MainWatchlist", "Volume_History", "Stock_Intelligence",
+    "Alert_Log", "Telegram_Log", "Daily_Batch_Log", "News_History",
+    "Financial_Sources", "Financial_Data",
+)
+
+
+def normalise(value):
+    return "".join(ch for ch in str(value or "").strip().lower() if ch.isalnum())
+
+
+def rows_to_records(values):
+    if not values:
+        return [], []
+    headers = [str(value or "").strip() for value in values[0]]
+    records = []
+    for row_number, row in enumerate(values[1:], start=2):
+        if not any(str(value or "").strip() for value in row):
+            continue
+        record = {}
+        for index in range(max(len(headers), len(row))):
+            key = headers[index] if index < len(headers) and headers[index] else f"column_{index + 1}"
+            if key in record:
+                key = f"column_{index + 1}"
+            record[key] = row[index] if index < len(row) else ""
+        record["_sheet_row"] = row_number
+        records.append(record)
+    return headers, records
+
+
+def find_key(record, *aliases):
+    wanted = {normalise(alias) for alias in aliases}
+    return next((key for key in record if normalise(key) in wanted), None)
+
+
+def value(record, *aliases):
+    key = find_key(record, *aliases)
+    return record.get(key, "") if key else ""
+
+
+def tab_summary(tab_name, headers, records):
+    result = {"row_count_excluding_header": len(records), "headers": headers}
+    if records:
+        for field, aliases in {
+            "status_counts": ("status", "alertStatus", "action"),
+            "run_mode_counts": ("run_mode", "runMode"),
+            "alert_level_counts": ("alertLevel", "level", "threshold"),
+        }.items():
+            key = find_key(records[0], *aliases)
+            if key:
+                counts = Counter(str(row.get(key, "")).strip() for row in records
+                                 if str(row.get(key, "")).strip())
+                result[field] = dict(sorted(counts.items()))
+
+    if tab_name in ("Watchlist", "MainWatchlist"):
+        code_key = find_key(records[0], "CODE", "Stock Code", "Symbol") if records else None
+        if code_key:
+            codes = [str(row.get(code_key, "")).strip().upper() for row in records]
+            result["blank_code_rows"] = sum(not code for code in codes)
+            nonblank = [code for code in codes if code]
+            result["duplicate_code_count"] = len(nonblank) - len(set(nonblank))
+            result["unique_stock_codes"] = len(set(nonblank))
+
+    if tab_name == "Daily_Batch_Log":
+        errors = []
+        for row in records:
+            status = str(value(row, "status")).strip().upper()
+            error_text = str(value(row, "error", "errorMessage", "failureReason")).strip()
+            if status == "ERROR" or error_text:
+                errors.append({
+                    "sheet_row": row["_sheet_row"],
+                    "run_date": value(row, "runDate", "date"),
+                    "stock_code": value(row, "stockCode", "code"),
+                    "stock_name": value(row, "stockName", "name"),
+                    "status": status,
+                    "priority": value(row, "priority"),
+                    "error": error_text,
+                })
+        result["error_record_count"] = len(errors)
+        result["error_records"] = errors
+        result["latest_run_date"] = max(
+            (str(value(row, "runDate", "date"))[:10] for row in records),
+            default="",
+        )
+
+    if tab_name == "Telegram_Log":
+        result["send_count"] = sum(
+            str(value(row, "action")).strip().upper() == "SEND" for row in records
+        )
+        result["edit_count"] = sum(
+            str(value(row, "action")).strip().upper() == "EDIT" for row in records
+        )
+        result["send_records"] = [
+            {
+                "sheet_row": row["_sheet_row"],
+                "timestamp_ist": value(row, "timestamp_ist", "timestamp"),
+                "message_id": value(row, "message_id"),
+                "run_id": value(row, "run_id"),
+                "run_mode": value(row, "run_mode"),
+                "message_text": str(value(row, "message_text", "message"))[:1200],
+            }
+            for row in records
+            if str(value(row, "action")).strip().upper() == "SEND"
+        ]
+
+    if tab_name == "Alert_Log":
+        result["alert_records"] = [
+            {
+                "sheet_row": row["_sheet_row"],
+                "date": value(row, "date", "timestamp"),
+                "stock": value(row, "stock", "stockCode", "symbol"),
+                "level": value(row, "alertLevel", "level", "threshold"),
+                "price_change": value(row, "priceChange", "change"),
+            }
+            for row in records
+        ]
+    return result
+
+
+def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix):
+    report = {
+        "generated_at_utc": generated_at_utc,
+        "spreadsheet_id_suffix": spreadsheet_id_suffix,
+        "read_only": True,
+        "tabs": {},
+        "missing_tabs": [],
+        "cross_checks": {},
+    }
+    for tab_name in REQUIRED_TABS:
+        if tab_name not in tab_values:
+            report["missing_tabs"].append(tab_name)
+            report["tabs"][tab_name] = {"error": "Worksheet not found"}
+            continue
+        headers, records = rows_to_records(tab_values[tab_name])
+        report["tabs"][tab_name] = tab_summary(tab_name, headers, records)
+
+    daily = report["tabs"]["Daily_Batch_Log"]
+    telegram = report["tabs"]["Telegram_Log"]
+    alert_log = report["tabs"]["Alert_Log"]
+    report["cross_checks"] = {
+        "daily_batch_error_records": daily.get("error_record_count"),
+        "telegram_confirmed_sends": telegram.get("send_count"),
+        "telegram_edits": telegram.get("edit_count"),
+        "alert_log_records": alert_log.get("row_count_excluding_header"),
+        "telegram_log_available": "error" not in telegram,
+        "alert_log_available": "error" not in alert_log,
+    }
+    return report
