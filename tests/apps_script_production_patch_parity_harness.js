@@ -43,6 +43,6 @@ assert(patch.includes('RETRY_BATCH_SIZE: 5'));
 assert(patch.includes('MAX_VOLUME_RETRY_ATTEMPTS: 3'));
 assert(!patch.includes('10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY'),
   'Production patch must not contain the staging spreadsheet ID');
-assert(!patch.includes('1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8'),
-  'Production spreadsheet ID must remain in the private production project only');
+assert(!/SPREADSHEET_ID:\s*["'][^"']+["']/.test(patch),
+  'Production patch must retain the private spreadsheet ID supplied by the user rather than hardcoding one');
 process.stdout.write('Production patch parity harness: 2 functions and 2 safety checks passed\n');
