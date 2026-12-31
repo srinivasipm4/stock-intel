@@ -398,7 +398,7 @@ function testObsoleteTavilyDailyCountersArePrunedAfterMonthlyMigration() {
   assert.strictEqual(result.allowed, true);
   assert.strictEqual(h.properties.getProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261130'), null);
   assert.strictEqual(h.properties.getProperty('TAVILY_DAILY_CREDITS_WATCHLIST_20261130'), null);
-  assert.strictEqual(h.properties.get('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201'), '4');
+  assert.strictEqual(h.properties.getProperty('TAVILY_DAILY_CREDITS_MAINWATCHLIST_20261201'), '4');
   const monthly = JSON.parse(h.properties.get('TAVILY_MONTHLY_USAGE_202612'));
   assert.strictEqual(monthly.mainwatchlist, 6);
   assert.strictEqual(monthly.watchlist, 0);
