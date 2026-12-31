@@ -204,7 +204,7 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   const existing = [
     Array(14).fill(''), // Existing News_History header row.
     ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
-      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', '', '', '', '2026-12-30T10:00:00+05:30']
+      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', 'POSITIVE', 0.75, '2026-12-30T11:00:00Z', '2026-12-30T10:00:00+05:30']
   ];
   const sheet = makeNewsHistorySheet(existing, 14);
   const spreadsheet = {
@@ -252,10 +252,33 @@ function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
   assert.strictEqual(sheet.rows[1][4], 'https://example.test/existing');
   assert.strictEqual(sheet.rows[1][5], 'NSE:AAA, NSE:BBB');
   assert.strictEqual(sheet.rows[1][6], 'AAA Limited, BBB Limited');
+  assert.strictEqual(sheet.rows[1][10], 'POSITIVE', 'duplicate merge must preserve sentiment');
+  assert.strictEqual(sheet.rows[1][11], 0.75, 'duplicate merge must preserve sentiment score');
+  assert.strictEqual(sheet.rows[1][12], '2026-12-30T11:00:00Z', 'duplicate merge must preserve sentiment timestamp');
   assert.strictEqual(sheet.rows[2][4], 'https://example.test/new');
   assert.strictEqual(sheet.rows[2][5], 'NSE:AAA, NSE:BBB');
   assert.strictEqual(sheet.rows[2][6], 'AAA Limited, BBB Limited');
   assert.strictEqual(sheet.rows[2].length, 14);
+}
+
+function testBulkArchiveRejectsMalformedArrayItemsWithoutAbortingValidItems() {
+  const sheet = makeNewsHistorySheet([Array(14).fill('')], 14);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const result = context.saveNewsArticlesBatch({
+    articles: [
+      null,
+      [],
+      { headline: 'Valid article', source: 'Feed', articleUrl: 'https://example.test/valid' }
+    ]
+  });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.appended, 1);
+  assert.strictEqual(result.rejected, 2);
+  assert.strictEqual(sheet.rows.length, 2);
+  assert.strictEqual(sheet.rows[1][4], 'https://example.test/valid');
 }
 
 function testBulkArchiveRejectsMoreThanOneHundredArticles() {
@@ -330,10 +353,11 @@ function run() {
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
   testBulkArchiveMergesExistingAndIntraBatchDuplicates();
+  testBulkArchiveRejectsMalformedArrayItemsWithoutAbortingValidItems();
   testBulkArchiveRejectsMoreThanOneHundredArticles();
   testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow();
   testBulkArchiveDryRunCalculatesWithoutWriting();
-  process.stdout.write('Apps Script integrated staging harness: 8 scenarios passed\n');
+  process.stdout.write('Apps Script integrated staging harness: 9 scenarios passed\n');
 }
 
 run();

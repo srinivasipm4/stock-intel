@@ -414,7 +414,20 @@ function testDryRunReservationsNeverPersistLedgerChanges() {
   const beforeDenied = JSON.stringify(denied.properties.getProperties());
   const deniedResult = denied.reserve({ ...TAVILY_MAIN, dryRun: true });
   assert.strictEqual(deniedResult.allowed, false);
+  assert.strictEqual(deniedResult.dryRun, true);
   assert.strictEqual(JSON.stringify(denied.properties.getProperties()), beforeDenied);
+
+  const dailyDenied = createHarness(dayOfDecember(1));
+  dailyDenied.properties.setProperty('TAVILY_MONTHLY_USAGE_202612', JSON.stringify({
+    mainwatchlist: 0, watchlist: 0, reserve: 0
+  }));
+  dailyDenied.properties.setProperty('TAVILY_BURST_CREDITS_MAINWATCHLIST_20261201', '30');
+  const beforeDailyDenied = JSON.stringify(dailyDenied.properties.getProperties());
+  const dailyDeniedResult = dailyDenied.reserve({ ...TAVILY_MAIN, dryRun: true });
+  assert.strictEqual(dailyDeniedResult.success, true);
+  assert.strictEqual(dailyDeniedResult.allowed, false);
+  assert.strictEqual(dailyDeniedResult.dryRun, true);
+  assert.strictEqual(JSON.stringify(dailyDenied.properties.getProperties()), beforeDailyDenied);
 }
 
 function run() {
