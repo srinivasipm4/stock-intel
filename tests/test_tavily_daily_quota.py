@@ -29,6 +29,7 @@ NODES = [
         "_format_market_price",
         "_format_pe_ratio",
         "format_market_snapshot",
+        "calculate_volume_metrics",
     }
 ]
 
@@ -265,6 +266,19 @@ class TavilyDailyQuotaTests(unittest.TestCase):
         self.assertEqual(enriched[1]["P/E Ratio"], 18.2)
         self.assertNotIn("P/E Ratio", enriched[2])
         self.assertEqual(watchlist[0]["P/E Ratio"], "")
+
+    def test_volume_history_matches_stock_codes_with_exchange_prefixes(self):
+        ns, _, _ = self.load_functions(Mock())
+        rows = [
+            ["Date", "Stock Code", "Volume"],
+            ["2026-12-29", "RELIANCE", "150"],
+            ["2026-12-30", "NSE:RELIANCE", "200"],
+        ]
+        previous_change, average_multiple = ns["calculate_volume_metrics"](
+            rows, "NSE:RELIANCE"
+        )
+        self.assertAlmostEqual(previous_change, 100.0 / 150.0 * 100.0)
+        self.assertIsNone(average_multiple)
 
     def test_market_snapshot_matches_requested_stock_alert_fields(self):
         ns, _, _ = self.load_functions(Mock())
