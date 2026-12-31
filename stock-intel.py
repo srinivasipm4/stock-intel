@@ -93,12 +93,6 @@ def wait_until_mainwatchlist_ai_start(now_provider=None, sleep_fn=None):
     )
     return total_wait_seconds
 
-THRESHOLDS = [
-    (-2.0, "-2%"),
-    (-5.0, "-5%"),
-    (-10.0, "-10%"),
-]
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s"
