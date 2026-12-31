@@ -1,0 +1,113 @@
+name: Apps Script staging smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/integrated-apps-script-staging-code
+    paths:
+      - "apps_script/staging/Code.gs"
+      - ".github/workflows/apps-script-staging-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  staging-smoke:
+    name: Auth and no-write route checks
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 5
+    steps:
+      - name: Verify staging endpoint is configured
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          test -n "$ALERT_WEB_APP_URL"
+          test -n "$ALERT_API_SECRET"
+          case "$ALERT_WEB_APP_URL" in
+            https://script.google.com/macros/s/*/exec) ;;
+            *) echo "Unexpected Apps Script URL format"; exit 1 ;;
+          esac
+
+      - name: Confirm invalid secret is rejected
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+        run: |
+          response="$(curl --silent --show-error --location --max-time 45 \
+            --header "Content-Type: application/json" \
+            --data '{"secret":"staging-smoke-invalid-secret","type":"news_batch","articles":[]}' \
+            "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is False and d.get("error") == "Unauthorized", d; print("PASS: invalid secret rejected")'
+
+      - name: Confirm valid authentication and empty batch route
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"news_batch","articles":[]}))')"
+          response="$(curl --silent --show-error --location --max-time 45 \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("appended") == 0 and d.get("merged") == 0 and d.get("rejected") == 0, d; print("PASS: authenticated news_batch empty-payload check; no sheet rows written")'
+
+      - name: Confirm bulk news dry-run against staging without writes
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"news_batch","dryRun":True,"articles":[{"headline":"Staging dry-run acceptance check","source":"Staging Test","articleUrl":"https://example.test/stock-intel-staging-dry-run-20261231","matchedStockCodes":"NSE:DRYRUN","matchedStockNames":"Dry Run Test","relevanceScore":1}]}))')"
+          response="$(curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data "$payload" "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("dryRun") is True and d.get("appended") == 1 and d.get("merged") == 0 and d.get("rejected") == 0, d; print("PASS: positive bulk archive dry-run validated against staging rows; no sheet writes")'
+
+      - name: Confirm provider quota dry-run route
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"provider_usage_reserve","provider":"NewsData.io","purpose":"STAGING_ACCEPTANCE_DRY_RUN","credits":1,"dryRun":True}))')"
+          response="$(curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data "$payload" "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("allowed") is True and d.get("dryRun") is True, d; print("PASS: provider quota dry-run route accepted without persistent reservation")'
+
+      - name: Confirm persistent News_History append, merge, read-back and cleanup
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          test_run_id="$(python -c 'import uuid; print(uuid.uuid4().hex)')"
+          article_url="https://example.test/stock-intel-staging-write-test/$test_run_id/article-1"
+          request() {
+            python -c 'import json,os,sys; d=json.loads(sys.argv[1]); d["secret"]=os.environ["ALERT_API_SECRET"]; print(json.dumps(d))' "$1" |
+              curl --silent --show-error --location --max-time 45 --header "Content-Type: application/json" --data-binary @- "$ALERT_WEB_APP_URL"
+          }
+          cleanup() {
+            request "$(python -c 'import json,sys; print(json.dumps({"type":"staging_test_cleanup","testRunId":sys.argv[1]}))' "$test_run_id")" >/dev/null || true
+          }
+          trap cleanup EXIT
+          cleanup
+          first="$(request "$(python -c 'import json,sys; print(json.dumps({"type":"news_batch","articles":[{"headline":"Staging persistent write acceptance test","source":"Staging Test","articleUrl":sys.argv[1],"matchedStockCodes":"NSE:STAGINGTEST1","matchedStockNames":"Staging Test Stock One","relevanceScore":1,"alertStatus":"COLLECTED"}]}))' "$article_url")")"
+          echo "$first" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("appended")==1 and d.get("merged")==0 and d.get("rejected")==0, d'
+          inspected="$(request "$(python -c 'import json,sys; print(json.dumps({"type":"staging_test_inspect","testRunId":sys.argv[1]}))' "$test_run_id")")"
+          echo "$inspected" | python -c 'import json,sys; d=json.load(sys.stdin); r=d.get("records",[]); assert d.get("success") is True and len(r)==1 and r[0]["matchedStockCodes"]=="NSE:STAGINGTEST1", d'
+          second="$(request "$(python -c 'import json,sys; print(json.dumps({"type":"news_batch","articles":[{"headline":"Staging persistent write acceptance test duplicate","source":"Staging Test","articleUrl":sys.argv[1],"matchedStockCodes":"NSE:STAGINGTEST2","matchedStockNames":"Staging Test Stock Two","relevanceScore":2,"alertStatus":"COLLECTED"}]}))' "$article_url")")"
+          echo "$second" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("appended")==0 and d.get("merged")==1 and d.get("rejected")==0, d'
+          inspected="$(request "$(python -c 'import json,sys; print(json.dumps({"type":"staging_test_inspect","testRunId":sys.argv[1]}))' "$test_run_id")")"
+          echo "$inspected" | python -c 'import json,sys; d=json.load(sys.stdin); r=d.get("records",[]); assert d.get("success") is True and len(r)==1 and r[0]["matchedStockCodes"]=="NSE:STAGINGTEST1, NSE:STAGINGTEST2" and r[0]["matchedStockNames"]=="Staging Test Stock One, Staging Test Stock Two", d'
+          cleanup
+          trap - EXIT
+          inspected="$(request "$(python -c 'import json,sys; print(json.dumps({"type":"staging_test_inspect","testRunId":sys.argv[1]}))' "$test_run_id")")"
+          echo "$inspected" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is True and d.get("records")==[], d; print("PASS: persistent append and duplicate merge verified; isolated test row cleaned up")'
+
+      - name: Confirm oversized batch is rejected before sheet access
+        env:
+          ALERT_WEB_APP_URL: ${{ secrets.ALERT_WEB_APP_URL }}
+          ALERT_API_SECRET: ${{ secrets.ALERT_API_SECRET }}
+        run: |
+          payload="$(python -c 'import json,os; print(json.dumps({"secret":os.environ["ALERT_API_SECRET"],"type":"news_batch","articles":[{"headline":"smoke","source":"test","articleUrl":"https://example.test/"+str(i)} for i in range(101)]}))')"
+          response="$(curl --silent --show-error --location --max-time 45 \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$ALERT_WEB_APP_URL")"
+          echo "$response" | python -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success") is False and "at most 100 articles" in d.get("error",""), d; print("PASS: oversized batch rejected before spreadsheet access")'

@@ -1,0 +1,339 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const sourcePath = 'apps_script/staging/Code.gs';
+const source = fs.readFileSync(sourcePath, 'utf8');
+
+function makeLock() {
+  return {
+    tryLock() { return true; },
+    waitLock() {},
+    hasLock() { return false; },
+    releaseLock() {}
+  };
+}
+
+function loadProject(options = {}) {
+  const calls = [];
+  const properties = new Map([['ALERT_API_SECRET', 'staging-secret']]);
+  const scriptProperties = {
+    getProperty(key) { return properties.has(key) ? properties.get(key) : null; },
+    setProperty(key, value) { properties.set(key, String(value)); },
+    getProperties() { return Object.fromEntries(properties.entries()); },
+    deleteProperty(key) { properties.delete(key); }
+  };
+  const lock = makeLock();
+  const context = {
+    LockService: { getScriptLock() { return lock; } },
+    PropertiesService: { getScriptProperties() { return scriptProperties; } },
+    SpreadsheetApp: {
+      openById() {
+        if (options.spreadsheet) return options.spreadsheet;
+        return { getSheetByName() { return null; } };
+      },
+      getActiveSpreadsheet() {
+        if (options.spreadsheet) return options.spreadsheet;
+        return { getSheetByName() { return null; } };
+      },
+      flush() {}
+    },
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput(value) {
+        return {
+          value,
+          setMimeType() { return this; },
+          getContent() { return this.value; }
+        };
+      }
+    },
+    Utilities: {
+      formatDate(date, timezone, format) {
+        const d = new Date(date.getTime() + (timezone === 'Asia/Kolkata' ? 330 : 0) * 60000);
+        if (format === 'yyyyMM') return d.toISOString().slice(0, 7).replace('-', '');
+        if (format === 'yyyyMMdd') return d.toISOString().slice(0, 10).replace(/-/g, '');
+        if (format === 'yyyy-MM-dd') return d.toISOString().slice(0, 10);
+        throw new Error('Unexpected format: ' + format);
+      }
+    },
+    Logger: { log() {} },
+    console
+  };
+
+  vm.createContext(context);
+  vm.runInContext(source, context, { filename: sourcePath });
+  context.jsonResponse = value => value;
+  return { context, calls, properties, scriptProperties };
+}
+
+function post(context, data) {
+  return context.doPost({
+    postData: { contents: JSON.stringify(data) }
+  });
+}
+
+function makeNewsHistorySheet(initialRows = [], maxColumns = 14) {
+  const rows = initialRows.map(row => row.slice());
+  return {
+    rows,
+    getMaxColumns() { return maxColumns; },
+    getLastRow() { return rows.length; },
+    getRange(startRow, startColumn, numRows, numColumns) {
+      return {
+        getValues() {
+          const result = [];
+          for (let r = 0; r < numRows; r += 1) {
+            const row = rows[startRow - 1 + r] || [];
+            const values = [];
+            for (let c = 0; c < numColumns; c += 1) {
+              values.push(row[startColumn - 1 + c] === undefined
+                ? ''
+                : row[startColumn - 1 + c]);
+            }
+            result.push(values);
+          }
+          return result;
+        },
+        setValues(values) {
+          values.forEach((newValues, r) => {
+            const targetIndex = startRow - 1 + r;
+            while (rows.length <= targetIndex) rows.push([]);
+            while (rows[targetIndex].length < startColumn - 1 + numColumns) rows[targetIndex].push('');
+            newValues.forEach((value, c) => {
+              rows[targetIndex][startColumn - 1 + c] = value;
+            });
+          });
+        }
+      };
+    }
+  };
+}
+
+function testStagingConfigDoesNotPointAtProduction() {
+  const { context } = loadProject();
+  const configuredId = vm.runInContext('CONFIG.SPREADSHEET_ID', context);
+  assert.strictEqual(configuredId, '10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY');
+  assert(!source.includes('1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8'));
+}
+
+function testNewRoutesRemainBehindExistingSharedSecretCheck() {
+  const { context, calls } = loadProject();
+  context.saveNewsArticlesBatch = data => {
+    calls.push({ route: 'news_batch', data });
+    return context.jsonResponse({ success: true, route: 'news_batch' });
+  };
+  context.reserveProviderCredit = data => {
+    calls.push({ route: 'provider_usage_reserve', data });
+    return context.jsonResponse({ success: true, allowed: true });
+  };
+
+  const denied = post(context, {
+    type: 'news_batch',
+    secret: 'incorrect',
+    articles: []
+  });
+  assert.strictEqual(denied.success, false);
+  assert.strictEqual(denied.error, 'Unauthorized');
+  assert.strictEqual(calls.length, 0);
+
+  const batchPayload = {
+    type: 'news_batch',
+    secret: 'staging-secret',
+    articles: [{ headline: 'Example', source: 'Test', articleUrl: 'https://example.test/a' }]
+  };
+  const batchResult = post(context, batchPayload);
+  assert.strictEqual(batchResult.success, true);
+  assert.strictEqual(batchResult.route, 'news_batch');
+  assert.strictEqual(calls[0].route, 'news_batch');
+  assert.strictEqual(calls[0].data.articles.length, 1);
+
+  const reservePayload = {
+    type: 'provider_usage_reserve',
+    secret: 'staging-secret',
+    provider: 'NewsData.io',
+    purpose: 'mainwatchlist_daily',
+    credits: 1
+  };
+  const reserveResult = post(context, reservePayload);
+  assert.strictEqual(reserveResult.success, true);
+  assert.strictEqual(reserveResult.allowed, true);
+  assert.strictEqual(calls[1].route, 'provider_usage_reserve');
+}
+
+function testExistingRoutesRemainReachable() {
+  const { context, calls } = loadProject();
+  const routes = [
+    ['daily_batch_get', 'getDailyBatchProgress'],
+    ['daily_batch_save', 'saveDailyBatchProgress'],
+    ['daily_batch_get_latest', 'getLatestDailyBatchProgress'],
+    ['news', 'saveNewsArticle'],
+    ['sentiment_update', 'updateNewsSentiment']
+  ];
+
+  for (const [type, functionName] of routes) {
+    context[functionName] = data => {
+      calls.push({ type, data });
+      return context.jsonResponse({ success: true, route: type });
+    };
+    const result = post(context, { type, secret: 'staging-secret', runDate: '2026-12-31' });
+    assert.strictEqual(result.success, true, type);
+    assert.strictEqual(result.route, type, type);
+  }
+
+  assert.strictEqual(calls.length, routes.length);
+}
+
+function testLegacyAlertFallbackStillRejectsMalformedRequests() {
+  const { context } = loadProject();
+  const result = post(context, {
+    type: 'legacy_or_unknown',
+    secret: 'staging-secret',
+    date: 'bad-date',
+    stock: '',
+    alertLevel: 'BUY',
+    priceChange: 'not-a-number'
+  });
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.error, 'Invalid alert data');
+}
+
+function testBulkArchiveMergesExistingAndIntraBatchDuplicates() {
+  const existing = [
+    Array(14).fill(''), // Existing News_History header row.
+    ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
+      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', '', '', '', '2026-12-30T10:00:00+05:30']
+  ];
+  const sheet = makeNewsHistorySheet(existing, 14);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+
+  const result = context.saveNewsArticlesBatch({
+    articles: [
+      {
+        publishedDate: '2026-12-31', collectedDate: '2026-12-31',
+        headline: 'Existing URL match', source: 'Feed',
+        articleUrl: 'https://example.test/existing',
+        matchedStockCodes: 'NSE:BBB', matchedStockNames: 'BBB Limited',
+        relevanceScore: 7, alertStatus: 'MATCHED'
+      },
+      {
+        publishedDate: '2026-12-31', collectedDate: '2026-12-31',
+        headline: 'New URL first match', source: 'Feed',
+        articleUrl: 'https://example.test/new',
+        matchedStockCodes: 'NSE:AAA', matchedStockNames: 'AAA Limited',
+        relevanceScore: 8, alertStatus: 'MATCHED'
+      },
+      {
+        publishedDate: '2026-12-31', collectedDate: '2026-12-31',
+        headline: 'New URL second match', source: 'Feed',
+        articleUrl: 'https://example.test/new',
+        matchedStockCodes: 'NSE:BBB', matchedStockNames: 'BBB Limited',
+        relevanceScore: 9, alertStatus: 'MATCHED'
+      },
+      {
+        publishedDate: '2026-12-31', collectedDate: '2026-12-31',
+        headline: 'Invalid URL', source: 'Feed',
+        articleUrl: 'javascript:alert(1)',
+        matchedStockCodes: 'NSE:BAD', matchedStockNames: 'Bad Limited'
+      }
+    ]
+  });
+
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.appended, 1);
+  assert.strictEqual(result.merged, 2);
+  assert.strictEqual(result.rejected, 1);
+  assert.strictEqual(sheet.rows.length, 3);
+  assert.strictEqual(sheet.rows[1][4], 'https://example.test/existing');
+  assert.strictEqual(sheet.rows[1][5], 'NSE:AAA, NSE:BBB');
+  assert.strictEqual(sheet.rows[1][6], 'AAA Limited, BBB Limited');
+  assert.strictEqual(sheet.rows[2][4], 'https://example.test/new');
+  assert.strictEqual(sheet.rows[2][5], 'NSE:AAA, NSE:BBB');
+  assert.strictEqual(sheet.rows[2][6], 'AAA Limited, BBB Limited');
+  assert.strictEqual(sheet.rows[2].length, 14);
+}
+
+function testBulkArchiveRejectsMoreThanOneHundredArticles() {
+  const sheet = makeNewsHistorySheet([], 14);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const articles = Array.from({ length: 101 }, (_, index) => ({
+    headline: 'Headline ' + index,
+    source: 'Feed',
+    articleUrl: 'https://example.test/' + index
+  }));
+  const result = context.saveNewsArticlesBatch({ articles });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /at most 100 articles/);
+  assert.strictEqual(sheet.rows.length, 0);
+}
+
+function testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow() {
+  const sheet = makeNewsHistorySheet([], 13);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const result = context.saveNewsArticlesBatch({
+    articles: [{
+      headline: 'Headline',
+      source: 'Feed',
+      articleUrl: 'https://example.test/only'
+    }]
+  });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /14-column A:N schema/);
+}
+
+function testBulkArchiveDryRunCalculatesWithoutWriting() {
+  const existing = [
+    Array(14).fill(''),
+    ['2026-12-30', '2026-12-31', 'Older headline', 'Feed', 'https://example.test/existing',
+      'NSE:AAA', 'AAA Limited', 4, 'COLLECTED', '', '', '', '', '']
+  ];
+  const sheet = makeNewsHistorySheet(existing, 14);
+  const before = JSON.stringify(sheet.rows);
+  const spreadsheet = {
+    getSheetByName(name) { return name === 'News_History' ? sheet : null; }
+  };
+  const { context } = loadProject({ spreadsheet });
+  const result = context.saveNewsArticlesBatch({
+    dryRun: true,
+    articles: [
+      { headline: 'Existing URL match', source: 'Feed',
+        articleUrl: 'https://example.test/existing',
+        matchedStockCodes: 'NSE:BBB', matchedStockNames: 'BBB Limited' },
+      { headline: 'New URL', source: 'Feed',
+        articleUrl: 'https://example.test/new',
+        matchedStockCodes: 'NSE:CCC', matchedStockNames: 'CCC Limited' },
+      { headline: 'Bad URL', source: 'Feed', articleUrl: 'javascript:bad' }
+    ]
+  });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.dryRun, true);
+  assert.strictEqual(result.appended, 1);
+  assert.strictEqual(result.merged, 1);
+  assert.strictEqual(result.rejected, 1);
+  assert.strictEqual(JSON.stringify(sheet.rows), before);
+}
+
+function run() {
+  testStagingConfigDoesNotPointAtProduction();
+  testNewRoutesRemainBehindExistingSharedSecretCheck();
+  testExistingRoutesRemainReachable();
+  testLegacyAlertFallbackStillRejectsMalformedRequests();
+  testBulkArchiveMergesExistingAndIntraBatchDuplicates();
+  testBulkArchiveRejectsMoreThanOneHundredArticles();
+  testBulkArchiveFailsClosedWhenSheetSchemaIsTooNarrow();
+  testBulkArchiveDryRunCalculatesWithoutWriting();
+  process.stdout.write('Apps Script integrated staging harness: 8 scenarios passed\n');
+}
+
+run();
