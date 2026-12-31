@@ -32,7 +32,8 @@ function extractFunction(source, name) {
 const sharedFunctions = [
   'safeSheetText', 'collectVolumeHistory', 'normalizeDate', 'alertLogDateKey',
   'getLatestDailyBatchProgress', 'saveNewsArticle', 'updateNewsSentiment',
-  'saveDailyBatchProgress', 'reserveProviderCredit', 'saveNewsArticlesBatch'
+  'saveDailyBatchProgress', 'reserveProviderCredit', 'saveNewsArticlesBatch',
+  'weeklyDeclineStateKey', 'claimWeeklyDecline', 'completeWeeklyDecline'
 ];
 for (const name of sharedFunctions) {
   assert.equal(extractFunction(production, name), extractFunction(staging, name),
@@ -60,4 +61,4 @@ assert(!production.includes('function cleanupStagingTestArticles('));
 assert(staging.includes('function stagingTestArticlePrefix('));
 assert(staging.includes('function inspectStagingTestArticle('));
 assert(staging.includes('function cleanupStagingTestArticles('));
-process.stdout.write('Production/staging Apps Script parity: 10 shared functions and isolation/quota checks passed\n');
+process.stdout.write('Production/staging Apps Script parity: 13 shared functions and isolation/quota checks passed\n');
