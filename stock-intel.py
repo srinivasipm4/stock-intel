@@ -93,6 +93,8 @@ def wait_until_mainwatchlist_ai_start(now_provider=None, sleep_fn=None):
     )
     return total_wait_seconds
 
+WEEKLY_DECLINE_THRESHOLD = -20.0
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s"
