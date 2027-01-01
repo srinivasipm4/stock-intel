@@ -62,14 +62,18 @@ def cleanup_response(deleted=1):
 
 
 class StagingEndpointSafetyTests(unittest.TestCase):
-    def test_exact_confirmed_staging_endpoint_passes(self):
-        expected = (
-            "https://script.google.com/macros/s/"
-            "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1/exec"
-        )
-        self.assertEqual(STAGING_DEPLOYMENT_ID, expected.split("/s/", 1)[1].split("/", 1)[0])
+    def test_confirmed_version9_deployment_id_and_endpoint_are_canonical(self):
+        expected_id = "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1"
+        expected = f"https://script.google.com/macros/s/{expected_id}/exec"
+        self.assertEqual(STAGING_DEPLOYMENT_ID, expected_id)
         self.assertEqual(validate_staging_endpoint(expected), expected)
         self.assertEqual(STAGING_ENDPOINT, expected)
+
+    def test_runner_documents_current_version_and_preserves_version8_rollback(self):
+        runner = Path("tests/run_staging_acceptance.py").read_text(encoding="utf-8")
+        self.assertIn("currently points", runner)
+        self.assertIn("immutable Apps Script version 9", runner)
+        self.assertIn("Version 8 is retained as the rollback", runner)
 
     def test_production_head_and_versioned_deployments_are_rejected(self):
         for deployment_id in (PRODUCTION_HEAD_ID, PRODUCTION_VERSION_ID):
