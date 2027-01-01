@@ -109,6 +109,49 @@ class SheetAuditTests(unittest.TestCase):
         self.assertEqual(entry["row_count_excluding_header"], 2)
         self.assertEqual(entry["first_rows_formulas"][1][0], "=A2")
 
+    def test_telegram_send_is_reconciled_by_stock_and_date(self):
+        report = build_report({
+            "Daily_Batch_Log": [
+                ["RunDate", "StockCode", "WeeklyChange", "Priority", "Status", "TelegramSentAt", "Error"],
+                ["2026-12-31", "NSE:CUPID", "-28.00%", "PRIORITY", "TELEGRAM_SENT", "2026-12-31 00:12:25", ""],
+            ],
+            "Telegram_Log": [
+                ["timestamp_ist", "action", "message_id", "run_id", "run_mode", "message_text"],
+                ["2026-12-31 00:12:25", "SEND", "1344", "52815137770", "daily_mainwatchlist",
+                 "MAINWATCHLIST WEEKLY DECLINE ALERT\\nCode: NSE:CUPID\\nCurrent weekly % change: -28.00%"],
+            ],
+        }, "now", "suffix")
+        item = report["telegram_reconciliation"]["records"][0]
+        self.assertEqual(item["stock_code"], "NSE:CUPID")
+        self.assertEqual(item["reconciliation_status"], "MATCHED_BY_STOCK_AND_DATE")
+        self.assertEqual(item["daily_batch_records"][0]["weekly_change"], "-28.00%")
+
+    def test_telegram_without_daily_match_is_not_claimed_as_failed_delivery(self):
+        report = build_report({
+            "Daily_Batch_Log": [["RunDate", "StockCode", "Status"]],
+            "Telegram_Log": [
+                ["timestamp_ist", "action", "message_id", "run_id", "run_mode", "message_text"],
+                ["2026-12-28 12:57:51", "SEND", "1343", "52247576497", "daily_mainwatchlist",
+                 "Code: BOM:526081"],
+            ],
+        }, "now", "suffix")
+        item = report["telegram_reconciliation"]["records"][0]
+        self.assertEqual(item["reconciliation_status"], "NO_MATCH_IN_AVAILABLE_DAILY_BATCH_LOG")
+        self.assertEqual(report["telegram_reconciliation"]["unmatched_count"], 1)
+
+    def test_error_recovery_check_uses_later_stock_records(self):
+        report = build_report({
+            "Daily_Batch_Log": [
+                ["RunDate", "StockCode", "Status", "Error"],
+                ["2026-12-23", "BOM:526081", "ERROR", "AI analysis failed"],
+                ["2026-12-24", "BOM:526081", "ANALYSED", ""],
+                ["2026-12-23", "NSE:ABC", "ERROR", "timeout"],
+            ]
+        }, "now", "suffix")
+        checks = report["tabs"]["Daily_Batch_Log"]["error_recovery_checks"]
+        self.assertEqual(checks[0]["latest_later_record"]["status"], "ANALYSED")
+        self.assertIsNone(checks[1]["latest_later_record"])
+
 
 class IndependentAlertRuleTests(unittest.TestCase):
     def test_watchlist_daily_thresholds_remain_separate_from_mainwatchlist_weekly_rule(self):
