@@ -13,6 +13,7 @@ import gspread
 import requests
 from rss_cache import fetch_feed, canonicalize_url
 from newsdata_latest import fetch_latest_business_news
+from market_calendar import is_market_trading_day, is_supported_market_calendar_year
 import hashlib
 import time
 from google import genai
@@ -4694,7 +4695,21 @@ def enrich_mainwatchlist_news_with_tavily(stocks, daily_news):
 def run_daily_mainwatchlist_batch():
     """Update every MainWatchlist stock daily; Telegram only on a -20% weekly crossing."""
 
-    run_date = datetime.now(IST).strftime("%Y-%m-%d")
+    now_ist = datetime.now(IST)
+    if not is_market_trading_day(now_ist):
+        if not is_supported_market_calendar_year(now_ist.year):
+            logging.error(
+                "MainWatchlist skipped: no verified NSE/BSE market calendar for %s.",
+                now_ist.year,
+            )
+        else:
+            logging.info(
+                "MainWatchlist skipped on NSE/BSE non-trading day: %s.",
+                now_ist.date().isoformat(),
+            )
+        return
+
+    run_date = now_ist.strftime("%Y-%m-%d")
     logging.info("Starting daily MainWatchlist batch: %s", run_date)
 
     spreadsheet = connect_to_spreadsheet()
@@ -5065,13 +5080,13 @@ def run_daily_mainwatchlist_batch():
 # --------------------------------------------------
 
 def is_market_hours(now=None):
-    """Return True Monday-Friday, 09:00-15:30 IST (no exchange holiday lookup)."""
+    """Return True during the configured regular NSE/BSE equity monitor window."""
     current = now or datetime.now(IST)
     if current.tzinfo is None:
         current = current.replace(tzinfo=IST)
     current = current.astimezone(IST)
 
-    if current.weekday() >= 5:
+    if not is_market_trading_day(current):
         return False
 
     minutes_since_midnight = current.hour * 60 + current.minute
