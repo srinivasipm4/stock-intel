@@ -1,6 +1,7 @@
 """Live staging acceptance runner and shared, testable safety helpers.
 
-This runner only targets the confirmed staging version 8 web-app deployment.
+This runner targets the confirmed staging deployment ID, which currently points
+to immutable Apps Script version 9. Version 8 is retained as the rollback.
 It never calls stock, news, AI, or Telegram providers.
 """
 
