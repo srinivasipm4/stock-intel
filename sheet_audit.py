@@ -132,7 +132,7 @@ def tab_summary(tab_name, headers, records):
     return result
 
 
-def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix):
+def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix, formula_values=None):
     report = {
         "generated_at_utc": generated_at_utc,
         "spreadsheet_id_suffix": spreadsheet_id_suffix,
@@ -148,6 +148,10 @@ def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix):
             continue
         headers, records = rows_to_records(tab_values[tab_name])
         report["tabs"][tab_name] = tab_summary(tab_name, headers, records)
+        if tab_name in ("Watchlist", "MainWatchlist"):
+            report["tabs"][tab_name]["first_rows_values"] = tab_values[tab_name][:8]
+            if formula_values and tab_name in formula_values:
+                report["tabs"][tab_name]["first_rows_formulas"] = formula_values[tab_name]
 
     daily = report["tabs"]["Daily_Batch_Log"]
     telegram = report["tabs"]["Telegram_Log"]
