@@ -19,7 +19,7 @@ EXPECTED_HEADERS = [
 
 class StockIntelligenceSchemaMappingTests(unittest.TestCase):
     def test_documented_headers_match_verified_staging_order(self):
-        headers = re.findall(r"^\\| [A-Z] \\| ([^|]+) \\|", MAPPING, re.M)
+        headers = re.findall(r"^\| [A-Z] \| ([^|]+) \|", MAPPING, re.M)
         headers = [value.strip() for value in headers]
         self.assertEqual(headers, EXPECTED_HEADERS)
         self.assertEqual(len(headers), 26)
