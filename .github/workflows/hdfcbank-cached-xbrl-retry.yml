@@ -7,6 +7,13 @@ on:
       - "hdfcbank_cached_xbrl_retry.py"
       - "tests/test_hdfcbank_cached_xbrl_retry.py"
       - ".github/workflows/hdfcbank-cached-xbrl-retry.yml"
+  workflow_dispatch:
+    inputs:
+      run_live_validation:
+        description: "Fetch the previously verified HDFC Bank NSE XBRL instance (one read-only request)."
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -20,12 +27,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install HTTP dependency
+      - name: Install HTTP dependency for test imports
         run: python -m pip install --disable-pip-version-check requests
       - name: Compile targeted HDFC probe and tests
         run: python -m py_compile financial_facts.py hdfcbank_cached_xbrl_retry.py tests/test_hdfcbank_cached_xbrl_retry.py
       - name: Run targeted HDFC cached-file regression tests
         run: python -m unittest discover -s tests -p "test_hdfcbank_cached_xbrl_retry.py" -v
+
+  live-validation:
+    name: HDFC Bank cached NSE XBRL live qualification
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_validation }}
+    concurrency:
+      group: hdfcbank-cached-xbrl-live
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
       - name: Fetch the previously index-verified HDFC Bank raw XBRL file (one request only)
         run: python hdfcbank_cached_xbrl_retry.py
       - name: Upload targeted HDFC cached-file report

@@ -1,13 +1,7 @@
 name: Government RSS Live Source Smoke Test
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/government-rss-live-smoke.yml"
-      - "stock-intel.py"
-      - "rss_cache.py"
-      - "tests/test_government_rss.py"
+  workflow_dispatch:
 
 permissions:
   contents: read

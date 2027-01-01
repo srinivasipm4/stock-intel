@@ -16,12 +16,20 @@ on:
       - "tests/test_hdfcbank_xbrl_live_probe.py"
       - "tests/test_xbrl_source_probe.py"
       - ".github/workflows/xbrl-facts-validation.yml"
+  workflow_dispatch:
+    inputs:
+      run_live_validation:
+        description: "Fetch the four current NSE XBRL sources once each (read-only, no retries)."
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   xbrl-facts-tests:
+    name: XBRL parser and regression tests (offline)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -29,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install live-smoke HTTP dependency
+      - name: Install HTTP dependency for probe test imports
         run: python -m pip install --disable-pip-version-check requests
       - name: Compile XBRL parser, source probes and tests
         run: python -m py_compile financial_facts.py xbrl_source_probe.py reliance_xbrl_live_probe.py infosys_xbrl_live_probe.py adanip_xbrl_provider_reconciliation.py hdfcbank_xbrl_live_probe.py tests/test_financial_facts.py tests/test_xbrl_source_probe.py tests/test_infosys_xbrl_live_probe.py tests/test_adanip_xbrl_provider_reconciliation.py tests/test_hdfcbank_xbrl_live_probe.py
@@ -43,6 +51,21 @@ jobs:
         run: python -m unittest discover -s tests -p "test_adanip_xbrl_provider_reconciliation.py" -v
       - name: Run HDFC Bank XBRL probe regression tests
         run: python -m unittest discover -s tests -p "test_hdfcbank_xbrl_live_probe.py" -v
+  live-validation:
+    name: NSE XBRL live qualification
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_validation }}
+    concurrency:
+      group: nse-xbrl-live-qualification
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install live-smoke HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
       - name: Probe the official Reliance raw XBRL instance and reconcile statements (read-only)
         run: python reliance_xbrl_live_probe.py
       - name: Upload Reliance XBRL validation report
