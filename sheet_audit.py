@@ -186,7 +186,7 @@ def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix, formula_va
         for sent in telegram_records:
             if str(value(sent, "action")).strip().upper() != "SEND":
                 continue
-            code = (re.search(r"(?im)^Code:\\s*(.+)$", str(value(sent, "message_text", "message"))) or [None, ""])[1].strip()
+            code = (re.search(r"(?im)^Code:\s*(.+)$", str(value(sent, "message_text", "message"))) or [None, ""])[1].strip()
             sent_date = str(value(sent, "timestamp_ist", "timestamp"))[:10]
             candidates = [
                 row for row in daily_records
