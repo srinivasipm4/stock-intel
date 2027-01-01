@@ -109,8 +109,19 @@ function makeNewsHistorySheet(initialRows = [], maxColumns = 14) {
         }
       };
     },
-    appendRow(row) { rows.push(row.slice()); }
+    appendRow(row) { rows.push(row.slice()); },
+    deleteRow(rowNumber) { rows.splice(rowNumber - 1, 1); }
   };
+}
+
+function makeStagingTestRow(articleUrl, headline = 'Staging persistent write acceptance test', source = 'Staging Test') {
+  const row = Array(14).fill('');
+  row[2] = headline;
+  row[3] = source;
+  row[4] = articleUrl;
+  row[5] = 'NSE:STAGINGTEST1';
+  row[6] = 'Staging Test Stock One';
+  return row;
 }
 
 function testStagingConfigDoesNotPointAtProduction() {
@@ -118,6 +129,88 @@ function testStagingConfigDoesNotPointAtProduction() {
   const configuredId = vm.runInContext('CONFIG.SPREADSHEET_ID', context);
   assert.strictEqual(configuredId, '10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY');
   assert(!source.includes('1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8'));
+}
+
+function testStagingInspectIsScopedToTheExactRunArticleUrl() {
+  const runId = '0123456789abcdef0123456789abcdef';
+  const otherRunId = 'fedcba9876543210fedcba9876543210';
+  const targetUrl = 'https://example.test/stock-intel-staging-write-test/' + runId + '/article-1';
+  const sheet = makeNewsHistorySheet([
+    Array(14).fill(''),
+    makeStagingTestRow(targetUrl),
+    makeStagingTestRow('https://example.test/stock-intel-staging-write-test/' + runId + '/article-2'),
+    makeStagingTestRow('https://example.test/stock-intel-staging-write-test/' + otherRunId + '/article-1')
+  ], 14);
+  const { context } = loadProject({ spreadsheet: { getSheetByName: name => name === 'News_History' ? sheet : null } });
+
+  const result = context.inspectStagingTestArticle({ testRunId: runId });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.records.length, 1);
+  assert.strictEqual(result.records[0].articleUrl, targetUrl);
+  assert.strictEqual(result.records[0].isTestRecord, true);
+}
+
+function testCleanupDeletesOnlyExactUuidTestRecordsAndPreservesOtherRows() {
+  const runId = '0123456789abcdef0123456789abcdef';
+  const otherRunId = 'fedcba9876543210fedcba9876543210';
+  const targetUrl = 'https://example.test/stock-intel-staging-write-test/' + runId + '/article-1';
+  const sheet = makeNewsHistorySheet([
+    Array(14).fill(''),
+    makeStagingTestRow(targetUrl),
+    makeStagingTestRow('https://example.test/stock-intel-staging-write-test/' + runId + '/article-2'),
+    makeStagingTestRow('https://example.test/stock-intel-staging-write-test/' + otherRunId + '/article-1')
+  ], 14);
+  const { context } = loadProject({ spreadsheet: { getSheetByName: name => name === 'News_History' ? sheet : null } });
+
+  const result = context.cleanupStagingTestArticles({ testRunId: runId });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.deleted, 1);
+  assert.deepStrictEqual(sheet.rows.slice(1).map(row => row[4]), [
+    'https://example.test/stock-intel-staging-write-test/' + runId + '/article-2',
+    'https://example.test/stock-intel-staging-write-test/' + otherRunId + '/article-1'
+  ]);
+}
+
+function testCleanupDeletesDuplicateRowsForOnlyTheExactTestUrl() {
+  const runId = '0123456789abcdef0123456789abcdef';
+  const targetUrl = 'https://example.test/stock-intel-staging-write-test/' + runId + '/article-1';
+  const sheet = makeNewsHistorySheet([
+    Array(14).fill(''),
+    makeStagingTestRow(targetUrl),
+    makeStagingTestRow(targetUrl),
+    makeStagingTestRow(targetUrl, 'Unrelated headline', 'Other Source')
+  ], 14);
+  const { context } = loadProject({ spreadsheet: { getSheetByName: name => name === 'News_History' ? sheet : null } });
+
+  const result = context.cleanupStagingTestArticles({ testRunId: runId });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.deleted, 2);
+  assert.strictEqual(sheet.rows.length, 2);
+  assert.strictEqual(sheet.rows[1][2], 'Unrelated headline');
+}
+
+function testCleanupPreservesPreexistingRowWithMatchingUrlButDifferentMarkers() {
+  const runId = '0123456789abcdef0123456789abcdef';
+  const targetUrl = 'https://example.test/stock-intel-staging-write-test/' + runId + '/article-1';
+  const sheet = makeNewsHistorySheet([
+    Array(14).fill(''),
+    makeStagingTestRow(targetUrl, 'Pre-existing row', 'Existing Source')
+  ], 14);
+  const { context } = loadProject({ spreadsheet: { getSheetByName: name => name === 'News_History' ? sheet : null } });
+
+  const result = context.cleanupStagingTestArticles({ testRunId: runId });
+  assert.strictEqual(result.success, true);
+  assert.strictEqual(result.deleted, 0);
+  assert.strictEqual(sheet.rows.length, 2);
+  assert.strictEqual(sheet.rows[1][2], 'Pre-existing row');
+}
+
+function testInvalidStagingTestRunUuidCannotInspectOrDelete() {
+  const { context } = loadProject();
+  for (const testRunId of ['short', '0123456789ABCDEF0123456789ABCDEF', '01234567-89ab-cdef-0123-456789abcdef']) {
+    assert.throws(() => context.inspectStagingTestArticle({ testRunId }), /Invalid staging test run ID/);
+    assert.throws(() => context.cleanupStagingTestArticles({ testRunId }), /Invalid staging test run ID/);
+  }
 }
 
 function testNewRoutesRemainBehindExistingSharedSecretCheck() {
@@ -473,6 +566,11 @@ function testLatestDailyBatchIgnoresInvalidUpdatedAtDates() {
 
 function run() {
   testStagingConfigDoesNotPointAtProduction();
+  testStagingInspectIsScopedToTheExactRunArticleUrl();
+  testCleanupDeletesOnlyExactUuidTestRecordsAndPreservesOtherRows();
+  testCleanupDeletesDuplicateRowsForOnlyTheExactTestUrl();
+  testCleanupPreservesPreexistingRowWithMatchingUrlButDifferentMarkers();
+  testInvalidStagingTestRunUuidCannotInspectOrDelete();
   testNewRoutesRemainBehindExistingSharedSecretCheck();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
@@ -484,7 +582,7 @@ function run() {
   testBulkArchiveDryRunCalculatesWithoutWriting();
   testFormulaLikeTextIsStoredAsLiteralTextAcrossRoutes();
   testLatestDailyBatchIgnoresInvalidUpdatedAtDates();
-  process.stdout.write('Apps Script integrated staging harness: 12 scenarios passed\n');
+  process.stdout.write('Apps Script integrated staging harness: 17 scenarios passed\n');
 }
 
 run();
