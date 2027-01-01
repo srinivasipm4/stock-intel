@@ -1,0 +1,7 @@
+.clasprc.json
+**/.clasprc.json
+.clasp.json
+**/.clasp.json
+__pycache__/
+**/__pycache__/
+.stock_intel_provider_quota.sqlite3
