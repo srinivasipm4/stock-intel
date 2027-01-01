@@ -1,5 +1,6 @@
 """Pure helpers for a comprehensive, strictly read-only Google Sheets audit."""
 from collections import Counter
+import re
 
 REQUIRED_TABS = (
     "Watchlist", "MainWatchlist", "Volume_History", "Stock_Intelligence",
@@ -93,6 +94,27 @@ def tab_summary(tab_name, headers, records):
         result["error_records"] = error_status_records
         result["nonterminal_error_text_count"] = len(diagnostic_records)
         result["nonterminal_error_text_records"] = diagnostic_records
+        recoveries = []
+        for error in error_status_records:
+            later = [
+                row for row in records
+                if str(value(row, "stockCode", "code")).strip() == str(error["stock_code"]).strip()
+                and str(value(row, "runDate", "date"))[:10] > str(error["run_date"])[:10]
+            ]
+            later.sort(key=lambda row: str(value(row, "runDate", "date")))
+            recoveries.append({
+                "error_sheet_row": error["sheet_row"],
+                "stock_code": error["stock_code"],
+                "error_date": error["run_date"],
+                "later_record_count": len(later),
+                "latest_later_record": ({
+                    "sheet_row": later[-1]["_sheet_row"],
+                    "run_date": value(later[-1], "runDate", "date"),
+                    "status": value(later[-1], "status"),
+                    "error": value(later[-1], "error", "errorMessage", "failureReason"),
+                } if later else None),
+            })
+        result["error_recovery_checks"] = recoveries
         result["latest_run_date"] = max(
             (str(value(row, "runDate", "date"))[:10] for row in records),
             default="",
@@ -112,6 +134,7 @@ def tab_summary(tab_name, headers, records):
                 "message_id": value(row, "message_id"),
                 "run_id": value(row, "run_id"),
                 "run_mode": value(row, "run_mode"),
+                "stock_code": (re.search(r"(?im)^Code:\\s*(.+)$", str(value(row, "message_text", "message"))) or [None, ""])[1].strip(),
                 "message_text": str(value(row, "message_text", "message"))[:1200],
             }
             for row in records
