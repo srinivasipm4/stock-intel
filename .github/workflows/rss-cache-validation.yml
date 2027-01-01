@@ -9,12 +9,18 @@ on:
       - "tests/test_exchange_news_parser.py"
       - "tests/test_mint_rss_endpoints.py"
       - ".github/workflows/rss-cache-validation.yml"
+  workflow_dispatch:
+    inputs:
+      run_live_validation:
+        description: "Make two conditional RBI RSS requests to validate the live cache path."
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
-  # Repeated PR updates exercise restore-key reuse across distinct GitHub runs.
   rss-cache-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -41,6 +47,30 @@ jobs:
         run: python -m unittest discover -s tests -p "test_exchange_news_parser.py" -v
       - name: Run Mint RSS endpoint regression tests
         run: python -m unittest discover -s tests -p "test_mint_rss_endpoints.py" -v
+
+  live-validation:
+    name: Live RBI conditional-request cache qualification
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_validation }}
+    concurrency:
+      group: rss-cache-live-validation
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Restore shared RSS cache (same key strategy as monitor)
+        id: rss-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/stock-intel/rss.sqlite3
+          key: stock-intel-rss-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            stock-intel-rss-${{ github.ref_name }}-
+      - name: Install live-smoke HTTP dependency
+        run: python -m pip install --disable-pip-version-check requests
       - name: Live conditional-request smoke test (RBI RSS, two requests, no retries)
         run: |
           python - <<'PY'
