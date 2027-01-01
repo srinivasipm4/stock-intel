@@ -9,6 +9,7 @@ import os
 import tempfile
 
 from rss_cache import fetch_feed, canonicalize_url
+from market_calendar import is_market_trading_day
 
 _TEST_RSS_CACHE = tempfile.TemporaryDirectory(prefix="stock-intel-rss-test-")
 os.environ["RSS_CACHE_DB"] = str(Path(_TEST_RSS_CACHE.name) / "rss.sqlite3")
@@ -86,6 +87,7 @@ NAMESPACE = {
     "time": __import__("time"),
     "ET": ET, "parsedate_to_datetime": __import__("email.utils", fromlist=["parsedate_to_datetime"]).parsedate_to_datetime,
     "fetch_feed": fetch_feed, "canonicalize_url": canonicalize_url,
+    "is_market_trading_day": is_market_trading_day,
 }
 exec(compile(ast.Module(body=HELPERS, type_ignores=[]), "stock-intel.py", "exec"), NAMESPACE)
 extract = NAMESPACE["_extract_exchange_feed_items"]
@@ -790,6 +792,19 @@ class AlertSafetyRegressionTests(unittest.TestCase):
             [(-2.0, "-2%"), (-5.0, "-5%"), (-10.0, "-10%")]
         )
 
+    def test_regular_monitor_skips_nse_bse_holidays(self):
+        check = NAMESPACE["is_market_hours"]
+        self.assertFalse(check(datetime.fromisoformat("2027-01-26T10:00:00+05:30")))
+        self.assertFalse(check(datetime.fromisoformat("2027-03-10T14:00:00+05:30")))
+        self.assertTrue(check(datetime.fromisoformat("2027-01-01T10:00:00+05:30")))
+
+    def test_regular_monitor_fails_closed_for_calendar_year_not_verified(self):
+        self.assertFalse(
+            NAMESPACE["is_market_hours"](
+                datetime.fromisoformat("2028-01-03T10:00:00+05:30")
+            )
+        )
+
     
 class VolumeCalculationTests(unittest.TestCase):
     def test_latest_volume_and_previous_20_session_average(self):
@@ -890,4 +905,5 @@ class AdditionalNewsSafetyTests(unittest.TestCase):
         check = is_within_news_window
         self.assertTrue(check(boundary, now=now, hours=48))
         self.assertFalse(check(missing, now=now, hours=48))
+
 
