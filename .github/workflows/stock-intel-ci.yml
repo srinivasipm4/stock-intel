@@ -27,12 +27,14 @@ jobs:
           node --check tests/apps_script_staging_integration_harness.js
           node --check tests/apps_script_volume_recovery_harness.js
           node --check tests/apps_script_production_patch_parity_harness.js
+          node --check tests/apps_script_runtime_regression.js
       - name: Run Apps Script quota, archive, volume and parity harnesses
         run: |
           node tests/news_batch_quota_harness.js
           node tests/apps_script_staging_integration_harness.js
           node tests/apps_script_volume_recovery_harness.js
           node tests/apps_script_production_patch_parity_harness.js
+          node tests/apps_script_runtime_regression.js
       - name: Run HDFC bank-specific XBRL reconciliation tests
         run: python -m unittest discover -s tests -p "test_hdfcbank_banking_reconciliation.py" -v
       - name: Run full repository unit tests
