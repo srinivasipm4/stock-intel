@@ -42,6 +42,15 @@ def value(record, *aliases):
     return record.get(key, "") if key else ""
 
 
+def extract_stock_code_from_message(message):
+    """Extract Code from Telegram text with real or escaped newlines."""
+    text = str(message or "").replace(chr(92) + "n", "\n")
+    for line in text.splitlines():
+        match = re.match(r"^\s*Code:\s*(.+?)\s*$", line, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+    return ""
+
 def tab_summary(tab_name, headers, records):
     result = {"row_count_excluding_header": len(records), "headers": headers}
     if records:
