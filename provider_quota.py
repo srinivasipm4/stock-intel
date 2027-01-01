@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -57,8 +58,18 @@ class ProviderQuotaLedger:
         conn.row_factory = sqlite3.Row
         return conn
 
+    @contextmanager
+    def _connection(self):
+        """Commit or roll back a transaction and always release the DB handle."""
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _initialize(self) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS provider_usage (
                     provider TEXT NOT NULL,
@@ -110,7 +121,7 @@ class ProviderQuotaLedger:
     def usage(self, provider: str, *, now: datetime | None = None) -> dict[str, int | str]:
         provider = self._provider(provider)
         window = self._window(provider, now)
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT units FROM provider_usage WHERE provider=? AND window_key=?",
                 (provider, window),
@@ -122,7 +133,7 @@ class ProviderQuotaLedger:
     def is_open(self, provider: str, *, now: datetime | None = None) -> bool:
         provider = self._provider(provider)
         window = self._window(provider, now)
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT 1 FROM provider_breakers WHERE provider=? AND window_key=?",
                 (provider, window),
@@ -139,7 +150,7 @@ class ProviderQuotaLedger:
             raise ValueError("units must be a positive integer")
         window = self._window(provider, now)
         timestamp = self._now(now).isoformat()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             breaker = conn.execute(
                 "SELECT reason FROM provider_breakers WHERE provider=? AND window_key=?",
@@ -172,7 +183,7 @@ class ProviderQuotaLedger:
         if reserved_units < 0 or actual_units < 0:
             raise ValueError("charges cannot be negative")
         delta = int(actual_units) - int(reserved_units)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT units FROM provider_usage WHERE provider=? AND window_key=?",
@@ -204,7 +215,7 @@ class ProviderQuotaLedger:
             return False
         window = self._window(provider, now)
         reason = f"HTTP_{int(status_code)}_NO_RETRY"
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO provider_breakers
                    (provider,window_key,reason,opened_at) VALUES(?,?,?,?)""",
@@ -223,7 +234,7 @@ class ProviderQuotaLedger:
 
     def cache_get(self, cache_key: str, *, now: datetime | None = None) -> Any | None:
         local = self._now(now)
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT expires_at,payload_json FROM provider_cache WHERE cache_key=?",
                 (cache_key,),
@@ -232,7 +243,7 @@ class ProviderQuotaLedger:
             return None
         expires = datetime.fromisoformat(row["expires_at"])
         if expires <= local:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.execute("DELETE FROM provider_cache WHERE cache_key=?", (cache_key,))
             return None
         return json.loads(row["payload_json"])
@@ -246,7 +257,7 @@ class ProviderQuotaLedger:
             raise ValueError("ttl_seconds must be positive")
         local = self._now(now)
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """INSERT OR REPLACE INTO provider_cache
                    (cache_key,provider,expires_at,payload_json,created_at)
@@ -260,3 +271,4 @@ class ProviderQuotaLedger:
                 (datetime.fromtimestamp(local.timestamp() + ttl_seconds, IST).isoformat(),
                  cache_key),
             )
+
