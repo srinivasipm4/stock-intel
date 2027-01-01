@@ -1692,16 +1692,16 @@ function saveNewsArticlesBatch(data) {
  */
 
 
-function stagingTestArticlePrefix(testRunId) {
-  const id = String(testRunId || "").trim();
-  if (!/^[a-zA-Z0-9_-]{12,64}$/.test(id)) {
+function stagingTestArticleUrl(testRunId) {
+  const id = String(testRunId || "");
+  if (!/^[a-f0-9]{32}$/.test(id)) {
     throw new Error("Invalid staging test run ID.");
   }
-  return "https://example.test/stock-intel-staging-write-test/" + id + "/";
+  return "https://example.test/stock-intel-staging-write-test/" + id + "/article-1";
 }
 
 function inspectStagingTestArticle(data) {
-  const prefix = stagingTestArticlePrefix(data.testRunId);
+  const articleUrl = stagingTestArticleUrl(data.testRunId);
   const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   const sheet = ss.getSheetByName("News_History");
   if (!sheet) throw new Error("News_History sheet not found.");
@@ -1710,17 +1710,18 @@ function inspectStagingTestArticle(data) {
   const values = sheet.getRange(2,1,lastRow-1,14).getValues();
   const records = [];
   values.forEach((row,index) => {
+    const headline = String(row[2] || "").trim();
+    const source = String(row[3] || "").trim();
     const url = String(row[4] || "").trim();
-    if (url.indexOf(prefix) === 0) {
+    if (url === articleUrl) {
       records.push({
         row: index + 2,
-        headline: String(row[2] || ""),
-        source: String(row[3] || ""),
+        headline: headline,
+        source: source,
         articleUrl: url,
         matchedStockCodes: String(row[5] || ""),
         matchedStockNames: String(row[6] || ""),
-        relevanceScore: Number(row[7]),
-        alertStatus: String(row[8] || "")
+        isTestRecord: headline === "Staging persistent write acceptance test" && source === "Staging Test"
       });
     }
   });
@@ -1728,7 +1729,7 @@ function inspectStagingTestArticle(data) {
 }
 
 function cleanupStagingTestArticles(data) {
-  const prefix = stagingTestArticlePrefix(data.testRunId);
+  const articleUrl = stagingTestArticleUrl(data.testRunId);
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -1737,10 +1738,17 @@ function cleanupStagingTestArticles(data) {
     if (!sheet) throw new Error("News_History sheet not found.");
     const lastRow = sheet.getLastRow();
     if (lastRow < 2) return jsonResponse({success:true,deleted:0});
-    const urls = sheet.getRange(2,5,lastRow-1,1).getValues();
+    const records = sheet.getRange(2,3,lastRow-1,3).getValues();
     const rows = [];
-    urls.forEach((row,index) => {
-      if (String(row[0] || "").trim().indexOf(prefix) === 0) rows.push(index+2);
+    records.forEach((row,index) => {
+      const headline = String(row[0] || "").trim();
+      const source = String(row[1] || "").trim();
+      const url = String(row[2] || "").trim();
+      if (
+        url === articleUrl &&
+        headline === "Staging persistent write acceptance test" &&
+        source === "Staging Test"
+      ) rows.push(index+2);
     });
     rows.sort((a,b)=>b-a).forEach(row => sheet.deleteRow(row));
     return jsonResponse({success:true,deleted:rows.length});
