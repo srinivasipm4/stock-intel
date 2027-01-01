@@ -143,7 +143,7 @@ def tab_summary(tab_name, headers, records):
                 "message_id": value(row, "message_id"),
                 "run_id": value(row, "run_id"),
                 "run_mode": value(row, "run_mode"),
-                "stock_code": (re.search(r"(?im)^Code:\s*(.+)$", str(value(row, "message_text", "message"))) or [None, ""])[1].strip(),
+                "stock_code": extract_stock_code_from_message(value(row, "message_text", "message")),
                 "message_text": str(value(row, "message_text", "message"))[:1200],
             }
             for row in records
@@ -195,7 +195,7 @@ def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix, formula_va
         for sent in telegram_records:
             if str(value(sent, "action")).strip().upper() != "SEND":
                 continue
-            code = (re.search(r"(?im)^Code:\s*(.+)$", str(value(sent, "message_text", "message"))) or [None, ""])[1].strip()
+            code = extract_stock_code_from_message(value(sent, "message_text", "message"))
             sent_date = str(value(sent, "timestamp_ist", "timestamp"))[:10]
             candidates = [
                 row for row in daily_records
