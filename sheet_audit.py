@@ -179,6 +179,50 @@ def build_report(tab_values, generated_at_utc, spreadsheet_id_suffix, formula_va
     daily = report["tabs"]["Daily_Batch_Log"]
     telegram = report["tabs"]["Telegram_Log"]
     alert_log = report["tabs"]["Alert_Log"]
+    if "Daily_Batch_Log" in tab_values and "Telegram_Log" in tab_values:
+        _, daily_records = rows_to_records(tab_values["Daily_Batch_Log"])
+        _, telegram_records = rows_to_records(tab_values["Telegram_Log"])
+        reconciliation = []
+        for sent in telegram_records:
+            if str(value(sent, "action")).strip().upper() != "SEND":
+                continue
+            code = str(value(sent, "stock_code")).strip()
+            sent_date = str(value(sent, "timestamp_ist", "timestamp"))[:10]
+            candidates = [
+                row for row in daily_records
+                if str(value(row, "stockCode", "code")).strip().upper() == code.upper()
+                and str(value(row, "runDate", "date"))[:10] == sent_date
+            ]
+            reconciliation.append({
+                "telegram_sheet_row": sent["_sheet_row"],
+                "timestamp_ist": value(sent, "timestamp_ist", "timestamp"),
+                "run_id": value(sent, "run_id"),
+                "stock_code": code,
+                "same_date_daily_batch_matches": len(candidates),
+                "daily_batch_records": [
+                    {
+                        "sheet_row": row["_sheet_row"],
+                        "status": value(row, "status"),
+                        "weekly_change": value(row, "weeklyChange", "weeklyChangePct", "weeklyPctChange"),
+                        "priority": value(row, "priority"),
+                        "telegram_sent_at": value(row, "telegramSentAt"),
+                        "error": value(row, "error"),
+                    }
+                    for row in candidates
+                ],
+                "reconciliation_status": (
+                    "MATCHED_BY_STOCK_AND_DATE" if candidates
+                    else "NO_MATCH_IN_AVAILABLE_DAILY_BATCH_LOG"
+                ),
+            })
+        report["telegram_reconciliation"] = {
+            "method": "stock code + calendar date; run_id is not present in Daily_Batch_Log",
+            "records": reconciliation,
+            "matched_count": sum(x["same_date_daily_batch_matches"] > 0 for x in reconciliation),
+            "unmatched_count": sum(x["same_date_daily_batch_matches"] == 0 for x in reconciliation),
+            "limitation": "A same-date match is not proof of causation; absence of a match may reflect incomplete historical logging.",
+        }
+
     report["cross_checks"] = {
         "daily_batch_error_records": daily.get("error_record_count"),
         "telegram_confirmed_sends": telegram.get("send_count"),
