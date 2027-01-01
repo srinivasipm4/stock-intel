@@ -60,27 +60,39 @@ def tab_summary(tab_name, headers, records):
         if code_key:
             codes = [str(row.get(code_key, "")).strip().upper() for row in records]
             result["blank_code_rows"] = sum(not code for code in codes)
+            result["blank_code_row_details"] = [
+                {"sheet_row": row["_sheet_row"], "values": {
+                    key: row.get(key, "") for key in headers
+                }}
+                for row, code in zip(records, codes) if not code
+            ]
             nonblank = [code for code in codes if code]
             result["duplicate_code_count"] = len(nonblank) - len(set(nonblank))
             result["unique_stock_codes"] = len(set(nonblank))
 
     if tab_name == "Daily_Batch_Log":
-        errors = []
+        error_status_records = []
+        diagnostic_records = []
         for row in records:
             status = str(value(row, "status")).strip().upper()
             error_text = str(value(row, "error", "errorMessage", "failureReason")).strip()
-            if status == "ERROR" or error_text:
-                errors.append({
-                    "sheet_row": row["_sheet_row"],
-                    "run_date": value(row, "runDate", "date"),
-                    "stock_code": value(row, "stockCode", "code"),
-                    "stock_name": value(row, "stockName", "name"),
-                    "status": status,
-                    "priority": value(row, "priority"),
-                    "error": error_text,
-                })
-        result["error_record_count"] = len(errors)
-        result["error_records"] = errors
+            detail = {
+                "sheet_row": row["_sheet_row"],
+                "run_date": value(row, "runDate", "date"),
+                "stock_code": value(row, "stockCode", "code"),
+                "stock_name": value(row, "stockName", "name"),
+                "status": status,
+                "priority": value(row, "priority"),
+                "error": error_text,
+            }
+            if status == "ERROR":
+                error_status_records.append(detail)
+            elif error_text:
+                diagnostic_records.append(detail)
+        result["error_record_count"] = len(error_status_records)
+        result["error_records"] = error_status_records
+        result["nonterminal_error_text_count"] = len(diagnostic_records)
+        result["nonterminal_error_text_records"] = diagnostic_records
         result["latest_run_date"] = max(
             (str(value(row, "runDate", "date"))[:10] for row in records),
             default="",
@@ -112,7 +124,7 @@ def tab_summary(tab_name, headers, records):
                 "sheet_row": row["_sheet_row"],
                 "date": value(row, "date", "timestamp"),
                 "stock": value(row, "stock", "stockCode", "symbol"),
-                "level": value(row, "alertLevel", "level", "threshold"),
+                "level": value(row, "alertLevel", "level", "threshold", "Alert_Log"),
                 "price_change": value(row, "priceChange", "change"),
             }
             for row in records
