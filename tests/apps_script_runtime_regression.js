@@ -78,10 +78,14 @@ const temp={
 const mockSpreadsheet={getSheetByName:name=>name==="MainWatchlist"?watchlist:name==="Volume_History"?history:name==="_VolumeFetch"?temp:null,insertSheet:()=>temp};
 context.SpreadsheetApp.openById=()=>mockSpreadsheet;
 context.collectVolumeHistory();
-assert.deepEqual(JSON.parse(properties.get("VOLUME_FAILED_TICKERS")),["NSE:TESTVOL"],"failed ticker should be retained");
+assert.deepEqual(
+  JSON.parse(properties.get("VOLUME_RETRY_TICKERS")),
+  [{ticker:"NSE:TESTVOL",attempts:1}],
+  "failed ticker should be retained in the bounded retry queue"
+);
 mode="success";
 context.collectVolumeHistory();
-assert.equal(properties.has("VOLUME_FAILED_TICKERS"),false,"recovered ticker should be removed from failures");
+assert.equal(properties.has("VOLUME_RETRY_TICKERS"),false,"recovered ticker should be removed from the retry queue");
 assert.equal(historyRows.length,1,"successful retry should append volume history");
 assert.equal(historyRows[0][0],"2027-01-01");
 assert.equal(historyRows[0][1],"NSE:TESTVOL");
