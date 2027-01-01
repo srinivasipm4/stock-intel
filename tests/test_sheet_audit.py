@@ -37,6 +37,8 @@ class SheetAuditTests(unittest.TestCase):
         self.assertEqual(entry["error_records"][0]["sheet_row"], 2)
         self.assertEqual(entry["error_records"][0]["stock_code"], "BOM:526081")
         self.assertIn("tuple", entry["error_records"][0]["error"])
+        self.assertEqual(entry["error_record_count"], 2)
+        self.assertEqual(entry["nonterminal_error_text_count"], 0)
 
     def test_telegram_sends_and_edits_are_separated_by_run_mode(self):
         report = build_report({
@@ -58,7 +60,7 @@ class SheetAuditTests(unittest.TestCase):
     def test_alert_log_rows_are_reported_without_assuming_fixed_schema(self):
         report = build_report({
             "Alert_Log": [
-                ["Date", "Stock", "Alert Level", "Price Change"],
+                ["Date", "Stock", "Alert_Log", "Price Change"],
                 ["2026-12-31", "NSE:ABC", "-2%", "-2.1%"],
             ]
         }, "now", "suffix")
@@ -75,6 +77,37 @@ class SheetAuditTests(unittest.TestCase):
         self.assertEqual(records[0]["CODE"], "NSE:ABC")
         self.assertEqual(records[0]["Status"], "ERROR")
         self.assertEqual(records[0]["column_3"], "")
+
+    def test_nonterminal_error_text_is_not_counted_as_status_error(self):
+        report = build_report({
+            "Daily_Batch_Log": [
+                ["runDate", "stockCode", "status", "error"],
+                ["2026-12-15", "NSE:ABC", "ANALYSED", "ConnectionResetError"],
+                ["2026-12-23", "NSE:XYZ", "ERROR", "AI analysis failed"],
+            ]
+        }, "now", "suffix")
+        entry = report["tabs"]["Daily_Batch_Log"]
+        self.assertEqual(entry["error_record_count"], 1)
+        self.assertEqual(entry["nonterminal_error_text_count"], 1)
+        self.assertEqual(entry["error_records"][0]["stock_code"], "NSE:XYZ")
+
+    def test_blank_mainwatchlist_row_has_exact_sheet_row_and_values(self):
+        report = build_report({
+            "MainWatchlist": [["CODE", "Name"], ["NSE:ABC", "ABC"], ["", "Blank code"]]
+        }, "now", "suffix")
+        detail = report["tabs"]["MainWatchlist"]["blank_code_row_details"][0]
+        self.assertEqual(detail["sheet_row"], 3)
+        self.assertEqual(detail["values"]["Name"], "Blank code")
+
+    def test_watchlist_formula_diagnostics_are_preserved(self):
+        report = build_report(
+            {"Watchlist": [["CODE"], ["NSE:ABC"], ["NSE:XYZ"]]},
+            "now", "suffix",
+            formula_values={"Watchlist": [["CODE"], ["=A2"], ["=A3"]]},
+        )
+        entry = report["tabs"]["Watchlist"]
+        self.assertEqual(entry["row_count_excluding_header"], 2)
+        self.assertEqual(entry["first_rows_formulas"][1][0], "=A2")
 
 
 class IndependentAlertRuleTests(unittest.TestCase):
