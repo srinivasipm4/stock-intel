@@ -27,9 +27,15 @@ def connect():
 def run():
     spreadsheet = connect()
     tab_values = {}
+    formula_values = {}
     for tab_name in REQUIRED_TABS:
         try:
-            tab_values[tab_name] = spreadsheet.worksheet(tab_name).get_all_values()
+            worksheet = spreadsheet.worksheet(tab_name)
+            tab_values[tab_name] = worksheet.get_all_values()
+            if tab_name in ("Watchlist", "MainWatchlist"):
+                formula_values[tab_name] = worksheet.get_all_values(
+                    value_render_option="FORMULA"
+                )[:8]
         except gspread.exceptions.WorksheetNotFound:
             continue
 
@@ -37,6 +43,7 @@ def run():
         tab_values,
         datetime.now(timezone.utc).isoformat(timespec="seconds"),
         SHEET_ID[-6:],
+        formula_values=formula_values,
     )
     Path("mainwatchlist-sheet-audit.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False),
