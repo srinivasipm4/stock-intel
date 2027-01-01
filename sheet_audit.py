@@ -134,7 +134,7 @@ def tab_summary(tab_name, headers, records):
                 "message_id": value(row, "message_id"),
                 "run_id": value(row, "run_id"),
                 "run_mode": value(row, "run_mode"),
-                "stock_code": (re.search(r"(?im)^Code:\\s*(.+)$", str(value(row, "message_text", "message"))) or [None, ""])[1].strip(),
+                "stock_code": (re.search(r"(?im)^Code:\s*(.+)$", str(value(row, "message_text", "message"))) or [None, ""])[1].strip(),
                 "message_text": str(value(row, "message_text", "message"))[:1200],
             }
             for row in records
