@@ -825,6 +825,76 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
 
 
 
+
+function testTelegramOutboxUnknownRequiresExplicitManualReconciliation() {
+  const { context, sheet } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'mainwatchlist|2027-01-02|NSE:MANUAL',
+    source: 'MAINWATCHLIST',
+    stockCode: 'NSE:MANUAL',
+    eventDate: '2027-01-02',
+    eventValue: -24.5,
+    message: 'Ambiguous MainWatchlist alert',
+    levels: []
+  };
+  const claim = post(context, payload);
+  const started = post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken
+  });
+  assert.strictEqual(started.success, true);
+  sheet.rows[1][10] = new Date(Date.now() - 1000).toISOString();
+  assert.strictEqual(post(context, payload).status, 'UNKNOWN');
+
+  const denied = post(context, {
+    type: 'telegram_outbox_reconcile',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    confirm: 'MARK_SENT'
+  });
+  assert.strictEqual(denied.success, false);
+
+  const markedSent = post(context, {
+    type: 'telegram_outbox_reconcile',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    confirm: 'MARK_SENT',
+    messageId: 'manual-123'
+  });
+  assert.strictEqual(markedSent.success, true);
+  assert.strictEqual(markedSent.status, 'SENT');
+  assert.strictEqual(markedSent.messageId, 'manual-123');
+  assert.strictEqual(post(context, payload).status, 'SENT');
+
+  const notSentPayload = {
+    ...payload,
+    alertKey: 'mainwatchlist|2027-01-02|NSE:MANUAL2',
+    stockCode: 'NSE:MANUAL2'
+  };
+  const secondClaim = post(context, notSentPayload);
+  post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: notSentPayload.alertKey,
+    claimToken: secondClaim.claimToken
+  });
+  sheet.rows[2][10] = new Date(Date.now() - 1000).toISOString();
+  assert.strictEqual(post(context, notSentPayload).status, 'UNKNOWN');
+  const markedNotSent = post(context, {
+    type: 'telegram_outbox_reconcile',
+    secret: 'staging-secret',
+    alertKey: notSentPayload.alertKey,
+    confirm: 'MARK_NOT_SENT'
+  });
+  assert.strictEqual(markedNotSent.success, true);
+  assert.strictEqual(markedNotSent.status, 'PENDING');
+  assert.strictEqual(post(context, notSentPayload).status, 'CLAIMED');
+}
+
 function testTelegramOutboxListsMainWatchlistCrossingMetadataForRetries() {
   const { context } = initializedOutboxContext();
   const payload = {
@@ -911,6 +981,7 @@ function run() {
   testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit();
   testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert();
   testTelegramOutboxListsMainWatchlistCrossingMetadataForRetries();
+  testTelegramOutboxUnknownRequiresExplicitManualReconciliation();
   testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
