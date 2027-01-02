@@ -3362,6 +3362,18 @@ def get_mainwatchlist_outbox_records(run_date):
     return records
 
 
+def reconcile_telegram_outbox(alert_key, confirm, message_id=None):
+    """Explicitly resolve an UNKNOWN outbox item after operator verification."""
+    payload = {
+        "type": "telegram_outbox_reconcile",
+        "alertKey": str(alert_key or "").strip(),
+        "confirm": str(confirm or "").strip().upper()
+    }
+    if message_id not in (None, ""):
+        payload["messageId"] = str(message_id)
+    return telegram_outbox_request(payload)
+
+
 def mark_telegram_outbox_failure(alert_key, claim_token, failure_class, error, retry_after_seconds=None):
     """Best-effort durable failure transition; stale REQUEST_STARTED is later made UNKNOWN."""
     payload = {
