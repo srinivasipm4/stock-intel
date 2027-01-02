@@ -45,9 +45,9 @@ The staging and production spreadsheets were both inspected read-only using the 
 
 - Column A (`Stock_Code`) contains 192 nonblank text identifiers in rows 2–193; all 192 are unique. A formula is present in A2. This is a candidate identifier, not an approved upsert key: the formula source and ownership must be preserved, and the application currently has no writer.
 - Column B (`Company`) has 191 text values; columns C and D each have 192 text values.
-- `Data_Confidence` has 250 numeric values through row 251, so 58 populated rows extend beyond the Stock_Code range.
-- `Price_Change` has 36,068 numeric values through row 36,069. Only N2 is a formula cell; the remaining populated cells are not formulas. Rows 194–36,069 have no Stock_Code. These values must not be treated as 35,876 additional stock records or deleted without identifying their origin.
-- The read-only audit found 35,876 rows with a blank Stock_Code and at least one other value or formula. This count is driven by the Price_Change tail and includes the additional Data_Confidence rows.
+- `Data_Confidence` has 250 numeric formula results through row 251, so 58 results extend beyond the Stock_Code range. M2 uses an array-producing MAP formula.
+- `Price_Change` has 36,068 numeric formula results through row 36,069. N2 contains an ARRAYFORMULA/VLOOKUP formula that produces the extended result range. Rows 194–36,069 have no corresponding Stock_Code output. This is a formula-range/alignment issue to investigate, not evidence of 35,876 independent stock records.
+- The read-only audit counted 35,876 rows with a blank Stock_Code and at least one other value or formula. Most of this count is the Price_Change formula output; it must not be treated as an independent record count or cleared without identifying the source range.
 
 ### Observed value types and completeness
 
@@ -79,7 +79,8 @@ The audit distinguishes blank cells from formula cells whose evaluated result is
 ### Formula and write-safety findings
 
 - Formula cells were observed in row 2 of A, H, I, K–Z. B–D contain values without formulas; E–G and J are blank without formulas.
-- The formula cells are not array formulas. The presence of a formula in row 2 does not explain or validate the large populated tail in column N.
+- Several formulas are array-producing even though there is only one formula cell in row 2: A2 uses FILTER; I2, N2, O2, P2, Q2 and R2 use ARRAYFORMULA; H2, K2, L2, M2, S2–Z2 use MAP (among other functions). The evaluated result ranges must therefore be distinguished from individual formula cells.
+- The formula output in N2 extends much farther than the Stock_Code output in A2. The formula source ranges and intended row alignment must be verified before a writer is designed.
 - The 192 populated Stock_Code values are unique, but column A is formula-driven. Do not write into A or assume a row-append/upsert policy from uniqueness alone.
 - No repository code writes to the `Stock_Intelligence` tab. The existing documentation is a header mapping, not an implemented or verified writer contract.
 - The origin and intended meaning of the 35,876 keyless populated rows, the 58 extra Data_Confidence values, the formula references, numeric units, score scales, and null semantics remain unresolved. Preserve these cells while tracing their source.
