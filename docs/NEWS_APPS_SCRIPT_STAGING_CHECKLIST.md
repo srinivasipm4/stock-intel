@@ -57,6 +57,13 @@ All routes remain behind ALERT_API_SECRET in doPost(e).
 - Existing VOLUME_FAILED_TICKERS values are migrated into VOLUME_RETRY_TICKERS. Retry batches are limited to five tickers, with at most three attempts per ticker per rotation; the normal MainWatchlist scan continues within the 25-item batch cap.
 - Malformed retry state fails closed instead of silently dropping failed tickers.
 
+## Market calendar
+
+- `market_calendar.py` contains the verified 2026 and 2027 weekday holidays for NSE's Capital Market segment; the 2027 weekday closures match BSE's Equity segment notice.
+- Watchlist and MainWatchlist both skip weekends and listed exchange holidays before reading sheets or collecting news.
+- The monitor fails closed when a calendar year has not been added. Before each new calendar year, verify both exchanges' equity-segment circulars and update `MARKET_HOLIDAYS` plus its regression tests. Special Muhurat sessions are excluded from regular monitoring until their exchange-notified timings are explicitly supported.
+- Sources: [NSE 2026 circular NSE/CMTR/71775](https://nsearchives.nseindia.in/content/circulars/CMTR71775.pdf), [NSE 2027 circular NSE/CMTR/78111](https://nsearchives.nseindia.in/content/circulars/CMTR78111.pdf), and [BSE 2027 notice 20261222-8](https://www.bseindia.com/downloads/UploadDocs/Notices/20261222-8/20261222-8.pdf).
+
 ## AI provider and zero-cost guard
 
 The code uses fixed model identifiers rather than arbitrary paid-model overrides: Gemini 3.8 Flash, NVIDIA Nemotron 3.5 Super VL and Lightning free NIM endpoints, Groq GPT-OSS 20B, OpenRouter's openrouter/free router, and Cloudflare Workers AI Llama 3.1 8B Instruct Fast.
