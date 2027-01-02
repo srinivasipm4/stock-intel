@@ -12,6 +12,17 @@ const CONFIG = {
   WAIT_MS: 0
 };
 
+const TELEGRAM_OUTBOX_TAB = "Telegram_Outbox";
+const TELEGRAM_OUTBOX_HEADERS = [
+  "alert_key", "source", "stock_code", "event_date", "message_text",
+  "status", "attempt_count", "delivered_levels_json", "pending_levels_json",
+  "claim_token", "claim_expires_at", "telegram_message_id", "created_at",
+  "updated_at", "next_attempt_at", "last_error"
+];
+const TELEGRAM_OUTBOX_MAX_ATTEMPTS = 3;
+const TELEGRAM_OUTBOX_CLAIM_LEASE_MS = 2 * 60 * 1000;
+const TELEGRAM_OUTBOX_REQUEST_LEASE_MS = 10 * 60 * 1000;
+
 function safeSheetText(value) {
   const text = String(value === null || value === undefined ? "" : value);
   // Store untrusted feed/AI text literally; never let it become a cell formula.
@@ -401,6 +412,30 @@ function doPost(e) {
         success: false,
         error: "Unauthorized"
       });
+    }
+
+    if (data.type === "telegram_outbox_init") {
+      return initializeTelegramOutbox(data);
+    }
+
+    if (data.type === "telegram_outbox_prepare") {
+      return prepareTelegramOutbox(data);
+    }
+
+    if (data.type === "telegram_outbox_start") {
+      return startTelegramOutboxRequest(data);
+    }
+
+    if (data.type === "telegram_outbox_complete") {
+      return completeTelegramOutbox(data);
+    }
+
+    if (data.type === "telegram_outbox_fail") {
+      return failTelegramOutbox(data);
+    }
+
+    if (data.type === "telegram_outbox_get") {
+      return getTelegramOutboxStatus(data);
     }
 
     if (data.type === "daily_batch_get") {
@@ -971,6 +1006,493 @@ function saveDailyBatchProgress(data) {
     lock.releaseLock();
   }
 }
+
+
+function initializeTelegramOutbox(data) {
+  if (data.confirm !== "CREATE_TELEGRAM_OUTBOX") {
+    return jsonResponse({
+      success: false,
+      error: "Explicit Telegram_Outbox initialization confirmation is required."
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+    let sheet = ss.getSheetByName(TELEGRAM_OUTBOX_TAB);
+    let created = false;
+    if (!sheet) {
+      sheet = ss.insertSheet(TELEGRAM_OUTBOX_TAB);
+      sheet.getRange(1, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+        .setValues([TELEGRAM_OUTBOX_HEADERS]);
+      created = true;
+    }
+
+    const headers = sheet.getRange(1, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    if (headers.join("\u001f") !== TELEGRAM_OUTBOX_HEADERS.join("\u001f")) {
+      throw new Error("Telegram_Outbox has an unexpected header row; refusing to alter it.");
+    }
+
+    return jsonResponse({
+      success: true,
+      created: created,
+      tab: TELEGRAM_OUTBOX_TAB,
+      columns: TELEGRAM_OUTBOX_HEADERS.length
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function getTelegramOutboxSheet_() {
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const sheet = ss.getSheetByName(TELEGRAM_OUTBOX_TAB);
+  if (!sheet) {
+    throw new Error("Telegram_Outbox is not initialized. Run telegram_outbox_init in the intended environment first.");
+  }
+  const headers = sheet.getRange(1, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+    .getValues()[0];
+  if (headers.join("\u001f") !== TELEGRAM_OUTBOX_HEADERS.join("\u001f")) {
+    throw new Error("Telegram_Outbox header mismatch; refusing to read or write outbox rows.");
+  }
+  return sheet;
+}
+
+
+function findTelegramOutboxRow_(sheet, alertKey) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return -1;
+  const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  const index = keys.findIndex(row => String(row[0] || "").trim() === alertKey);
+  return index === -1 ? -1 : index + 2;
+}
+
+
+function parseTelegramOutboxLevels_(value) {
+  if (Array.isArray(value)) return value.map(item => String(item || "").trim()).filter(Boolean);
+  try {
+    const parsed = JSON.parse(String(value || "[]"));
+    return Array.isArray(parsed)
+      ? parsed.map(item => String(item || "").trim()).filter(Boolean)
+      : [];
+  } catch (error) {
+    throw new Error("Telegram_Outbox contains malformed level JSON.");
+  }
+}
+
+
+function uniqueTelegramOutboxLevels_(levels) {
+  const allowed = ["-2%", "-5%", "-10%"];
+  const result = [];
+  (levels || []).forEach(level => {
+    const value = String(level || "").trim();
+    if (!allowed.includes(value)) {
+      throw new Error("Telegram_Outbox received an unsupported Watchlist threshold.");
+    }
+    if (!result.includes(value)) result.push(value);
+  });
+  return result;
+}
+
+
+function writeTelegramOutboxRow_(sheet, rowNumber, row) {
+  sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length).setValues([row]);
+}
+
+
+function telegramOutboxDateMs_(value) {
+  if (!value) return 0;
+  const parsed = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+
+function prepareTelegramOutbox(data) {
+  const alertKey = String(data.alertKey || "").trim();
+  const source = String(data.source || "").trim().toUpperCase();
+  const stockCode = String(data.stockCode || "").trim();
+  const eventDate = String(data.eventDate || "").trim();
+  const message = String(data.message || "");
+  let requestedLevels = [];
+
+  if (Array.isArray(data.levels)) {
+    requestedLevels = uniqueTelegramOutboxLevels_(data.levels);
+  } else if (data.levels !== undefined && data.levels !== null) {
+    return jsonResponse({ success: false, error: "levels must be an array." });
+  }
+
+  const expectedPrefix = source === "WATCHLIST"
+    ? "watchlist|"
+    : source === "MAINWATCHLIST"
+      ? "mainwatchlist|"
+      : "";
+
+  if (
+    !alertKey || alertKey.length > 200 ||
+    !expectedPrefix || !alertKey.toLowerCase().startsWith(expectedPrefix) ||
+    !stockCode || stockCode.length > 80 ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) ||
+    !message.trim() || message.length > 4096 ||
+    (source === "WATCHLIST" && requestedLevels.length === 0) ||
+    (source === "MAINWATCHLIST" && requestedLevels.length !== 0)
+  ) {
+    return jsonResponse({
+      success: false,
+      error: "Invalid Telegram outbox alert key, source, stock code, event date, message or levels."
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const now = new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    let rowNumber = findTelegramOutboxRow_(sheet, alertKey);
+    let row;
+
+    if (rowNumber === -1) {
+      row = [
+        safeSheetText(alertKey),
+        source,
+        safeSheetText(stockCode),
+        eventDate,
+        safeSheetText(message),
+        "PENDING",
+        0,
+        "[]",
+        JSON.stringify(requestedLevels),
+        "",
+        "",
+        "",
+        nowIso,
+        nowIso,
+        "",
+        ""
+      ];
+      sheet.appendRow(row);
+      rowNumber = sheet.getLastRow();
+    } else {
+      row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+        .getValues()[0];
+      if (
+        String(row[1] || "") !== source ||
+        String(row[2] || "").trim() !== stockCode ||
+        String(row[3] || "").trim() !== eventDate
+      ) {
+        throw new Error("Telegram_Outbox alert key is already bound to different alert metadata.");
+      }
+    }
+
+    let status = String(row[5] || "PENDING");
+    let attemptCount = Number(row[6] || 0);
+    const deliveredLevels = parseTelegramOutboxLevels_(row[7]);
+    let pendingLevels = parseTelegramOutboxLevels_(row[8]);
+    const claimToken = String(row[9] || "");
+    const leaseExpiresAt = telegramOutboxDateMs_(row[10]);
+    const nextAttemptAt = telegramOutboxDateMs_(row[14]);
+    const newLevels = requestedLevels.filter(level => !deliveredLevels.includes(level));
+
+    if (status === "SENT" && newLevels.length === 0) {
+      return jsonResponse({
+        success: true,
+        status: "SENT",
+        messageId: String(row[11] || ""),
+        deliveredLevels: deliveredLevels
+      });
+    }
+
+    if (status === "UNKNOWN" || status === "TERMINAL_FAILED") {
+      return jsonResponse({
+        success: true,
+        status: status,
+        messageId: String(row[11] || ""),
+        deliveredLevels: deliveredLevels,
+        lastError: String(row[15] || "")
+      });
+    }
+
+    if (status === "REQUEST_STARTED") {
+      if (leaseExpiresAt > nowMs) {
+        return jsonResponse({ success: true, status: "IN_PROGRESS" });
+      }
+      row[5] = "UNKNOWN";
+      row[9] = "";
+      row[10] = "";
+      row[13] = nowIso;
+      row[15] = "Send request was interrupted after it started; delivery outcome is ambiguous and must not be retried automatically.";
+      writeTelegramOutboxRow_(sheet, rowNumber, row);
+      return jsonResponse({
+        success: true,
+        status: "UNKNOWN",
+        deliveredLevels: deliveredLevels,
+        lastError: row[15]
+      });
+    }
+
+    if (status === "CLAIMED") {
+      if (leaseExpiresAt > nowMs) {
+        return jsonResponse({ success: true, status: "IN_PROGRESS" });
+      }
+      status = "PENDING";
+      row[5] = status;
+      row[9] = "";
+      row[10] = "";
+    }
+
+    if (status === "RETRYABLE_FAILED") {
+      if (nextAttemptAt > nowMs) {
+        return jsonResponse({
+          success: true,
+          status: "RETRY_WAIT",
+          nextAttemptAt: String(row[14] || "")
+        });
+      }
+      status = "PENDING";
+      row[5] = status;
+    }
+
+    if (status === "SENT" && newLevels.length > 0) {
+      pendingLevels = [];
+      status = "PENDING";
+      row[5] = status;
+    }
+
+    pendingLevels = pendingLevels.concat(
+      newLevels.filter(level => !pendingLevels.includes(level))
+    );
+
+    if (attemptCount >= TELEGRAM_OUTBOX_MAX_ATTEMPTS) {
+      row[5] = "TERMINAL_FAILED";
+      row[13] = nowIso;
+      row[15] = "Maximum Telegram delivery attempts reached.";
+      writeTelegramOutboxRow_(sheet, rowNumber, row);
+      return jsonResponse({
+        success: true,
+        status: "TERMINAL_FAILED",
+        deliveredLevels: deliveredLevels,
+        lastError: row[15]
+      });
+    }
+
+    attemptCount += 1;
+    const newClaimToken = Utilities.getUuid();
+    row[4] = safeSheetText(message);
+    row[5] = "CLAIMED";
+    row[6] = attemptCount;
+    row[7] = JSON.stringify(deliveredLevels);
+    row[8] = JSON.stringify(pendingLevels);
+    row[9] = newClaimToken;
+    row[10] = new Date(nowMs + TELEGRAM_OUTBOX_CLAIM_LEASE_MS).toISOString();
+    row[13] = nowIso;
+    row[14] = "";
+    row[15] = "";
+    writeTelegramOutboxRow_(sheet, rowNumber, row);
+
+    return jsonResponse({
+      success: true,
+      status: "CLAIMED",
+      claimToken: newClaimToken,
+      attemptCount: attemptCount,
+      deliveredLevels: deliveredLevels,
+      pendingLevels: pendingLevels
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function startTelegramOutboxRequest(data) {
+  const alertKey = String(data.alertKey || "").trim();
+  const claimToken = String(data.claimToken || "").trim();
+  if (!alertKey || !claimToken) {
+    return jsonResponse({ success: false, error: "alertKey and claimToken are required." });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const rowNumber = findTelegramOutboxRow_(sheet, alertKey);
+    if (rowNumber === -1) {
+      return jsonResponse({ success: false, error: "Telegram outbox item not found." });
+    }
+    const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    if (String(row[5] || "") !== "CLAIMED" || String(row[9] || "") !== claimToken) {
+      return jsonResponse({ success: false, error: "Telegram outbox claim is no longer valid." });
+    }
+
+    const now = new Date();
+    if (telegramOutboxDateMs_(row[10]) <= now.getTime()) {
+      row[5] = "PENDING";
+      row[9] = "";
+      row[10] = "";
+      row[13] = now.toISOString();
+      writeTelegramOutboxRow_(sheet, rowNumber, row);
+      return jsonResponse({ success: false, status: "EXPIRED", error: "Telegram outbox claim expired before send." });
+    }
+
+    row[5] = "REQUEST_STARTED";
+    row[10] = new Date(now.getTime() + TELEGRAM_OUTBOX_REQUEST_LEASE_MS).toISOString();
+    row[13] = now.toISOString();
+    writeTelegramOutboxRow_(sheet, rowNumber, row);
+    return jsonResponse({ success: true, status: "REQUEST_STARTED" });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function completeTelegramOutbox(data) {
+  const alertKey = String(data.alertKey || "").trim();
+  const claimToken = String(data.claimToken || "").trim();
+  const messageId = String(data.messageId || "").trim();
+  if (!alertKey || !claimToken || !messageId) {
+    return jsonResponse({ success: false, error: "alertKey, claimToken and messageId are required." });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const rowNumber = findTelegramOutboxRow_(sheet, alertKey);
+    if (rowNumber === -1) {
+      return jsonResponse({ success: false, error: "Telegram outbox item not found." });
+    }
+    const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    if (String(row[5] || "") === "SENT" && String(row[11] || "") === messageId) {
+      return jsonResponse({ success: true, status: "SENT", alreadySent: true });
+    }
+    if (String(row[5] || "") !== "REQUEST_STARTED" || String(row[9] || "") !== claimToken) {
+      return jsonResponse({ success: false, error: "Telegram outbox request is not owned by this claim." });
+    }
+
+    const deliveredLevels = parseTelegramOutboxLevels_(row[7]);
+    const pendingLevels = parseTelegramOutboxLevels_(row[8]);
+    const allDeliveredLevels = deliveredLevels.concat(
+      pendingLevels.filter(level => !deliveredLevels.includes(level))
+    );
+    const nowIso = new Date().toISOString();
+    row[5] = "SENT";
+    row[7] = JSON.stringify(allDeliveredLevels);
+    row[8] = "[]";
+    row[9] = "";
+    row[10] = "";
+    row[11] = messageId;
+    row[13] = nowIso;
+    row[14] = "";
+    row[15] = "";
+    writeTelegramOutboxRow_(sheet, rowNumber, row);
+
+    return jsonResponse({
+      success: true,
+      status: "SENT",
+      messageId: messageId,
+      deliveredLevels: allDeliveredLevels
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function failTelegramOutbox(data) {
+  const alertKey = String(data.alertKey || "").trim();
+  const claimToken = String(data.claimToken || "").trim();
+  const failureClass = String(data.failureClass || "").trim().toUpperCase();
+  const errorText = String(data.error || "Telegram delivery failed.").slice(0, 500);
+  if (
+    !alertKey || !claimToken ||
+    !["RETRYABLE", "TERMINAL", "UNKNOWN"].includes(failureClass)
+  ) {
+    return jsonResponse({ success: false, error: "Invalid Telegram outbox failure request." });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const rowNumber = findTelegramOutboxRow_(sheet, alertKey);
+    if (rowNumber === -1) {
+      return jsonResponse({ success: false, error: "Telegram outbox item not found." });
+    }
+    const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    if (String(row[5] || "") !== "REQUEST_STARTED" || String(row[9] || "") !== claimToken) {
+      return jsonResponse({ success: false, error: "Telegram outbox request is not owned by this claim." });
+    }
+
+    const now = new Date();
+    const attemptCount = Number(row[6] || 0);
+    if (failureClass === "UNKNOWN") {
+      row[5] = "UNKNOWN";
+    } else if (failureClass === "TERMINAL" || attemptCount >= TELEGRAM_OUTBOX_MAX_ATTEMPTS) {
+      row[5] = "TERMINAL_FAILED";
+    } else {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.min(3600, Number(data.retryAfterSeconds || 60))
+      );
+      row[5] = "RETRYABLE_FAILED";
+      row[14] = new Date(now.getTime() + retryAfterSeconds * 1000).toISOString();
+    }
+
+    row[9] = "";
+    row[10] = "";
+    row[13] = now.toISOString();
+    row[15] = safeSheetText(errorText);
+    writeTelegramOutboxRow_(sheet, rowNumber, row);
+
+    return jsonResponse({
+      success: true,
+      status: String(row[5] || ""),
+      nextAttemptAt: String(row[14] || "")
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function getTelegramOutboxStatus(data) {
+  const alertKey = String(data.alertKey || "").trim();
+  if (!alertKey) {
+    return jsonResponse({ success: false, error: "alertKey is required." });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const rowNumber = findTelegramOutboxRow_(sheet, alertKey);
+    if (rowNumber === -1) {
+      return jsonResponse({ success: true, status: "NOT_FOUND" });
+    }
+    const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    return jsonResponse({
+      success: true,
+      status: String(row[5] || ""),
+      attemptCount: Number(row[6] || 0),
+      deliveredLevels: parseTelegramOutboxLevels_(row[7]),
+      pendingLevels: parseTelegramOutboxLevels_(row[8]),
+      messageId: String(row[11] || ""),
+      updatedAt: String(row[13] || ""),
+      nextAttemptAt: String(row[14] || ""),
+      lastError: String(row[15] || "")
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 
 // Reviewed NewsData.io and Tavily routes for production integration.
 
