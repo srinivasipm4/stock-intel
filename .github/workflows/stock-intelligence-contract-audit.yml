@@ -7,6 +7,12 @@ on:
     paths:
       - "scripts/audit_stock_intelligence_contract.py"
       - ".github/workflows/stock-intelligence-contract-audit.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "scripts/audit_stock_intelligence_contract.py"
+      - ".github/workflows/stock-intelligence-contract-audit.yml"
   workflow_dispatch:
 
 permissions:
