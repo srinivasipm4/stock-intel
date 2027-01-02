@@ -30,6 +30,10 @@ READONLY_SCOPE = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 TAB_NAME = "Stock_Intelligence"
 
 
+def is_blank(value: object) -> bool:
+    return value is None or value == ""
+
+
 def cell_kind(value: object) -> str:
     if value is None or value == "":
         return "blank"
