@@ -37,6 +37,53 @@ This records the verified header-to-column mapping only. The repository has no S
 | Y | News_8_90d | News field for the 8–90 day window |
 | Z | News_91_365d | News field for the 91–365 day window |
 
+## Read-only value-shape audit (2027-01-02)
+
+The staging and production spreadsheets were both inspected read-only using the Google Sheets `spreadsheets.readonly` OAuth scope. Both returned the same observed structure and value counts. No cells, formulas, formatting, or sheet structure were changed.
+
+### Key and row alignment
+
+- Column A (`Stock_Code`) contains 192 nonblank text identifiers in rows 2–193; all 192 are unique. A formula is present in A2. This is a candidate identifier, not an approved upsert key: the formula source and ownership must be preserved, and the application currently has no writer.
+- Column B (`Company`) has 191 text values; columns C and D each have 192 text values.
+- `Data_Confidence` has 250 numeric values through row 251, so 58 populated rows extend beyond the Stock_Code range.
+- `Price_Change` has 36,068 numeric values through row 36,069. Only N2 is a formula cell; the remaining populated cells are not formulas. Rows 194–36,069 have no Stock_Code. These values must not be treated as 35,876 additional stock records or deleted without identifying their origin.
+- The read-only audit found 35,876 rows with a blank Stock_Code and at least one other value or formula. This count is driven by the Price_Change tail and includes the additional Data_Confidence rows.
+
+### Observed value types and completeness
+
+| Column(s) | Observed shape |
+| --- | --- |
+| A | 192 text identifiers; formula at A2; unique in the observed populated range |
+| B | 191 text values |
+| C–D | 192 text values each |
+| E–G, J | Entirely blank; no formula cells detected |
+| H | 188 numeric values; formula at H2 |
+| I | 176 numeric values; formula at I2; formula result blank |
+| K | 191 numeric values; formula at K2 |
+| L | 191 text values; formula at L2 |
+| M | 250 numeric values, range 0–70; formula at M2; extends 58 rows beyond the key range |
+| N | 36,068 numeric values, range -0.0555 to 0.0925; formula at N2; populated through row 36,069 |
+| O–P | 192 numeric values each; formulas at O2 and P2 |
+| Q | 189 text values; formula at Q2 |
+| R | 192 text values; formula at R2 |
+| S | 192 numeric values, range 0–177; formula at S2 |
+| T | 186 numeric values, range -5.23256 to 5.72581; formula at T2; formula result blank |
+| U | 176 numeric values, range 45.5426–53.6139; formula at U2; formula result blank |
+| V–W | Entirely blank; formulas at V2 and W2 return blank |
+| X | 176 numeric values, range -12.5 to 12.5; formula at X2; formula result blank |
+| Y | 176 numeric values, range -6.07143 to 6.33929; formula at Y2; formula result blank |
+| Z | Entirely blank; formula at Z2 returns blank |
+
+The audit distinguishes blank cells from formula cells whose evaluated result is blank. It does not infer units or business meaning from numeric ranges. In particular, `News_Sentiment`, `Weighted_News_Sentiment`, `News_4_7d`, and `News_8_90d` contain numeric values despite the label-only descriptions in the header mapping.
+
+### Formula and write-safety findings
+
+- Formula cells were observed in row 2 of A, H, I, K–Z. B–D contain values without formulas; E–G and J are blank without formulas.
+- The formula cells are not array formulas. The presence of a formula in row 2 does not explain or validate the large populated tail in column N.
+- The 192 populated Stock_Code values are unique, but column A is formula-driven. Do not write into A or assume a row-append/upsert policy from uniqueness alone.
+- No repository code writes to the `Stock_Intelligence` tab. The existing documentation is a header mapping, not an implemented or verified writer contract.
+- The origin and intended meaning of the 35,876 keyless populated rows, the 58 extra Data_Confidence values, the formula references, numeric units, score scales, and null semantics remain unresolved. Preserve these cells while tracing their source.
+
 ## Safe next step
 
 Before implementing a writer, inspect existing staging rows read-only and verify the expected value encoding and source for each field, the unique stock key, whether rows are updated or appended, and whether formulas or formatting occupy any target cells. Then add an offline row-builder and upsert regression tests before any staging write. Production remains outside this verification.
