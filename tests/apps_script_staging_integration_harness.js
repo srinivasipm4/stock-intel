@@ -897,19 +897,24 @@ function testStagingOutboxCleanupDeletesOnlyExactTestUuidRow() {
     message: 'STAGING_OUTBOX_TEST:' + testRunId,
     levels: ['-2%']
   });
-  post(context, {
+  assert.strictEqual(claim.success, true, JSON.stringify(claim));
+  assert.strictEqual(claim.status, 'CLAIMED');
+  const started = post(context, {
     type: 'telegram_outbox_start',
     secret: 'staging-secret',
     alertKey,
     claimToken: claim.claimToken
   });
-  post(context, {
+  assert.strictEqual(started.success, true, JSON.stringify(started));
+  const completed = post(context, {
     type: 'telegram_outbox_complete',
     secret: 'staging-secret',
     alertKey,
     claimToken: claim.claimToken,
     messageId: 'staging-test-' + testRunId
   });
+  assert.strictEqual(completed.success, true, JSON.stringify(completed));
+  assert.strictEqual(completed.status, 'SENT');
 
   const deleted = post(context, {
     type: 'staging_test_outbox_cleanup',
