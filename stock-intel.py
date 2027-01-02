@@ -5333,9 +5333,33 @@ def run_daily_mainwatchlist_batch():
                 )
                 message += f"\n{explanation}\n"
 
-                send_telegram_message(message)
+                crossing_date = (
+                    stock.get("_priority_crossing_date") or run_date
+                )
+                delivery = send_telegram_message(
+                    message,
+                    alert_key=f"mainwatchlist|{crossing_date}|{code.upper()}",
+                    source="MAINWATCHLIST",
+                    stock_code=code,
+                    event_date=crossing_date,
+                    event_value=stock.get("_priority_crossing_value"),
+                    levels=[],
+                    allow_create=bool(stock.get("_allow_outbox_create", True))
+                )
                 telegram_sent = True
-                telegram_sent_at = datetime.now(IST).isoformat()
+                sent_at_value = delivery.get("sent_at")
+                try:
+                    sent_at_parsed = (
+                        datetime.fromisoformat(str(sent_at_value).replace("Z", "+00:00"))
+                        if sent_at_value else datetime.now(IST)
+                    )
+                    telegram_sent_at = (
+                        sent_at_parsed.astimezone(IST).isoformat()
+                        if sent_at_parsed.tzinfo
+                        else sent_at_parsed.replace(tzinfo=IST).isoformat()
+                    )
+                except (TypeError, ValueError):
+                    telegram_sent_at = datetime.now(IST).isoformat()
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
                     priority, "TELEGRAM_SENT",
@@ -5344,13 +5368,15 @@ def run_daily_mainwatchlist_batch():
                     news_fingerprint=fingerprint,
                     spreadsheet=spreadsheet
                 )
-                sent += 1
+                if not delivery.get("already_sent"):
+                    sent += 1
                 logging.info(
-                    "MainWatchlist priority alert sent for %s (%s): original crossing=%s%% on %s; current weekly change=%.2f%%",
+                    "MainWatchlist priority alert confirmed for %s (%s): original crossing=%s%% on %s; current weekly change=%.2f%%; already_sent=%s",
                     name, code,
                     stock.get("_priority_crossing_value"),
                     stock.get("_priority_crossing_date"),
-                    weekly_change
+                    weekly_change,
+                    delivery.get("already_sent", False)
                 )
             else:
                 logging.info(
