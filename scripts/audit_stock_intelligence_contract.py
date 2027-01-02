@@ -96,6 +96,14 @@ def main() -> int:
     print(f"Worksheet: {TAB_NAME}")
     print(f"Data rows containing values or formulas: {populated_rows}")
 
+    key_last_row = max(
+        (
+            row_index + 2
+            for row_index, row in enumerate(data_values)
+            if row and row[0] not in ("", None)
+        ),
+        default=1,
+    )
     for col_index, header in enumerate(EXPECTED_HEADERS):
         kinds: Counter[str] = Counter()
         nonblank = formula_count = formula_empty = 0
@@ -164,14 +172,6 @@ def main() -> int:
         "Column A candidate-key audit: "
         f"nonblank={len(key_values)}, unique={len(unique_keys)}, "
         f"duplicate_rows={duplicate_rows}, blank={blank_keys}"
-    )
-    key_last_row = max(
-        (
-            row_index + 2
-            for row_index, row in enumerate(data_values)
-            if row and row[0] not in ("", None)
-        ),
-        default=1,
     )
     print(f"Last nonblank Stock_Code row: {key_last_row}")
     print("Column row-span audit (sheet row numbers; no cell contents):")
