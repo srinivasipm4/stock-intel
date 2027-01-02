@@ -152,6 +152,46 @@ def main() -> int:
         f"nonblank={len(key_values)}, unique={len(unique_keys)}, "
         f"duplicate_rows={duplicate_rows}, blank={blank_keys}"
     )
+    print("Column row-span audit (sheet row numbers; no cell contents):")
+    for col_index, header in enumerate(EXPECTED_HEADERS):
+        populated_positions = []
+        formula_positions = []
+        for row_index in range(logical_rows):
+            vals = data_values[row_index] if row_index < len(data_values) else []
+            forms = data_formulas[row_index] if row_index < len(data_formulas) else []
+            value = vals[col_index] if col_index < len(vals) else ""
+            formula = forms[col_index] if col_index < len(forms) else ""
+            if value not in ("", None):
+                populated_positions.append(row_index + 2)
+            if isinstance(formula, str) and formula.startswith("="):
+                formula_positions.append(row_index + 2)
+        if populated_positions or formula_positions:
+            print(
+                f"{header}: value_rows={len(populated_positions)}, "
+                f"value_first={populated_positions[0] if populated_positions else None}, "
+                f"value_last={populated_positions[-1] if populated_positions else None}, "
+                f"formula_rows={formula_positions[:10]}"
+            )
+
+    keyless_nonempty_rows = []
+    for row_index in range(logical_rows):
+        vals = data_values[row_index] if row_index < len(data_values) else []
+        forms = data_formulas[row_index] if row_index < len(data_formulas) else []
+        key_value = vals[0] if vals else ""
+        has_any_value = any(value not in ("", None) for value in vals)
+        has_any_formula = any(
+            isinstance(formula, str) and formula.startswith("=")
+            for formula in forms
+        )
+        if key_value in ("", None) and (has_any_value or has_any_formula):
+            keyless_nonempty_rows.append(row_index + 2)
+    print(
+        "Rows with blank Stock_Code but other values/formulas: "
+        f"{len(keyless_nonempty_rows)}; "
+        f"first_rows={keyless_nonempty_rows[:10]}; "
+        f"last_rows={keyless_nonempty_rows[-10:]}"
+    )
+
     print(
         "NOTE: This is a read-only structural audit. It does not establish "
         "business semantics, formula intent, or the application's upsert policy."
