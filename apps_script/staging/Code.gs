@@ -1234,7 +1234,8 @@ function prepareTelegramOutbox(data) {
         status: "SENT",
         messageId: String(row[11] || ""),
         deliveredLevels: deliveredLevels,
-        eventValue: row[16]
+        eventValue: row[16],
+        sentAt: String(row[13] || "")
       });
     }
 
@@ -1445,7 +1446,9 @@ function completeTelegramOutbox(data) {
       success: true,
       status: "SENT",
       messageId: messageId,
-      deliveredLevels: allDeliveredLevels
+      deliveredLevels: allDeliveredLevels,
+      sentAt: nowIso,
+      eventValue: row[16]
     });
   } finally {
     lock.releaseLock();
