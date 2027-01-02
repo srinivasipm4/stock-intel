@@ -152,6 +152,24 @@ Production differs only by the range end: `News_History!F$2:F$5000`.
 
 Production V2:Z2 use the same formulas with the three News_History ranges ending at row 5000 instead of row 4986.
 
+## Verified source headers and actual News_History extent
+
+MainWatchlist A:R headers were read directly from both workbooks: A SNO, B CODE, C STOCK, D QTY, E PRICE, F Change, G Day High, H 52 Week High, I Day Low%, J 52 Wk Low, K SMA, L 52WK Range, M Weekly % Change, N PE, O Volume, P Sector, Q Industry, R COMPANY.
+
+News_History A:L headers: A Published_Date, B Collected_Date, C Headline, D Source, E Article_URL, F Matched_Stock_Codes, G Matched_Stock_Names, H Relevance_Score, I Alert_Status, J Last_Analysed_Date, K AI_Sentiment, L AI_Sentiment_Score.
+
+| Audit field | Staging | Production |
+|---|---:|---:|
+| News_History grid rows | 986 | 1000 |
+| Last nonblank Published_Date (A) | 692 | 692 |
+| Last nonblank Matched_Stock_Codes (F) | 694 | 692 |
+| Last nonblank AI_Sentiment_Score (L) | 544 | 544 |
+| Rows after 4986 with A/F/L data | 0 | 0 |
+
+Staging rows 693–694 have F values but no A date. S2 counts column F without checking A, so those partial rows can affect News_Article_Count. They were not changed or deleted. The fixed formula endpoints 4986/5000 are far beyond the current grid and populated rows; they cover all current data but are inconsistent and unnecessarily oversized. No current data truncation was found.
+
+V2 uses `TODAY()-1` through `TODAY()`, so its “News_24h” label describes a calendar-day window, not a rolling last-24-hours window. W:Z also use calendar-day boundaries.
+
 ## Important interpretation notes
 
 - `Stock_Code` is sourced from MainWatchlist B; Company, Sector and Industry are the other three columns in the A2 spill. Do not write to A:D.
