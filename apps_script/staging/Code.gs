@@ -17,7 +17,7 @@ const TELEGRAM_OUTBOX_HEADERS = [
   "alert_key", "source", "stock_code", "event_date", "message_text",
   "status", "attempt_count", "delivered_levels_json", "pending_levels_json",
   "claim_token", "claim_expires_at", "telegram_message_id", "created_at",
-  "updated_at", "next_attempt_at", "last_error"
+  "updated_at", "next_attempt_at", "last_error", "event_value"
 ];
 const TELEGRAM_OUTBOX_MAX_ATTEMPTS = 3;
 const TELEGRAM_OUTBOX_CLAIM_LEASE_MS = 2 * 60 * 1000;
@@ -436,6 +436,10 @@ function doPost(e) {
 
     if (data.type === "telegram_outbox_get") {
       return getTelegramOutboxStatus(data);
+    }
+
+    if (data.type === "telegram_outbox_list_mainwatchlist") {
+      return listMainWatchlistOutboxRecords(data);
     }
 
     if (data.type === "daily_batch_get") {
@@ -1116,6 +1120,9 @@ function prepareTelegramOutbox(data) {
   const stockCode = String(data.stockCode || "").trim();
   const eventDate = String(data.eventDate || "").trim();
   const message = String(data.message || "");
+  const eventValue = data.eventValue === undefined || data.eventValue === null || data.eventValue === ""
+    ? ""
+    : Number(data.eventValue);
   let requestedLevels = [];
 
   if (Array.isArray(data.levels)) {
@@ -1136,6 +1143,8 @@ function prepareTelegramOutbox(data) {
     !stockCode || stockCode.length > 80 ||
     !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) ||
     !message.trim() || message.length > 4096 ||
+    (eventValue !== "" && !Number.isFinite(eventValue)) ||
+    (source === "MAINWATCHLIST" && (eventValue === "" || eventValue > -20.0)) ||
     (source === "WATCHLIST" && requestedLevels.length === 0) ||
     (source === "MAINWATCHLIST" && requestedLevels.length !== 0)
   ) {
@@ -1180,7 +1189,8 @@ function prepareTelegramOutbox(data) {
         nowIso,
         nowIso,
         "",
-        ""
+        "",
+        eventValue
       ];
       sheet.appendRow(row);
       rowNumber = sheet.getLastRow();
@@ -1193,6 +1203,9 @@ function prepareTelegramOutbox(data) {
         String(row[3] || "").trim() !== eventDate
       ) {
         throw new Error("Telegram_Outbox alert key is already bound to different alert metadata.");
+      }
+      if ((row[16] === "" || row[16] === null || row[16] === undefined) && eventValue !== "") {
+        row[16] = eventValue;
       }
     }
 
@@ -1220,7 +1233,8 @@ function prepareTelegramOutbox(data) {
         success: true,
         status: "SENT",
         messageId: String(row[11] || ""),
-        deliveredLevels: deliveredLevels
+        deliveredLevels: deliveredLevels,
+        eventValue: row[16]
       });
     }
 
@@ -1230,7 +1244,8 @@ function prepareTelegramOutbox(data) {
         status: status,
         messageId: String(row[11] || ""),
         deliveredLevels: deliveredLevels,
-        lastError: String(row[15] || "")
+        lastError: String(row[15] || ""),
+        eventValue: row[16]
       });
     }
 
@@ -1317,7 +1332,8 @@ function prepareTelegramOutbox(data) {
       claimToken: newClaimToken,
       attemptCount: attemptCount,
       deliveredLevels: deliveredLevels,
-      pendingLevels: pendingLevels
+      pendingLevels: pendingLevels,
+      eventValue: row[16]
     });
   } finally {
     lock.releaseLock();
@@ -1520,8 +1536,56 @@ function getTelegramOutboxStatus(data) {
       messageId: String(row[11] || ""),
       updatedAt: String(row[13] || ""),
       nextAttemptAt: String(row[14] || ""),
-      lastError: String(row[15] || "")
+      lastError: String(row[15] || ""),
+      eventValue: row[16]
     });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function listMainWatchlistOutboxRecords(data) {
+  const fromDate = String(data.fromDate || "").trim();
+  const toDate = String(data.toDate || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(toDate) || fromDate > toDate) {
+    return jsonResponse({ success: false, error: "Invalid MainWatchlist outbox date range." });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) {
+      return jsonResponse({ success: true, records: [] });
+    }
+    const rows = sheet.getRange(
+      2, 1, lastRow - 1, TELEGRAM_OUTBOX_HEADERS.length
+    ).getValues();
+    const records = rows
+      .filter(row =>
+        String(row[1] || "") === "MAINWATCHLIST" &&
+        String(row[3] || "") >= fromDate &&
+        String(row[3] || "") <= toDate
+      )
+      .map(row => ({
+        alertKey: String(row[0] || ""),
+        source: String(row[1] || ""),
+        stockCode: String(row[2] || ""),
+        eventDate: String(row[3] || ""),
+        status: String(row[5] || ""),
+        attemptCount: Number(row[6] || 0),
+        deliveredLevels: parseTelegramOutboxLevels_(row[7]),
+        pendingLevels: parseTelegramOutboxLevels_(row[8]),
+        messageId: String(row[11] || ""),
+        updatedAt: String(row[13] || ""),
+        nextAttemptAt: String(row[14] || ""),
+        lastError: String(row[15] || ""),
+        eventValue: row[16]
+      }))
+      .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+    return jsonResponse({ success: true, records: records });
   } finally {
     lock.releaseLock();
   }
