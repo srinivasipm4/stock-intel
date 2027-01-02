@@ -3374,6 +3374,15 @@ def reconcile_telegram_outbox(alert_key, confirm, message_id=None):
     return telegram_outbox_request(payload)
 
 
+def redact_telegram_error(error):
+    """Prevent bot/API credentials from entering the durable outbox error column."""
+    message = str(error)
+    for secret in (TELEGRAM_TOKEN, ALERT_API_SECRET):
+        if secret:
+            message = message.replace(str(secret), "[REDACTED]")
+    return message[:500]
+
+
 def mark_telegram_outbox_failure(alert_key, claim_token, failure_class, error, retry_after_seconds=None):
     """Best-effort durable failure transition; stale REQUEST_STARTED is later made UNKNOWN."""
     payload = {
@@ -3381,7 +3390,7 @@ def mark_telegram_outbox_failure(alert_key, claim_token, failure_class, error, r
         "alertKey": alert_key,
         "claimToken": claim_token,
         "failureClass": failure_class,
-        "error": str(error)[:500]
+        "error": redact_telegram_error(error)
     }
     if retry_after_seconds is not None:
         payload["retryAfterSeconds"] = retry_after_seconds
@@ -3531,11 +3540,19 @@ def send_telegram_message(
             f"Telegram returned HTTP {status_code} for {alert_key}; automatic resend is blocked."
         )
 
-    if status_code >= 400 or not isinstance(result, dict) or not result.get("ok"):
-        description = (
-            result.get("description", f"Telegram rejected the request (HTTP {status_code}).")
-            if isinstance(result, dict)
-            else f"Telegram returned an invalid response (HTTP {status_code})."
+    if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram returned a malformed response (HTTP {status_code})."
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram returned a malformed response for {alert_key}; automatic resend is blocked."
+        )
+
+    if status_code >= 400 or not result.get("ok"):
+        description = result.get(
+            "description",
+            f"Telegram rejected the request (HTTP {status_code})."
         )
         mark_telegram_outbox_failure(
             alert_key, claim_token, "TERMINAL", description
