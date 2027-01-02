@@ -446,6 +446,10 @@ function doPost(e) {
       return reconcileTelegramOutbox(data);
     }
 
+    if (data.type === "staging_test_outbox_cleanup") {
+      return cleanupStagingTelegramOutboxTest(data);
+    }
+
     if (data.type === "daily_batch_get") {
       return getDailyBatchProgress(data);
     }
@@ -1667,6 +1671,46 @@ function reconcileTelegramOutbox(data) {
       deliveredLevels: parseTelegramOutboxLevels_(row[7]),
       eventValue: row[16]
     });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function cleanupStagingTelegramOutboxTest(data) {
+  const testRunId = String(data.testRunId || "").trim();
+  const eventDate = String(data.eventDate || "").trim();
+  if (!/^[a-f0-9]{32}$/.test(testRunId) || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+    return jsonResponse({ success: false, error: "Invalid staging outbox test identifier." });
+  }
+
+  const expectedStockCode = "NSE:STAGINGTEST-" + testRunId;
+  const expectedAlertKey = "watchlist|" + eventDate + "|" + expectedStockCode;
+  const expectedMessageId = "staging-test-" + testRunId;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const rowNumber = findTelegramOutboxRow_(sheet, expectedAlertKey);
+    if (rowNumber === -1) {
+      return jsonResponse({ success: true, deleted: 0 });
+    }
+    const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    if (
+      String(row[1] || "") !== "WATCHLIST" ||
+      String(row[2] || "") !== expectedStockCode ||
+      String(row[3] || "") !== eventDate ||
+      String(row[5] || "") !== "SENT" ||
+      String(row[11] || "") !== expectedMessageId
+    ) {
+      return jsonResponse({
+        success: false,
+        error: "Refusing to delete an outbox row that does not exactly match this staging test UUID."
+      });
+    }
+    sheet.deleteRow(rowNumber);
+    return jsonResponse({ success: true, deleted: 1 });
   } finally {
     lock.releaseLock();
   }
