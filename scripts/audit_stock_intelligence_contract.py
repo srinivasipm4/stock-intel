@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections import Counter
 
@@ -96,6 +97,8 @@ def main() -> int:
     print(f"Worksheet: {TAB_NAME}")
     print(f"Data rows containing values or formulas: {populated_rows}")
 
+    column_summaries = []
+    formula_details = []
     key_last_row = max(
         (
             row_index + 2
@@ -156,6 +159,20 @@ def main() -> int:
                 f"text_length_max={max(text_lengths)}"
             )
         print(summary)
+        column_summaries.append({
+            "column": col_index + 1,
+            "header": header,
+            "nonblank": nonblank,
+            "blank": max(0, logical_rows - nonblank),
+            "formula_cells": formula_count,
+            "formula_results_blank": formula_empty,
+            "zero_values": zero_values,
+            "nonblank_after_key_row": nonblank_after_key_row,
+            "numeric_after_key_row": numeric_after_key_row,
+            "value_kinds": dict(sorted(kinds.items())),
+            "numeric_min": min(numeric_values) if numeric_values else None,
+            "numeric_max": max(numeric_values) if numeric_values else None,
+        })
 
     key_values = []
     blank_keys = 0
