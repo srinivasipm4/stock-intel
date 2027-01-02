@@ -284,6 +284,62 @@ def main() -> int:
         f"last_rows={keyless_nonempty_rows[-10:]}"
     )
 
+    news_history = spreadsheet.worksheet("News_History")
+    news_grid_rows = int(news_history.row_count)
+    news_end_row = max(2, news_grid_rows)
+    news_dates = [row[0] if row else "" for row in news_history.get(
+        f"A2:A{news_end_row}", value_render_option="UNFORMATTED_VALUE"
+    )]
+    news_stock_codes = [row[0] if row else "" for row in news_history.get(
+        f"F2:F{news_end_row}", value_render_option="UNFORMATTED_VALUE"
+    )]
+    news_sentiments = [row[0] if row else "" for row in news_history.get(
+        f"L2:L{news_end_row}", value_render_option="UNFORMATTED_VALUE"
+    )]
+    news_height = news_grid_rows - 1
+    news_dates = (news_dates + [""] * news_height)[:news_height]
+    news_stock_codes = (news_stock_codes + [""] * news_height)[:news_height]
+    news_sentiments = (news_sentiments + [""] * news_height)[:news_height]
+
+    def last_nonblank_row(values):
+        return max(
+            (index + 2 for index, value in enumerate(values) if not is_blank(value)),
+            default=None,
+        )
+
+    news_last_date = last_nonblank_row(news_dates)
+    news_last_stock = last_nonblank_row(news_stock_codes)
+    news_last_sentiment = last_nonblank_row(news_sentiments)
+    news_last_any = max(
+        (value for value in (news_last_date, news_last_stock, news_last_sentiment) if value is not None),
+        default=None,
+    )
+    news_numeric_sentiments = [
+        float(value) for value in news_sentiments
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    ]
+    news_rows_after_4986 = sum(
+        1 for index in range(max(0, 4986 - 1), news_height)
+        if not all(is_blank(values[index]) for values in (news_dates, news_stock_codes, news_sentiments))
+    )
+    news_history_report = {
+        "grid_rows": news_grid_rows,
+        "last_nonblank_row_by_column": {
+            "A_article_date": news_last_date,
+            "F_stock_codes": news_last_stock,
+            "L_numeric_sentiment": news_last_sentiment,
+        },
+        "last_nonblank_row_any_a_f_l": news_last_any,
+        "nonblank_article_date_count": sum(not is_blank(value) for value in news_dates),
+        "nonblank_stock_code_count": sum(not is_blank(value) for value in news_stock_codes),
+        "numeric_sentiment_count": len(news_numeric_sentiments),
+        "numeric_sentiment_min": min(news_numeric_sentiments) if news_numeric_sentiments else None,
+        "numeric_sentiment_max": max(news_numeric_sentiments) if news_numeric_sentiments else None,
+        "rows_after_4986_with_any_a_f_l_value": news_rows_after_4986,
+        "fixed_4986_formula_range_covers_current_data": news_last_any is None or news_last_any <= 4986,
+        "fixed_5000_formula_range_covers_current_data": news_last_any is None or news_last_any <= 5000,
+    }
+
     report = {
         "audit_target": audit_target,
         "sheet": TAB_NAME,
@@ -302,6 +358,7 @@ def main() -> int:
         "keyless_nonempty_last_rows": keyless_nonempty_rows[-10:],
         "columns": column_summaries,
         "formula_details": formula_details,
+        "news_history_source_audit": news_history_report,
         "approved_scoring_contract": {
             "scale": "0-100; 0 bearish, 50 neutral, 100 bullish",
             "weights_percent": {
@@ -322,6 +379,8 @@ def main() -> int:
     with open(report_path, "w", encoding="utf-8") as report_file:
         json.dump(report, report_file, indent=2, ensure_ascii=False)
 
+    print("News_History source-range audit:")
+    print(json.dumps(news_history_report, indent=2, ensure_ascii=False))
     print(f"Wrote sanitized formula and structure report: {report_path}")
     print(
         "NOTE: This is a read-only structural audit. It does not establish "
