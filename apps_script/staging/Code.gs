@@ -1255,6 +1255,18 @@ function prepareTelegramOutbox(data) {
     }
 
     if (status === "RETRYABLE_FAILED") {
+      if (attemptCount >= TELEGRAM_OUTBOX_MAX_ATTEMPTS) {
+        row[5] = "TERMINAL_FAILED";
+        row[13] = nowIso;
+        row[15] = "Maximum Telegram delivery attempts reached.";
+        writeTelegramOutboxRow_(sheet, rowNumber, row);
+        return jsonResponse({
+          success: true,
+          status: "TERMINAL_FAILED",
+          deliveredLevels: deliveredLevels,
+          lastError: row[15]
+        });
+      }
       if (nextAttemptAt > nowMs) {
         return jsonResponse({
           success: true,
@@ -1269,27 +1281,15 @@ function prepareTelegramOutbox(data) {
     if (status === "SENT" && newLevels.length > 0) {
       pendingLevels = [];
       status = "PENDING";
+      attemptCount = 0;
       row[5] = status;
+      row[6] = 0;
     }
 
     pendingLevels = pendingLevels.concat(
       newLevels.filter(level => !pendingLevels.includes(level))
     );
 
-    if (attemptCount >= TELEGRAM_OUTBOX_MAX_ATTEMPTS) {
-      row[5] = "TERMINAL_FAILED";
-      row[13] = nowIso;
-      row[15] = "Maximum Telegram delivery attempts reached.";
-      writeTelegramOutboxRow_(sheet, rowNumber, row);
-      return jsonResponse({
-        success: true,
-        status: "TERMINAL_FAILED",
-        deliveredLevels: deliveredLevels,
-        lastError: row[15]
-      });
-    }
-
-    attemptCount += 1;
     const newClaimToken = Utilities.getUuid();
     row[4] = safeSheetText(message);
     row[5] = "CLAIMED";
@@ -1348,11 +1348,27 @@ function startTelegramOutboxRequest(data) {
       return jsonResponse({ success: false, status: "EXPIRED", error: "Telegram outbox claim expired before send." });
     }
 
+    const attemptCount = Number(row[6] || 0);
+    if (!Number.isSafeInteger(attemptCount) || attemptCount >= TELEGRAM_OUTBOX_MAX_ATTEMPTS) {
+      row[5] = "TERMINAL_FAILED";
+      row[9] = "";
+      row[10] = "";
+      row[13] = now.toISOString();
+      row[15] = "Maximum Telegram delivery attempts reached.";
+      writeTelegramOutboxRow_(sheet, rowNumber, row);
+      return jsonResponse({ success: false, status: "TERMINAL_FAILED", error: row[15] });
+    }
+
     row[5] = "REQUEST_STARTED";
+    row[6] = attemptCount + 1;
     row[10] = new Date(now.getTime() + TELEGRAM_OUTBOX_REQUEST_LEASE_MS).toISOString();
     row[13] = now.toISOString();
     writeTelegramOutboxRow_(sheet, rowNumber, row);
-    return jsonResponse({ success: true, status: "REQUEST_STARTED" });
+    return jsonResponse({
+      success: true,
+      status: "REQUEST_STARTED",
+      attemptCount: attemptCount + 1
+    });
   } finally {
     lock.releaseLock();
   }
