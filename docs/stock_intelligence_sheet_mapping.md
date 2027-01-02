@@ -117,6 +117,23 @@ The exact sanitized formulas and source ranges are captured in `docs/stock_intel
 - S2 counts news articles using wildcard substring matching on News_History column F. T2 averages numeric sentiment from News_History column L for exact stock-code token matches. V:Z average News_History column L over the stated date windows.
 - Staging and production formulas are identical except for the fixed News_History end row: S2 and V:Z use row 4986 in staging and row 5000 in production. T2 uses open-ended ranges in both. Verify the News_History last populated row and replace fixed limits with a safe dynamic range in a separately tested staging change; do not silently harmonize production and staging.
 
+## Source-sheet verification — 2027-01-02
+
+The same read-only audit verified the source headers used by the formulas.
+
+**MainWatchlist A:R:** A SNO; B CODE; C STOCK; D QTY; E PRICE; F Change; G Day High; H 52 Week High; I Day Low%; J 52 Wk Low; K SMA; L 52WK Range; M Weekly % Change; N PE; O Volume; P Sector; Q Industry; R COMPANY.
+
+This confirms the formula mapping: A:D are sourced from MainWatchlist B/R/P/Q; H uses M/K/L; N uses F; O uses E/H; P uses E/J; Q uses K. The Stock_Intelligence formula dependencies are therefore consistent with these actual header labels.
+
+**News_History A:L:** A Published_Date; B Collected_Date; C Headline; D Source; E Article_URL; F Matched_Stock_Codes; G Matched_Stock_Names; H Relevance_Score; I Alert_Status; J Last_Analysed_Date; K AI_Sentiment; L AI_Sentiment_Score.
+
+Read-only row audit:
+- Staging grid: 986 rows; last nonblank A (Published_Date) row 692; F (Matched_Stock_Codes) row 694; L (AI_Sentiment_Score) row 544.
+- Production grid: 1000 rows; last nonblank A row 692; F row 692; L row 544.
+- Staging has two rows (693–694) with a stock-code field but no article date. The News_Article_Count formula S2 reads F only, so these incomplete rows may be counted. They were not modified or deleted; their origin needs inspection before any cleanup.
+- The S2 and V:Z formula ranges ending at row 4986 (staging) and 5000 (production) extend well beyond the current grid and last populated rows. Both ranges cover all currently observed rows, so there is no present truncation. The differing bounds are stale formula drift, not a current missing-data defect. Prefer a tested dynamic/open-ended range in a later staging-only formula change.
+- V2's label is News_24h, but its formula uses `TODAY()-1` through `TODAY()`, not `NOW()`. It is a calendar-date window, not a true rolling 24-hour window. W:Z are also calendar-day windows.
+
 ## Writer boundary and upsert status
 
 - The 192 nonblank Stock_Code values in A2:A193 are unique in both spreadsheets. A2 is formula-generated from MainWatchlist, so the application must never write to A or append a new Stock_Intelligence row.
