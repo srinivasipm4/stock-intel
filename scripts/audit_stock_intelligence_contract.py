@@ -51,6 +51,7 @@ def main() -> int:
     )
     client = gspread.authorize(credentials)
     spreadsheet = client.open_by_key(sheet_id)
+    audit_target = os.environ.get("AUDIT_TARGET", "unspecified").strip() or "unspecified"
     worksheet = spreadsheet.worksheet(TAB_NAME)
 
     # Separate formula and evaluated-value reads are both read-only.
@@ -91,7 +92,7 @@ def main() -> int:
         ):
             populated_rows += 1
 
-    print("PASS: staging Stock_Intelligence header matches documented A:Z order.")
+    print(f"PASS: {audit_target} Stock_Intelligence header matches documented A:Z order.")
     print(f"Worksheet: {TAB_NAME}")
     print(f"Data rows containing values or formulas: {populated_rows}")
 
