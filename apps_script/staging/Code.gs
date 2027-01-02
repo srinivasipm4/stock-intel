@@ -1165,21 +1165,22 @@ function prepareTelegramOutbox(data) {
     requestedLevels.some(level => eventValue > Number(level.replace("%", "")))
   );
 
-  if (
-    !alertKey || alertKey.length > 200 ||
-    !expectedPrefix || alertKey !== expectedAlertKey ||
-    !stockCode || stockCode.length > 80 ||
-    !validEventDate ||
-    !message.trim() || message.length > 4096 ||
-    (eventValue !== "" && !Number.isFinite(eventValue)) ||
-    (source === "MAINWATCHLIST" && (eventValue === "" || eventValue > -20.0)) ||
-    invalidWatchlistThreshold ||
-    (source === "WATCHLIST" && requestedLevels.length === 0) ||
-    (source === "MAINWATCHLIST" && requestedLevels.length !== 0)
-  ) {
+  const invalidReasons = [];
+  if (!alertKey || alertKey.length > 200) invalidReasons.push("alert_key");
+  if (!expectedPrefix || alertKey !== expectedAlertKey) invalidReasons.push("alert_key_binding");
+  if (!stockCode || stockCode.length > 80) invalidReasons.push("stock_code");
+  if (!validEventDate) invalidReasons.push("event_date");
+  if (!message.trim() || message.length > 4096) invalidReasons.push("message");
+  if (eventValue !== "" && !Number.isFinite(eventValue)) invalidReasons.push("event_value_not_finite");
+  if (source === "MAINWATCHLIST" && (eventValue === "" || eventValue > -20.0)) invalidReasons.push("mainwatchlist_threshold");
+  if (invalidWatchlistThreshold) invalidReasons.push("watchlist_threshold");
+  if (source === "WATCHLIST" && requestedLevels.length === 0) invalidReasons.push("watchlist_levels_missing");
+  if (source === "MAINWATCHLIST" && requestedLevels.length !== 0) invalidReasons.push("mainwatchlist_levels_must_be_empty");
+  if (invalidReasons.length) {
     return jsonResponse({
       success: false,
-      error: "Invalid Telegram outbox alert key, source, stock code, event date, message or levels."
+      error: "Invalid Telegram outbox alert metadata.",
+      details: invalidReasons
     });
   }
 
