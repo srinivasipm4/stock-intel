@@ -643,6 +643,7 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
     source: 'WATCHLIST',
     stockCode: 'NSE:ABC',
     eventDate: '2027-01-02',
+    eventValue: -2.5,
     message: 'Alert NSE:ABC crossed -2%',
     levels: ['-2%']
   };
@@ -681,6 +682,7 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
 
   const escalation = post(context, {
     ...payload,
+    eventValue: -5.2,
     message: 'Alert NSE:ABC crossed -5%',
     levels: ['-2%', '-5%']
   });
@@ -704,6 +706,58 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
   });
   assert.deepStrictEqual(Array.from(escalationCompleted.deliveredLevels), ['-2%', '-5%']);
   assert.strictEqual(sheet.rows.length, 2, 'one durable row per stock/day key');
+}
+
+function testTelegramOutboxRejectsDuplicateAlertKeys() {
+  const { context, sheet } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'watchlist|2027-01-02|NSE:DUP',
+    source: 'WATCHLIST',
+    stockCode: 'NSE:DUP',
+    eventDate: '2027-01-02',
+    eventValue: -2.4,
+    message: 'Duplicate-key safety test',
+    levels: ['-2%']
+  };
+  const first = post(context, payload);
+  assert.strictEqual(first.status, 'CLAIMED');
+  sheet.appendRow(sheet.rows[1].slice());
+
+  const duplicate = post(context, payload);
+  assert.strictEqual(duplicate.success, false);
+  assert.match(duplicate.error, /Duplicate Telegram_Outbox alert key/);
+  assert.strictEqual(sheet.rows.length, 3);
+}
+
+function testTelegramOutboxValidatesDeterministicKeyDateAndThresholdValue() {
+  const base = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'watchlist|2027-01-02|NSE:VALID',
+    source: 'WATCHLIST',
+    stockCode: 'NSE:VALID',
+    eventDate: '2027-01-02',
+    eventValue: -2.5,
+    message: 'Metadata validation test',
+    levels: ['-2%']
+  };
+
+  let context = initializedOutboxContext().context;
+  let result = post(context, { ...base, alertKey: 'watchlist|2027-01-02|NSE:OTHER' });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /Invalid Telegram outbox alert metadata/);
+
+  context = initializedOutboxContext().context;
+  result = post(context, { ...base, eventDate: '2027-99-99', alertKey: 'watchlist|2027-99-99|NSE:VALID' });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /Invalid Telegram outbox alert metadata/);
+
+  context = initializedOutboxContext().context;
+  result = post(context, { ...base, eventValue: -4.0, levels: ['-5%'] });
+  assert.strictEqual(result.success, false);
+  assert.match(result.error, /Invalid Telegram outbox alert metadata/);
 }
 
 function testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest() {
@@ -1027,6 +1081,8 @@ function run() {
   testNewRoutesRemainBehindExistingSharedSecretCheck();
   testTelegramOutboxInitializationRequiresExplicitConfirmation();
   testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations();
+testTelegramOutboxRejectsDuplicateAlertKeys();
+testTelegramOutboxValidatesDeterministicKeyDateAndThresholdValue();
   testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest();
   testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit();
   testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert();
