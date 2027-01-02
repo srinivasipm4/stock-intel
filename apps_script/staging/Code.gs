@@ -1155,6 +1155,14 @@ function prepareTelegramOutbox(data) {
     let rowNumber = findTelegramOutboxRow_(sheet, alertKey);
     let row;
 
+    if (rowNumber === -1 && data.allowCreate === false) {
+      return jsonResponse({
+        success: true,
+        status: "LEGACY_UNRECONCILED",
+        lastError: "This pending alert predates the outbox and has no delivery record; manual reconciliation is required."
+      });
+    }
+
     if (rowNumber === -1) {
       row = [
         safeSheetText(alertKey),
