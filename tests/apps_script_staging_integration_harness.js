@@ -26,6 +26,7 @@ function loadProject(options = {}) {
     deleteProperty(key) { properties.delete(key); }
   };
   const lock = makeLock();
+  let uuidCounter = 0;
   const context = {
     LockService: { getScriptLock() { return lock; } },
     PropertiesService: { getScriptProperties() { return scriptProperties; } },
@@ -57,6 +58,10 @@ function loadProject(options = {}) {
         if (format === 'yyyyMMdd') return d.toISOString().slice(0, 10).replace(/-/g, '');
         if (format === 'yyyy-MM-dd') return d.toISOString().slice(0, 10);
         throw new Error('Unexpected format: ' + format);
+      },
+      getUuid() {
+        uuidCounter += 1;
+        return 'test-uuid-' + uuidCounter;
       }
     },
     Logger: { log() {} },
@@ -112,6 +117,34 @@ function makeNewsHistorySheet(initialRows = [], maxColumns = 14) {
     appendRow(row) { rows.push(row.slice()); },
     deleteRow(rowNumber) { rows.splice(rowNumber - 1, 1); }
   };
+}
+
+function makeOutboxSpreadsheet(existingHeaders = null) {
+  const sheets = new Map();
+  if (existingHeaders) {
+    sheets.set('Telegram_Outbox', makeNewsHistorySheet([existingHeaders], 16));
+  }
+  return {
+    sheets,
+    getSheetByName(name) { return sheets.get(name) || null; },
+    insertSheet(name) {
+      const sheet = makeNewsHistorySheet([], 16);
+      sheets.set(name, sheet);
+      return sheet;
+    }
+  };
+}
+
+function initializedOutboxContext() {
+  const spreadsheet = makeOutboxSpreadsheet();
+  const { context } = loadProject({ spreadsheet });
+  const result = post(context, {
+    type: 'telegram_outbox_init',
+    secret: 'staging-secret',
+    confirm: 'CREATE_TELEGRAM_OUTBOX'
+  });
+  assert.strictEqual(result.success, true);
+  return { context, spreadsheet, sheet: spreadsheet.getSheetByName('Telegram_Outbox') };
 }
 
 function makeStagingTestRow(articleUrl, headline = 'Staging persistent write acceptance test', source = 'Staging Test') {
@@ -564,6 +597,211 @@ function testLatestDailyBatchIgnoresInvalidUpdatedAtDates() {
   assert.strictEqual(parsed.records[0].analysis, 'Latest analysis');
 }
 
+
+function testTelegramOutboxInitializationRequiresExplicitConfirmation() {
+  const spreadsheet = makeOutboxSpreadsheet();
+  const { context } = loadProject({ spreadsheet });
+  const denied = post(context, {
+    type: 'telegram_outbox_init',
+    secret: 'staging-secret'
+  });
+  assert.strictEqual(denied.success, false);
+  assert.strictEqual(spreadsheet.getSheetByName('Telegram_Outbox'), null);
+
+  const created = post(context, {
+    type: 'telegram_outbox_init',
+    secret: 'staging-secret',
+    confirm: 'CREATE_TELEGRAM_OUTBOX'
+  });
+  assert.strictEqual(created.success, true);
+  assert.strictEqual(created.created, true);
+  assert.deepStrictEqual(
+    spreadsheet.getSheetByName('Telegram_Outbox').rows[0],
+    [
+      'alert_key', 'source', 'stock_code', 'event_date', 'message_text',
+      'status', 'attempt_count', 'delivered_levels_json', 'pending_levels_json',
+      'claim_token', 'claim_expires_at', 'telegram_message_id', 'created_at',
+      'updated_at', 'next_attempt_at', 'last_error'
+    ]
+  );
+
+  const repeated = post(context, {
+    type: 'telegram_outbox_init',
+    secret: 'staging-secret',
+    confirm: 'CREATE_TELEGRAM_OUTBOX'
+  });
+  assert.strictEqual(repeated.success, true);
+  assert.strictEqual(repeated.created, false);
+}
+
+function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations() {
+  const { context, sheet } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'watchlist|2027-01-02|NSE:ABC',
+    source: 'WATCHLIST',
+    stockCode: 'NSE:ABC',
+    eventDate: '2027-01-02',
+    message: 'Alert NSE:ABC crossed -2%',
+    levels: ['-2%']
+  };
+  const first = post(context, payload);
+  assert.strictEqual(first.status, 'CLAIMED');
+  assert.strictEqual(first.attemptCount, 1);
+  assert.deepStrictEqual(first.pendingLevels, ['-2%']);
+
+  const concurrent = post(context, payload);
+  assert.strictEqual(concurrent.status, 'IN_PROGRESS');
+  assert.strictEqual(sheet.rows.length, 2);
+
+  const started = post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: first.claimToken
+  });
+  assert.strictEqual(started.success, true);
+  assert.strictEqual(started.status, 'REQUEST_STARTED');
+
+  const completed = post(context, {
+    type: 'telegram_outbox_complete',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: first.claimToken,
+    messageId: '1001'
+  });
+  assert.strictEqual(completed.success, true);
+  assert.strictEqual(completed.status, 'SENT');
+  assert.deepStrictEqual(completed.deliveredLevels, ['-2%']);
+
+  const duplicate = post(context, payload);
+  assert.strictEqual(duplicate.status, 'SENT');
+  assert.strictEqual(duplicate.messageId, '1001');
+
+  const escalation = post(context, {
+    ...payload,
+    message: 'Alert NSE:ABC crossed -5%',
+    levels: ['-2%', '-5%']
+  });
+  assert.strictEqual(escalation.status, 'CLAIMED');
+  assert.deepStrictEqual(escalation.deliveredLevels, ['-2%']);
+  assert.deepStrictEqual(escalation.pendingLevels, ['-5%']);
+
+  const escalationStarted = post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: escalation.claimToken
+  });
+  assert.strictEqual(escalationStarted.success, true);
+  const escalationCompleted = post(context, {
+    type: 'telegram_outbox_complete',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: escalation.claimToken,
+    messageId: '1002'
+  });
+  assert.deepStrictEqual(escalationCompleted.deliveredLevels, ['-2%', '-5%']);
+  assert.strictEqual(sheet.rows.length, 2, 'one durable row per stock/day key');
+}
+
+function testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest() {
+  const { context, sheet } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'mainwatchlist|2027-01-02|NSE:XYZ',
+    source: 'MAINWATCHLIST',
+    stockCode: 'NSE:XYZ',
+    eventDate: '2027-01-02',
+    message: 'MainWatchlist weekly -20% alert',
+    levels: []
+  };
+  const first = post(context, payload);
+  assert.strictEqual(first.status, 'CLAIMED');
+  sheet.rows[1][10] = new Date(Date.now() - 1000).toISOString();
+
+  const reclaimed = post(context, payload);
+  assert.strictEqual(reclaimed.status, 'CLAIMED');
+  assert.notStrictEqual(reclaimed.claimToken, first.claimToken);
+  assert.strictEqual(reclaimed.attemptCount, 2);
+
+  const started = post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: reclaimed.claimToken
+  });
+  assert.strictEqual(started.success, true);
+  sheet.rows[1][10] = new Date(Date.now() - 1000).toISOString();
+
+  const uncertain = post(context, payload);
+  assert.strictEqual(uncertain.status, 'UNKNOWN');
+  const repeated = post(context, payload);
+  assert.strictEqual(repeated.status, 'UNKNOWN');
+  assert.strictEqual(sheet.rows[1][5], 'UNKNOWN');
+}
+
+function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
+  const { context, sheet } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'mainwatchlist|2027-01-02|NSE:RETRY',
+    source: 'MAINWATCHLIST',
+    stockCode: 'NSE:RETRY',
+    eventDate: '2027-01-02',
+    message: 'Retryable alert',
+    levels: []
+  };
+
+  let claim = post(context, payload);
+  assert.strictEqual(claim.status, 'CLAIMED');
+  post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken
+  });
+  const failed = post(context, {
+    type: 'telegram_outbox_fail',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken,
+    failureClass: 'RETRYABLE',
+    retryAfterSeconds: 60,
+    error: 'Telegram rate limited'
+  });
+  assert.strictEqual(failed.status, 'RETRYABLE_FAILED');
+  assert.strictEqual(post(context, payload).status, 'RETRY_WAIT');
+
+  sheet.rows[1][14] = new Date(Date.now() - 1000).toISOString();
+  claim = post(context, payload);
+  assert.strictEqual(claim.status, 'CLAIMED');
+  assert.strictEqual(claim.attemptCount, 2);
+}
+
+function testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema() {
+  const spreadsheet = makeOutboxSpreadsheet(['wrong-header']);
+  const { context } = loadProject({ spreadsheet });
+  const denied = post(context, {
+    type: 'telegram_outbox_get',
+    secret: 'incorrect',
+    alertKey: 'watchlist|2027-01-02|NSE:ABC'
+  });
+  assert.strictEqual(denied.success, false);
+  assert.strictEqual(denied.error, 'Unauthorized');
+
+  const malformed = post(context, {
+    type: 'telegram_outbox_get',
+    secret: 'staging-secret',
+    alertKey: 'watchlist|2027-01-02|NSE:ABC'
+  });
+  assert.strictEqual(malformed.success, false);
+  assert.match(malformed.error, /header mismatch/);
+}
+
 function run() {
   testStagingConfigDoesNotPointAtProduction();
   testStagingInspectIsScopedToTheExactRunArticleUrl();
@@ -572,6 +810,11 @@ function run() {
   testCleanupPreservesPreexistingRowWithMatchingUrlButDifferentMarkers();
   testInvalidStagingTestRunUuidCannotInspectOrDelete();
   testNewRoutesRemainBehindExistingSharedSecretCheck();
+  testTelegramOutboxInitializationRequiresExplicitConfirmation();
+  testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations();
+  testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest();
+  testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit();
+  testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
   testBulkArchiveMergesExistingAndIntraBatchDuplicates();
