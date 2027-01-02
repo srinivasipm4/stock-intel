@@ -279,19 +279,19 @@ class TelegramOutboxDeliveryTests(unittest.TestCase):
 
     def test_manual_reconciliation_requires_explicit_operator_decision(self):
         requests_client = FakeRequests([
-            FakeResponse({"success": True, "status": "SENT", "messageId": "manual-1"})
+            FakeResponse({"success": True, "status": "SENT", "messageId": "1234"})
         ])
         namespace = load_outbox_helpers(requests_client)
         result = namespace["reconcile_telegram_outbox"](
             "mainwatchlist|2027-01-02|NSE:ABC",
             "MARK_SENT",
-            "manual-1",
+            "1234",
         )
         self.assertEqual(result["status"], "SENT")
         payload = requests_client.calls[0]["json"]
         self.assertEqual(payload["type"], "telegram_outbox_reconcile")
         self.assertEqual(payload["confirm"], "MARK_SENT")
-        self.assertEqual(payload["messageId"], "manual-1")
+        self.assertEqual(payload["messageId"], "1234")
 
     def test_complete_failure_after_telegram_acceptance_is_ambiguous(self):
         requests_client = FakeRequests([
