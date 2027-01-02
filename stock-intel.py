@@ -3422,7 +3422,7 @@ def send_telegram_message(
         "type": "telegram_outbox_prepare",
         "alertKey": alert_key,
         "source": source,
-        "stockCode": stock_code,
+        "stockCode": str(stock_code).strip().upper(),
         "eventDate": event_date,
         "eventValue": event_value,
         "message": message,
