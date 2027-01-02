@@ -187,9 +187,10 @@ class MainWatchlistAiQueueGuardrailTests(unittest.TestCase):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")
         end = SOURCE.index("# Main alert engine", start)
         body = SOURCE[start:end]
-        self.assertLess(body.index('"ALERT_PENDING"'), body.index("send_telegram_message(message)"))
+        self.assertLess(body.index('"ALERT_PENDING"'), body.index("send_telegram_message("))
         self.assertIn('if crossed_weekly_threshold:', body)
-        self.assertIn('"TELEGRAM_SENT", "ALERT_PENDING"', body)
+        self.assertIn('today_record.get("status") == "TELEGRAM_SENT"', body)
+        self.assertIn('stock.get("_legacy_pending_without_outbox")', body)
 
     def test_mainwatchlist_news_archive_does_not_run_broad_sentiment_ai(self):
         start = SOURCE.index("def run_daily_mainwatchlist_batch():")

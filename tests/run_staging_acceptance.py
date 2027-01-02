@@ -11,6 +11,8 @@ import argparse
 import os
 import sys
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import requests
@@ -319,6 +321,223 @@ def run_persistent_acceptance(
         )
 
 
+def cleanup_telegram_outbox_test(
+    session: Any,
+    endpoint: str,
+    secret: str,
+    test_run_id: str,
+    event_date: str,
+) -> None:
+    run_id = validate_run_id(test_run_id)
+    last_reason = "cleanup was not acknowledged"
+    for attempt in (1, 2):
+        acknowledged = False
+        retryable = True
+        try:
+            result = _post_json(
+                session,
+                endpoint,
+                secret,
+                {
+                    "type": "staging_test_outbox_cleanup",
+                    "testRunId": run_id,
+                    "eventDate": event_date,
+                },
+            )
+            deleted = result.get("deleted")
+            if (
+                result.get("success") is True
+                and isinstance(deleted, int)
+                and not isinstance(deleted, bool)
+                and deleted in (0, 1)
+            ):
+                acknowledged = True
+            else:
+                last_reason = "outbox cleanup response was malformed"
+        except RequestFailure as error:
+            last_reason = str(error)
+            retryable = error.cleanup_retryable
+            if error.status_code == 429:
+                raise CleanupFailure(
+                    f"Telegram outbox cleanup for test-run UUID {run_id} received HTTP 429; no retry was made."
+                ) from None
+
+        try:
+            status = _post_json(
+                session,
+                endpoint,
+                secret,
+                {
+                    "type": "telegram_outbox_get",
+                    "alertKey": f"watchlist|{event_date}|NSE:STAGINGTEST-{run_id}",
+                },
+            )
+        except RequestFailure as error:
+            last_reason = str(error)
+            if error.status_code == 429:
+                raise CleanupFailure(
+                    f"Telegram outbox cleanup verification for test-run UUID {run_id} received HTTP 429; no retry was made."
+                ) from None
+            retryable = retryable and error.cleanup_retryable
+            status = None
+
+        if acknowledged and isinstance(status, dict) and status.get("status") == "NOT_FOUND":
+            return
+        if isinstance(status, dict) and status.get("status") != "NOT_FOUND":
+            last_reason = "staging outbox test row remains after cleanup"
+        if attempt == 2 or not retryable:
+            break
+
+    raise CleanupFailure(
+        f"Telegram outbox cleanup failed for test-run UUID {run_id}: {last_reason}; removal was not confirmed."
+    )
+
+
+def run_telegram_outbox_acceptance(
+    session: Any,
+    endpoint: str,
+    secret: str,
+    test_run_id: str,
+) -> None:
+    """Exercise outbox persistence and deduplication without calling Telegram."""
+    run_id = validate_run_id(test_run_id)
+    event_date = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+    stock_code = f"NSE:STAGINGTEST-{run_id}"
+    alert_key = f"watchlist|{event_date}|{stock_code}"
+    message = f"STAGING_OUTBOX_TEST:{run_id}"
+    message_id = f"staging-test-{run_id}"
+    cleanup_needed = False
+    primary_failure: StagingAcceptanceError | None = None
+
+    try:
+        initialized = _post_json(
+            session,
+            endpoint,
+            secret,
+            {
+                "type": "telegram_outbox_init",
+                "confirm": "CREATE_TELEGRAM_OUTBOX",
+            },
+        )
+        if initialized.get("success") is not True:
+            raise StagingAcceptanceError("Telegram outbox initialization failed.")
+        cleanup_needed = True
+
+        prepared = _post_json(
+            session,
+            endpoint,
+            secret,
+            {
+                "type": "telegram_outbox_prepare",
+                "alertKey": alert_key,
+                "source": "WATCHLIST",
+                "stockCode": stock_code,
+                "eventDate": event_date,
+                "eventValue": -2.4,
+                "message": message,
+                "levels": ["-2%"],
+                "allowCreate": True,
+            },
+        )
+        if (
+            prepared.get("success") is not True
+            or prepared.get("status") != "CLAIMED"
+            or not prepared.get("claimToken")
+            or prepared.get("pendingLevels") != ["-2%"]
+        ):
+            raise StagingAcceptanceError("Telegram outbox did not create a valid staging claim.")
+
+        claim_token = str(prepared["claimToken"])
+        started = _post_json(
+            session,
+            endpoint,
+            secret,
+            {
+                "type": "telegram_outbox_start",
+                "alertKey": alert_key,
+                "claimToken": claim_token,
+            },
+        )
+        if started.get("success") is not True or started.get("status") != "REQUEST_STARTED":
+            raise StagingAcceptanceError("Telegram outbox did not persist request-start state.")
+
+        completed = _post_json(
+            session,
+            endpoint,
+            secret,
+            {
+                "type": "telegram_outbox_complete",
+                "alertKey": alert_key,
+                "claimToken": claim_token,
+                "messageId": message_id,
+            },
+        )
+        if (
+            completed.get("success") is not True
+            or completed.get("status") != "SENT"
+            or completed.get("messageId") != message_id
+            or completed.get("deliveredLevels") != ["-2%"]
+        ):
+            raise StagingAcceptanceError("Telegram outbox did not persist the completed staging delivery.")
+
+        inspected = _post_json(
+            session,
+            endpoint,
+            secret,
+            {"type": "telegram_outbox_get", "alertKey": alert_key},
+        )
+        if (
+            inspected.get("success") is not True
+            or inspected.get("status") != "SENT"
+            or inspected.get("messageId") != message_id
+            or inspected.get("deliveredLevels") != ["-2%"]
+            or inspected.get("eventValue") != -2.4
+        ):
+            raise StagingAcceptanceError("Telegram outbox persisted state did not match the staging test.")
+
+        duplicate = _post_json(
+            session,
+            endpoint,
+            secret,
+            {
+                "type": "telegram_outbox_prepare",
+                "alertKey": alert_key,
+                "source": "WATCHLIST",
+                "stockCode": stock_code,
+                "eventDate": event_date,
+                "eventValue": -2.4,
+                "message": message,
+                "levels": ["-2%"],
+                "allowCreate": True,
+            },
+        )
+        if (
+            duplicate.get("success") is not True
+            or duplicate.get("status") != "SENT"
+            or duplicate.get("messageId") != message_id
+        ):
+            raise StagingAcceptanceError("Telegram outbox duplicate delivery was not suppressed.")
+    except StagingAcceptanceError as error:
+        primary_failure = error
+    except Exception:
+        primary_failure = StagingAcceptanceError("The Telegram outbox staging acceptance check failed.")
+
+    if cleanup_needed:
+        try:
+            cleanup_telegram_outbox_test(
+                session, endpoint, secret, run_id, event_date
+            )
+        except CleanupFailure:
+            raise CleanupFailure(
+                f"The Telegram outbox acceptance check failed or cleanup could not be confirmed for test-run UUID {run_id}."
+            ) from None
+
+    if primary_failure:
+        raise StagingAcceptanceError(
+            f"{primary_failure} The staging outbox test row was removed and absence was verified for test-run UUID {run_id}."
+        )
+
+
 def run_acceptance(session: Any, endpoint: str | None, secret: str | None) -> None:
     canonical_endpoint, secret = validate_configuration(endpoint, secret)
 
@@ -392,6 +611,9 @@ def run_acceptance(session: Any, endpoint: str | None, secret: str | None) -> No
 
     test_run_id = uuid.uuid4().hex
     run_persistent_acceptance(session, canonical_endpoint, secret, test_run_id)
+    run_telegram_outbox_acceptance(
+        session, canonical_endpoint, secret, test_run_id
+    )
 
     oversized = _post_json(
         session,

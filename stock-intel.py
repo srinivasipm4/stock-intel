@@ -3322,32 +3322,298 @@ Rules:
 # Telegram notification
 # --------------------------------------------------
 
-def send_telegram_message(message):
-    url = (
+class TelegramOutboxError(RuntimeError):
+    """A Telegram alert was not sent because the durable outbox blocked it."""
+
+
+class TelegramDeliveryUncertain(TelegramOutboxError):
+    """Telegram may have accepted the message; automatic resend is prohibited."""
+
+
+def telegram_outbox_request(payload):
+    """Call the authenticated Apps Script outbox endpoint and validate its response."""
+    request_payload = dict(payload)
+    request_payload["secret"] = ALERT_API_SECRET
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json=request_payload,
+        timeout=45
+    )
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("success") is not True:
+        error = result.get("error", "Apps Script outbox request was not confirmed.") if isinstance(result, dict) else "Invalid Apps Script outbox response."
+        raise TelegramOutboxError(str(error))
+    return result
+
+
+def get_mainwatchlist_outbox_records(run_date):
+    """Read the last seven days of MainWatchlist outbox events for safe retries."""
+    current_day = datetime.strptime(run_date, "%Y-%m-%d").date()
+    from_date = (current_day - timedelta(days=7)).strftime("%Y-%m-%d")
+    result = telegram_outbox_request({
+        "type": "telegram_outbox_list_mainwatchlist",
+        "fromDate": from_date,
+        "toDate": run_date
+    })
+    records = result.get("records", [])
+    if not isinstance(records, list):
+        raise TelegramOutboxError("MainWatchlist outbox list response is malformed.")
+    return records
+
+
+def reconcile_telegram_outbox(alert_key, confirm, message_id=None):
+    """Explicitly resolve an UNKNOWN outbox item after operator verification."""
+    payload = {
+        "type": "telegram_outbox_reconcile",
+        "alertKey": str(alert_key or "").strip(),
+        "confirm": str(confirm or "").strip().upper()
+    }
+    if message_id not in (None, ""):
+        payload["messageId"] = str(message_id)
+    return telegram_outbox_request(payload)
+
+
+def redact_telegram_error(error):
+    """Prevent bot/API credentials from entering the durable outbox error column."""
+    message = str(error)
+    for secret in (TELEGRAM_TOKEN, ALERT_API_SECRET):
+        if secret:
+            message = message.replace(str(secret), "[REDACTED]")
+    return message[:500]
+
+
+def mark_telegram_outbox_failure(alert_key, claim_token, failure_class, error, retry_after_seconds=None):
+    """Best-effort durable failure transition; stale REQUEST_STARTED is later made UNKNOWN."""
+    payload = {
+        "type": "telegram_outbox_fail",
+        "alertKey": alert_key,
+        "claimToken": claim_token,
+        "failureClass": failure_class,
+        "error": redact_telegram_error(error)
+    }
+    if retry_after_seconds is not None:
+        payload["retryAfterSeconds"] = retry_after_seconds
+    try:
+        return telegram_outbox_request(payload)
+    except Exception:
+        logging.exception(
+            "Could not persist Telegram outbox failure state for %s; "
+            "the Apps Script lease will recover it conservatively.",
+            alert_key
+        )
+        return None
+
+
+def send_telegram_message(
+    message,
+    *,
+    alert_key,
+    source,
+    stock_code,
+    event_date,
+    event_value=None,
+    levels=None,
+    allow_create=True
+):
+    """Deliver through the durable outbox; never retry an ambiguous Telegram send."""
+    levels = list(levels or [])
+    prepared = telegram_outbox_request({
+        "type": "telegram_outbox_prepare",
+        "alertKey": alert_key,
+        "source": source,
+        "stockCode": str(stock_code).strip().upper(),
+        "eventDate": event_date,
+        "eventValue": event_value,
+        "message": message,
+        "levels": levels,
+        "allowCreate": bool(allow_create)
+    })
+
+    status = str(prepared.get("status", "")).upper()
+    if status == "SENT":
+        message_id = prepared.get("messageId")
+        if message_id in (None, ""):
+            raise TelegramDeliveryUncertain(
+                f"Outbox reports SENT without a Telegram message ID for {alert_key}."
+            )
+        return {
+            "message_id": int(message_id) if str(message_id).isdigit() else message_id,
+            "delivered_levels": list(prepared.get("deliveredLevels", [])),
+            "sent_at": prepared.get("sentAt", ""),
+            "already_sent": True
+        }
+
+    if status == "UNKNOWN":
+        raise TelegramDeliveryUncertain(
+            f"Telegram delivery for {alert_key} is ambiguous; automatic resend is blocked. "
+            f"{prepared.get('lastError', '')}"
+        )
+    if status == "LEGACY_UNRECONCILED":
+        raise TelegramDeliveryUncertain(
+            f"Legacy pending alert {alert_key} has no outbox record; manual reconciliation is required."
+        )
+    if status in {"IN_PROGRESS", "RETRY_WAIT", "TERMINAL_FAILED"}:
+        raise TelegramOutboxError(
+            f"Telegram outbox is not ready to send {alert_key}: {status}."
+        )
+    if status != "CLAIMED" or not prepared.get("claimToken"):
+        raise TelegramOutboxError(
+            f"Unexpected Telegram outbox state for {alert_key}: {status or 'missing status'}."
+        )
+
+    claim_token = str(prepared["claimToken"])
+    try:
+        started = telegram_outbox_request({
+            "type": "telegram_outbox_start",
+            "alertKey": alert_key,
+            "claimToken": claim_token
+        })
+    except Exception as error:
+        # The start request may have committed even if its response was lost.
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Could not confirm outbox request-start transition: {error}"
+        )
+        raise TelegramDeliveryUncertain(
+            f"Could not confirm send authorization for {alert_key}; no Telegram request was sent."
+        ) from error
+
+    if started.get("status") != "REQUEST_STARTED":
+        raise TelegramOutboxError(
+            f"Telegram outbox did not authorize the send for {alert_key}."
+        )
+
+    telegram_url = (
         f"https://api.telegram.org/bot"
         f"{TELEGRAM_TOKEN}/sendMessage"
     )
+    try:
+        response = requests.post(
+            telegram_url,
+            json={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": message
+            },
+            timeout=30
+        )
+    except Exception as error:
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram request outcome is ambiguous: {error}"
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram request outcome is ambiguous for {alert_key}; automatic resend is blocked."
+        ) from error
 
-    response = requests.post(
-        url,
-        json={
-            "chat_id": TELEGRAM_CHAT_ID,
-            "text": message
-        },
-        timeout=30
-    )
+    status_code = int(getattr(response, "status_code", 200))
+    try:
+        result = response.json()
+    except Exception as error:
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram response could not be parsed (HTTP {status_code}): {error}"
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram response could not be interpreted for {alert_key}; automatic resend is blocked."
+        ) from error
 
-    response.raise_for_status()
+    error_code = result.get("error_code") if isinstance(result, dict) else None
+    if status_code == 429 or error_code == 429:
+        parameters = result.get("parameters", {}) if isinstance(result, dict) else {}
+        retry_after = parameters.get("retry_after", 60)
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "RETRYABLE",
+            result.get("description", "Telegram rate limit") if isinstance(result, dict) else "Telegram rate limit",
+            retry_after_seconds=retry_after
+        )
+        raise TelegramOutboxError(
+            f"Telegram rate limited {alert_key}; retry is deferred by the outbox."
+        )
 
-    result = response.json()
+    if status_code >= 500:
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram returned HTTP {status_code}; delivery outcome is ambiguous."
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram returned HTTP {status_code} for {alert_key}; automatic resend is blocked."
+        )
 
-    if not result.get("ok"):
-        raise RuntimeError("Telegram did not confirm message delivery.")
+    if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram returned a malformed response (HTTP {status_code})."
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram returned a malformed response for {alert_key}; automatic resend is blocked."
+        )
+
+    if status_code >= 400 or not result.get("ok"):
+        description = result.get(
+            "description",
+            f"Telegram rejected the request (HTTP {status_code})."
+        )
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "TERMINAL", description
+        )
+        raise TelegramOutboxError(
+            f"Telegram rejected {alert_key}: {description}"
+        )
 
     sent_message = result.get("result", {})
-    message_id = sent_message.get("message_id")
+    message_id = sent_message.get("message_id") if isinstance(sent_message, dict) else None
+    if message_id in (None, ""):
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            "Telegram returned ok=true without a message_id."
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram did not return a message ID for {alert_key}; automatic resend is blocked."
+        )
+
+    try:
+        completed = telegram_outbox_request({
+            "type": "telegram_outbox_complete",
+            "alertKey": alert_key,
+            "claimToken": claim_token,
+            "messageId": str(message_id)
+        })
+        if not isinstance(completed, dict) or completed.get("status") != "SENT":
+            raise RuntimeError(
+                "Outbox completion returned an unexpected state: "
+                + (str(completed.get("status")) if isinstance(completed, dict) else "invalid response")
+            )
+    except Exception as error:
+        unknown_detail = (
+            f"Telegram accepted message_id={message_id}, but outbox completion "
+            f"was not confirmed: {error}"
+        )
+        try:
+            mark_telegram_outbox_failure(
+                alert_key, claim_token, "UNKNOWN", unknown_detail
+            )
+        except Exception:
+            logging.exception(
+                "Could not persist UNKNOWN outbox state for alert %s (message_id=%s).",
+                alert_key, message_id
+            )
+        logging.exception(
+            "Telegram accepted alert %s (message_id=%s) but outbox completion was not confirmed.",
+            alert_key, message_id
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram accepted {alert_key} with message_id={message_id}, "
+            "but outbox completion could not be confirmed. Manual reconciliation is required."
+        ) from error
+
     log_telegram_message("SEND", message_id, message)
-    return message_id
+    return {
+        "message_id": int(message_id) if str(message_id).isdigit() else message_id,
+        "delivered_levels": list(completed.get("deliveredLevels", [])),
+        "sent_at": completed.get("sentAt", ""),
+        "already_sent": False
+    }
 
 
 def edit_telegram_message(message_id, message):
@@ -4591,21 +4857,53 @@ def has_new_weekly_decline_crossing(current_change, previous_change, previous_da
     return not (0 <= age_days <= int(lookback_days) and previous <= float(threshold))
 
 
-def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days=7):
-    """Retry an unfinished priority event within its original seven-day window."""
+def should_retry_mainwatchlist_priority(
+    previous_record,
+    run_date,
+    outbox_record=None,
+    lookback_days=7
+):
+    """Retry an unfinished priority event using its original crossing evidence."""
     previous_record = previous_record or {}
     if str(previous_record.get("priority", "")).strip().upper() != "PRIORITY":
         return False
-    if str(previous_record.get("status", "")).strip().upper() not in {"ERROR", "ANALYSED"}:
+
+    status = str(previous_record.get("status", "")).strip().upper()
+    current_day = _normalise_daily_log_date(run_date)
+    if not current_day:
         return False
-    # A retry must retain evidence of the original <= -20% reading. Never
-    # promote an incomplete or above-threshold record into a Telegram alert.
+
+    if status == "ALERT_PENDING":
+        # ALERT_PENDING may represent a Telegram request that succeeded before
+        # the daily log update failed. Retry only when the durable outbox proves
+        # the original event exists; never create a new row for legacy pending.
+        if not isinstance(outbox_record, dict):
+            return False
+        original_crossing = parse_percentage(outbox_record.get("eventValue"))
+        previous_day = _normalise_daily_log_date(outbox_record.get("eventDate"))
+        if original_crossing is None or original_crossing > -20.0:
+            return False
+        if not previous_day:
+            return False
+        try:
+            age_days = (
+                datetime.strptime(current_day, "%Y-%m-%d").date()
+                - datetime.strptime(previous_day, "%Y-%m-%d").date()
+            ).days
+        except ValueError:
+            return False
+        return 0 <= age_days <= int(lookback_days)
+
+    if status not in {"ERROR", "ANALYSED"}:
+        return False
+
+    # ERROR/ANALYSED records have not reached the pre-send ALERT_PENDING
+    # transition, so creating their first outbox record is safe.
     original_crossing = parse_percentage(previous_record.get("weeklyChange"))
     if original_crossing is None or original_crossing > -20.0:
         return False
     previous_day = _normalise_daily_log_date(previous_record.get("runDate"))
-    current_day = _normalise_daily_log_date(run_date)
-    if not previous_day or not current_day:
+    if not previous_day:
         return False
     try:
         age_days = (
@@ -4736,6 +5034,33 @@ def run_daily_mainwatchlist_batch():
         for row in get_daily_batch_progress(run_date, records=progress_records)
     }
 
+    # The outbox retains the original crossing date/value when a pending alert
+    # is retried on later days. A missing outbox row for a legacy ALERT_PENDING
+    # record is deliberately not recreated, because its prior delivery may be
+    # ambiguous and a blind resend could duplicate a Telegram message.
+    try:
+        mainwatchlist_outbox_records = get_mainwatchlist_outbox_records(run_date)
+    except Exception as error:
+        logging.warning(
+            "Could not read MainWatchlist Telegram outbox retry records; "
+            "legacy ALERT_PENDING rows will not be retried: %s",
+            error
+        )
+        mainwatchlist_outbox_records = []
+    outbox_by_code = {}
+    for outbox_record in mainwatchlist_outbox_records:
+        outbox_code = str(outbox_record.get("stockCode", "")).strip()
+        outbox_date = _normalise_daily_log_date(outbox_record.get("eventDate"))
+        if not outbox_code or not outbox_date:
+            continue
+        existing_outbox = outbox_by_code.get(outbox_code)
+        existing_outbox_date = (
+            _normalise_daily_log_date(existing_outbox.get("eventDate"))
+            if existing_outbox else ""
+        )
+        if not existing_outbox or outbox_date > existing_outbox_date:
+            outbox_by_code[outbox_code] = outbox_record
+
     # Check the weekly threshold across the full universe before any AI call.
     # Fresh crossings and eligible retries are selected first. The normal
     # rotation follows, with a dynamic quota that covers the whole universe
@@ -4744,6 +5069,16 @@ def run_daily_mainwatchlist_batch():
     for stock in all_stocks:
         code = str(stock.get("CODE", "")).strip()
         previous = previous_by_code.get(code, {})
+        previous_status = str(previous.get("status", "")).strip().upper()
+        outbox_record = outbox_by_code.get(code)
+        today_record = today_by_code.get(code, {})
+        legacy_pending_without_outbox = (
+            (
+                previous_status == "ALERT_PENDING" or
+                str(today_record.get("status", "")).strip().upper() == "ALERT_PENDING"
+            )
+            and not outbox_record
+        )
         fresh_crossing = has_new_weekly_decline_crossing(
             stock.get("Weekly % Change"),
             previous.get("weeklyChange"),
@@ -4752,29 +5087,53 @@ def run_daily_mainwatchlist_batch():
             threshold=-20.0,
             lookback_days=7
         )
-        # An AI/logging failure or an unsent alert is unfinished work, not a
-        # second crossing. Retry it within the same seven-day event window.
+        if legacy_pending_without_outbox:
+            fresh_crossing = False
+        # ERROR/ANALYSED retries are safe to create because they never reached
+        # the pre-send ALERT_PENDING state. ALERT_PENDING retries require the
+        # existing durable outbox record and retain its original event key.
+        retry_record = (
+            today_record
+            if str(today_record.get("status", "")).strip().upper() == "ALERT_PENDING"
+            else previous
+        )
+        retry_status = str(retry_record.get("status", "")).strip().upper()
         retry_priority = (
             not fresh_crossing
-            and should_retry_mainwatchlist_priority(previous, run_date)
+            and not legacy_pending_without_outbox
+            and should_retry_mainwatchlist_priority(
+                retry_record, run_date, outbox_record=outbox_record
+            )
         )
         stock["_fresh_weekly_crossing"] = fresh_crossing or retry_priority
-        # Preserve the original event reading on retries. The live weekly
-        # reading may have recovered above -20% while the original event is
-        # still eligible for its one permitted completion attempt.
-        stock["_priority_crossing_value"] = (
-            parse_percentage(stock.get("Weekly % Change"))
-            if fresh_crossing
-            else parse_percentage(previous.get("weeklyChange"))
-            if retry_priority
-            else None
-        )
-        stock["_priority_crossing_date"] = (
-            run_date if fresh_crossing
-            else _normalise_daily_log_date(previous.get("runDate"))
-            if retry_priority
-            else ""
-        )
+        stock["_retry_priority"] = retry_priority
+        stock["_outbox_record"] = outbox_record
+        stock["_legacy_pending_without_outbox"] = legacy_pending_without_outbox
+        if fresh_crossing:
+            crossing_value = parse_percentage(stock.get("Weekly % Change"))
+            crossing_date = run_date
+            allow_outbox_create = True
+            tavily_eligible = not bool(today_by_code.get(code, {}).get("analysis"))
+        elif retry_priority and retry_status == "ALERT_PENDING":
+            crossing_value = parse_percentage(outbox_record.get("eventValue"))
+            crossing_date = _normalise_daily_log_date(outbox_record.get("eventDate"))
+            allow_outbox_create = False
+            tavily_eligible = False
+        elif retry_priority:
+            crossing_value = parse_percentage(previous.get("weeklyChange"))
+            crossing_date = _normalise_daily_log_date(previous.get("runDate"))
+            allow_outbox_create = True
+            tavily_eligible = not bool(previous.get("analysis"))
+        else:
+            crossing_value = None
+            crossing_date = ""
+            allow_outbox_create = False
+            tavily_eligible = False
+
+        stock["_priority_crossing_value"] = crossing_value
+        stock["_priority_crossing_date"] = crossing_date
+        stock["_allow_outbox_create"] = allow_outbox_create
+        stock["_tavily_eligible"] = tavily_eligible
         if stock["_fresh_weekly_crossing"]:
             fresh_crossing_count += 1
 
@@ -4802,7 +5161,8 @@ def run_daily_mainwatchlist_batch():
     # already confirmed or awaiting reconciliation on this run date.
     tavily_eligible_stocks = [
         stock for stock in stocks
-        if today_by_code.get(str(stock.get("CODE", "")).strip(), {}).get("status")
+        if bool(stock.get("_tavily_eligible", False))
+        and today_by_code.get(str(stock.get("CODE", "")).strip(), {}).get("status")
         not in ("TELEGRAM_SENT", "ALERT_PENDING")
     ]
     # Tavily Advanced Search is reserved exclusively for fresh weekly
@@ -4900,12 +5260,20 @@ def run_daily_mainwatchlist_batch():
         crossed_weekly_threshold = is_fresh_priority
 
         today_record = today_by_code.get(code, {})
-        if today_record.get("status") in ("TELEGRAM_SENT", "ALERT_PENDING"):
+        previous_record = previous_by_code.get(code, {})
+        if today_record.get("status") == "TELEGRAM_SENT":
             skipped += 1
             logging.info(
-                "Skipping %s (%s): Telegram delivery is already confirmed "
-                "or pending reconciliation (%s).",
-                name, code, today_record.get("status")
+                "Skipping %s (%s): Telegram delivery is already confirmed.",
+                name, code
+            )
+            continue
+        if stock.get("_legacy_pending_without_outbox"):
+            skipped += 1
+            logging.warning(
+                "Skipping %s (%s): legacy ALERT_PENDING has no outbox record; "
+                "manual reconciliation is required to avoid a duplicate.",
+                name, code
             )
             continue
 
@@ -4915,13 +5283,23 @@ def run_daily_mainwatchlist_batch():
         telegram_sent_at = None
         fingerprint = ""
         try:
-            # If this day's analysis already exists, resume without re-running AI.
+            # Reuse a saved analysis for same-day pending alerts and eligible
+            # prior-day retries. A delivery retry must not spend AI quota again.
+            reusable_record = (
+                today_record
+                if today_record.get("analysis")
+                else previous_record
+                if stock.get("_retry_priority")
+                else {}
+            )
             if (
-                today_record.get("status") in ("ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "ALERT_PENDING")
-                and today_record.get("analysis")
+                reusable_record.get("status") in (
+                    "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "ALERT_PENDING"
+                )
+                and reusable_record.get("analysis")
             ):
-                analysis = today_record["analysis"]
-                fingerprint = str(today_record.get("newsFingerprint", "")).strip()
+                analysis = reusable_record["analysis"]
+                fingerprint = str(reusable_record.get("newsFingerprint", "")).strip()
                 analysis_saved = True
             else:
                 matched_news = matched_news_by_code.get(code, [])
@@ -5007,9 +5385,33 @@ def run_daily_mainwatchlist_batch():
                 )
                 message += f"\n{explanation}\n"
 
-                send_telegram_message(message)
+                crossing_date = (
+                    stock.get("_priority_crossing_date") or run_date
+                )
+                delivery = send_telegram_message(
+                    message,
+                    alert_key=f"mainwatchlist|{crossing_date}|{code.upper()}",
+                    source="MAINWATCHLIST",
+                    stock_code=code,
+                    event_date=crossing_date,
+                    event_value=stock.get("_priority_crossing_value"),
+                    levels=[],
+                    allow_create=bool(stock.get("_allow_outbox_create", True))
+                )
                 telegram_sent = True
-                telegram_sent_at = datetime.now(IST).isoformat()
+                sent_at_value = delivery.get("sent_at")
+                try:
+                    sent_at_parsed = (
+                        datetime.fromisoformat(str(sent_at_value).replace("Z", "+00:00"))
+                        if sent_at_value else datetime.now(IST)
+                    )
+                    telegram_sent_at = (
+                        sent_at_parsed.astimezone(IST).isoformat()
+                        if sent_at_parsed.tzinfo
+                        else sent_at_parsed.replace(tzinfo=IST).isoformat()
+                    )
+                except (TypeError, ValueError):
+                    telegram_sent_at = datetime.now(IST).isoformat()
                 save_daily_batch_progress(
                     run_date, code, name, weekly_change,
                     priority, "TELEGRAM_SENT",
@@ -5018,13 +5420,15 @@ def run_daily_mainwatchlist_batch():
                     news_fingerprint=fingerprint,
                     spreadsheet=spreadsheet
                 )
-                sent += 1
+                if not delivery.get("already_sent"):
+                    sent += 1
                 logging.info(
-                    "MainWatchlist priority alert sent for %s (%s): original crossing=%s%% on %s; current weekly change=%.2f%%",
+                    "MainWatchlist priority alert confirmed for %s (%s): original crossing=%s%% on %s; current weekly change=%.2f%%; already_sent=%s",
                     name, code,
                     stock.get("_priority_crossing_value"),
                     stock.get("_priority_crossing_date"),
-                    weekly_change
+                    weekly_change,
+                    delivery.get("already_sent", False)
                 )
             else:
                 logging.info(
@@ -5425,26 +5829,39 @@ def run_watchlist_monitor():
         message += f"\n{explanation_placeholder}\n"
 
         try:
-            telegram_message_id = send_telegram_message(message)
+            delivery = send_telegram_message(
+                message,
+                alert_key=f"watchlist|{today}|{stock.upper()}",
+                source="WATCHLIST",
+                stock_code=stock,
+                event_date=today,
+                event_value=price_change,
+                levels=[level for _, level in new_levels],
+                allow_create=True
+            )
+            telegram_message_id = delivery["message_id"]
         except Exception:
             logging.exception(
-                "Telegram delivery failed for %s (%s); alert not recorded.",
+                "Telegram outbox delivery failed or requires reconciliation for %s (%s); "
+                "no blind resend will be attempted.",
                 stock_name,
                 stock
             )
             continue
 
-        alerts_sent += 1
+        if not delivery.get("already_sent"):
+            alerts_sent += 1
         logging.info(
-            "Telegram delivery confirmed for %s (%s) at %.2f%%",
+            "Telegram delivery confirmed for %s (%s) at %.2f%%; already_sent=%s",
             stock_name,
             stock,
-            price_change
+            price_change,
+            delivery.get("already_sent", False)
         )
 
-        # Persist each threshold after Telegram has confirmed delivery,
-        # before any optional/slow AI calls are made.
-        for _, level in new_levels:
+        # Reconcile every threshold known to have been delivered by the outbox,
+        # including levels whose Alert_Log write may have failed on an earlier run.
+        for level in delivery.get("delivered_levels", []):
             try:
                 record_alert(
                     today,
