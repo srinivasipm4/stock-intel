@@ -747,17 +747,17 @@ function testTelegramOutboxValidatesDeterministicKeyDateAndThresholdValue() {
   let context = initializedOutboxContext().context;
   let result = post(context, { ...base, alertKey: 'watchlist|2027-01-02|NSE:OTHER' });
   assert.strictEqual(result.success, false);
-  assert.match(result.error, /Invalid Telegram outbox alert metadata/);
+  assert.match(result.error, /Invalid Telegram outbox alert key, source, stock code, event date, message or levels/);
 
   context = initializedOutboxContext().context;
   result = post(context, { ...base, eventDate: '2027-99-99', alertKey: 'watchlist|2027-99-99|NSE:VALID' });
   assert.strictEqual(result.success, false);
-  assert.match(result.error, /Invalid Telegram outbox alert metadata/);
+  assert.match(result.error, /Invalid Telegram outbox alert key, source, stock code, event date, message or levels/);
 
   context = initializedOutboxContext().context;
   result = post(context, { ...base, eventValue: -4.0, levels: ['-5%'] });
   assert.strictEqual(result.success, false);
-  assert.match(result.error, /Invalid Telegram outbox alert metadata/);
+  assert.match(result.error, /Invalid Telegram outbox alert key, source, stock code, event date, message or levels/);
 }
 
 function testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest() {
