@@ -1078,8 +1078,16 @@ function findTelegramOutboxRow_(sheet, alertKey) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return -1;
   const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-  const index = keys.findIndex(row => String(row[0] || "").trim() === alertKey);
-  return index === -1 ? -1 : index + 2;
+  const matches = [];
+  keys.forEach((row, index) => {
+    if (String(row[0] || "").trim() === alertKey) {
+      matches.push(index + 2);
+    }
+  });
+  if (matches.length > 1) {
+    throw new Error("Duplicate Telegram_Outbox alert key detected; refusing to read or mutate ambiguous rows.");
+  }
+  return matches.length === 1 ? matches[0] : -1;
 }
 
 
@@ -1145,14 +1153,27 @@ function prepareTelegramOutbox(data) {
       ? "mainwatchlist|"
       : "";
 
+  const parsedEventDate = new Date(eventDate + "T00:00:00.000Z");
+  const validEventDate = /^\d{4}-\d{2}-\d{2}$/.test(eventDate) &&
+    Number.isFinite(parsedEventDate.getTime()) &&
+    parsedEventDate.toISOString().slice(0, 10) === eventDate;
+  const expectedAlertKey = expectedPrefix
+    ? expectedPrefix + eventDate + "|" + stockCode.toUpperCase()
+    : "";
+  const invalidWatchlistThreshold = source === "WATCHLIST" && (
+    eventValue === "" ||
+    requestedLevels.some(level => eventValue > Number(level.replace("%", "")))
+  );
+
   if (
     !alertKey || alertKey.length > 200 ||
-    !expectedPrefix || !alertKey.toLowerCase().startsWith(expectedPrefix) ||
+    !expectedPrefix || alertKey !== expectedAlertKey ||
     !stockCode || stockCode.length > 80 ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) ||
+    !validEventDate ||
     !message.trim() || message.length > 4096 ||
     (eventValue !== "" && !Number.isFinite(eventValue)) ||
     (source === "MAINWATCHLIST" && (eventValue === "" || eventValue > -20.0)) ||
+    invalidWatchlistThreshold ||
     (source === "WATCHLIST" && requestedLevels.length === 0) ||
     (source === "MAINWATCHLIST" && requestedLevels.length !== 0)
   ) {
