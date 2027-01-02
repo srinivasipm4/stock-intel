@@ -826,6 +826,56 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
 
 
 
+
+function testStagingOutboxCleanupDeletesOnlyExactTestUuidRow() {
+  const { context, sheet } = initializedOutboxContext();
+  const testRunId = 'a'.repeat(32);
+  const stockCode = 'NSE:STAGINGTEST-' + testRunId;
+  const alertKey = 'watchlist|2027-01-02|' + stockCode;
+  const claim = post(context, {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey,
+    source: 'WATCHLIST',
+    stockCode,
+    eventDate: '2027-01-02',
+    eventValue: -2.4,
+    message: 'Staging-only outbox acceptance test',
+    levels: ['-2%']
+  });
+  post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey,
+    claimToken: claim.claimToken
+  });
+  post(context, {
+    type: 'telegram_outbox_complete',
+    secret: 'staging-secret',
+    alertKey,
+    claimToken: claim.claimToken,
+    messageId: 'staging-test-' + testRunId
+  });
+
+  const deleted = post(context, {
+    type: 'staging_test_outbox_cleanup',
+    secret: 'staging-secret',
+    testRunId,
+    eventDate: '2027-01-02'
+  });
+  assert.strictEqual(deleted.success, true);
+  assert.strictEqual(deleted.deleted, 1);
+  assert.strictEqual(sheet.rows.length, 1);
+  const repeated = post(context, {
+    type: 'staging_test_outbox_cleanup',
+    secret: 'staging-secret',
+    testRunId,
+    eventDate: '2027-01-02'
+  });
+  assert.strictEqual(repeated.success, true);
+  assert.strictEqual(repeated.deleted, 0);
+}
+
 function testTelegramOutboxUnknownRequiresExplicitManualReconciliation() {
   const { context, sheet } = initializedOutboxContext();
   const payload = {
@@ -982,6 +1032,7 @@ function run() {
   testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert();
   testTelegramOutboxListsMainWatchlistCrossingMetadataForRetries();
   testTelegramOutboxUnknownRequiresExplicitManualReconciliation();
+  testStagingOutboxCleanupDeletesOnlyExactTestUuidRow();
   testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
