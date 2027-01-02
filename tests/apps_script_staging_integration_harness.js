@@ -122,13 +122,13 @@ function makeNewsHistorySheet(initialRows = [], maxColumns = 14) {
 function makeOutboxSpreadsheet(existingHeaders = null) {
   const sheets = new Map();
   if (existingHeaders) {
-    sheets.set('Telegram_Outbox', makeNewsHistorySheet([existingHeaders], 16));
+    sheets.set('Telegram_Outbox', makeNewsHistorySheet([existingHeaders], 17));
   }
   return {
     sheets,
     getSheetByName(name) { return sheets.get(name) || null; },
     insertSheet(name) {
-      const sheet = makeNewsHistorySheet([], 16);
+      const sheet = makeNewsHistorySheet([], 17);
       sheets.set(name, sheet);
       return sheet;
     }
@@ -621,7 +621,7 @@ function testTelegramOutboxInitializationRequiresExplicitConfirmation() {
       'alert_key', 'source', 'stock_code', 'event_date', 'message_text',
       'status', 'attempt_count', 'delivered_levels_json', 'pending_levels_json',
       'claim_token', 'claim_expires_at', 'telegram_message_id', 'created_at',
-      'updated_at', 'next_attempt_at', 'last_error'
+      'updated_at', 'next_attempt_at', 'last_error', 'event_value'
     ]
   );
 
@@ -715,6 +715,7 @@ function testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest()
     source: 'MAINWATCHLIST',
     stockCode: 'NSE:XYZ',
     eventDate: '2027-01-02',
+    eventValue: -24.5,
     message: 'MainWatchlist weekly -20% alert',
     levels: []
   };
@@ -753,6 +754,7 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
     source: 'MAINWATCHLIST',
     stockCode: 'NSE:RETRY',
     eventDate: '2027-01-02',
+    eventValue: -23.1,
     message: 'Retryable alert',
     levels: []
   };
@@ -822,6 +824,36 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
 }
 
 
+
+function testTelegramOutboxListsMainWatchlistCrossingMetadataForRetries() {
+  const { context } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'mainwatchlist|2027-01-02|NSE:LIST',
+    source: 'MAINWATCHLIST',
+    stockCode: 'NSE:LIST',
+    eventDate: '2027-01-02',
+    eventValue: -28.75,
+    message: 'Original weekly crossing',
+    levels: []
+  };
+  const prepared = post(context, payload);
+  assert.strictEqual(prepared.status, 'CLAIMED');
+
+  const listed = post(context, {
+    type: 'telegram_outbox_list_mainwatchlist',
+    secret: 'staging-secret',
+    fromDate: '2026-12-26',
+    toDate: '2027-01-02'
+  });
+  assert.strictEqual(listed.success, true);
+  assert.strictEqual(listed.records.length, 1);
+  assert.strictEqual(listed.records[0].eventDate, '2027-01-02');
+  assert.strictEqual(listed.records[0].eventValue, -28.75);
+  assert.strictEqual(listed.records[0].alertKey, payload.alertKey);
+}
+
 function testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert() {
   const { context, sheet } = initializedOutboxContext();
   const payload = {
@@ -831,6 +863,7 @@ function testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert()
     source: 'MAINWATCHLIST',
     stockCode: 'NSE:LEGACY',
     eventDate: '2026-12-30',
+    eventValue: -26.0,
     message: 'Legacy pending MainWatchlist alert',
     levels: [],
     allowCreate: false
@@ -877,6 +910,7 @@ function run() {
   testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest();
   testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit();
   testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert();
+  testTelegramOutboxListsMainWatchlistCrossingMetadataForRetries();
   testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
