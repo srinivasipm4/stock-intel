@@ -5012,7 +5012,11 @@ def run_daily_mainwatchlist_batch():
         if not outbox_code or not outbox_date:
             continue
         existing_outbox = outbox_by_code.get(outbox_code)
-        if not existing_outbox or outbox_date > _normalise_daily_log_date(existing_outbox.get("eventDate")):
+        existing_outbox_date = (
+            _normalise_daily_log_date(existing_outbox.get("eventDate"))
+            if existing_outbox else ""
+        )
+        if not existing_outbox or outbox_date > existing_outbox_date:
             outbox_by_code[outbox_code] = outbox_record
 
     # Check the weekly threshold across the full universe before any AI call.
