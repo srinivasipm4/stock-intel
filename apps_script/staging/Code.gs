@@ -1133,7 +1133,7 @@ function telegramOutboxDateMs_(value) {
 function prepareTelegramOutbox(data) {
   const alertKey = String(data.alertKey || "").trim();
   const source = String(data.source || "").trim().toUpperCase();
-  const stockCode = String(data.stockCode || "").trim();
+  const stockCode = String(data.stockCode || "").trim().toUpperCase();
   const eventDate = String(data.eventDate || "").trim();
   const message = String(data.message || "");
   const eventValue = data.eventValue === undefined || data.eventValue === null || data.eventValue === ""
@@ -1706,7 +1706,7 @@ function cleanupStagingTelegramOutboxTest(data) {
     return jsonResponse({ success: false, error: "Invalid staging outbox test identifier." });
   }
 
-  const expectedStockCode = "NSE:STAGINGTEST-" + testRunId;
+  const expectedStockCode = "NSE:STAGINGTEST-" + testRunId.toUpperCase();
   const expectedAlertKey = "watchlist|" + eventDate + "|" + expectedStockCode;
   const expectedMessageId = "staging-test-" + testRunId;
   const lock = LockService.getScriptLock();
