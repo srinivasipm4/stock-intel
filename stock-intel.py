@@ -5050,11 +5050,17 @@ def run_daily_mainwatchlist_batch():
         # ERROR/ANALYSED retries are safe to create because they never reached
         # the pre-send ALERT_PENDING state. ALERT_PENDING retries require the
         # existing durable outbox record and retain its original event key.
+        retry_record = (
+            today_record
+            if str(today_record.get("status", "")).strip().upper() == "ALERT_PENDING"
+            else previous
+        )
+        retry_status = str(retry_record.get("status", "")).strip().upper()
         retry_priority = (
             not fresh_crossing
             and not legacy_pending_without_outbox
             and should_retry_mainwatchlist_priority(
-                previous, run_date, outbox_record=outbox_record
+                retry_record, run_date, outbox_record=outbox_record
             )
         )
         stock["_fresh_weekly_crossing"] = fresh_crossing or retry_priority
@@ -5066,7 +5072,7 @@ def run_daily_mainwatchlist_batch():
             crossing_date = run_date
             allow_outbox_create = True
             tavily_eligible = not bool(today_by_code.get(code, {}).get("analysis"))
-        elif retry_priority and previous_status == "ALERT_PENDING":
+        elif retry_priority and retry_status == "ALERT_PENDING":
             crossing_value = parse_percentage(outbox_record.get("eventValue"))
             crossing_date = _normalise_daily_log_date(outbox_record.get("eventDate"))
             allow_outbox_create = False
