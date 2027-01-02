@@ -80,7 +80,10 @@ The audit distinguishes blank cells from formula cells whose evaluated result is
 
 - Formula cells were observed in row 2 of A, H, I, K–Z. B–D contain values without formulas; E–G and J are blank without formulas.
 - Several formulas are array-producing even though there is only one formula cell in row 2: A2 uses FILTER; I2, N2, O2, P2, Q2 and R2 use ARRAYFORMULA; H2, K2, L2, M2, S2–Z2 use MAP (among other functions). The evaluated result ranges must therefore be distinguished from individual formula cells.
-- The formula output in N2 extends much farther than the Stock_Code output in A2. The formula source ranges and intended row alignment must be verified before a writer is designed.
+- A2 uses a FILTER formula over the MainWatchlist source to generate the Stock_Code list. Its output ends at row 193 (192 codes).
+- N2 uses ARRAYFORMULA/VLOOKUP over the open-ended A2:A range and divides the result by 100 after the IF expression. Because the division is outside the blank-returning branch, blank keys may be coerced to numeric zero. This is a likely explanation for the 35,876 formula results below row 193; confirm the zero count before changing the formula.
+- M2 uses MAP over rows 2–251 and uses COUNTA across formula-fed inputs. Formula-generated empty strings may be counted as populated inputs, potentially explaining why Data_Confidence produces 250 results when Stock_Code produces only 192. Confirm the values in rows 194–251 before changing this formula.
+- The formula source ranges and intended row alignment must be verified before a writer is designed. No formulas have been changed.
 - The 192 populated Stock_Code values are unique, but column A is formula-driven. Do not write into A or assume a row-append/upsert policy from uniqueness alone.
 - No repository code writes to the `Stock_Intelligence` tab. The existing documentation is a header mapping, not an implemented or verified writer contract.
 - The origin and intended meaning of the 35,876 keyless populated rows, the 58 extra Data_Confidence values, the formula references, numeric units, score scales, and null semantics remain unresolved. Preserve these cells while tracing their source.
