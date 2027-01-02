@@ -1,0 +1,168 @@
+name: Apps Script staging deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY_STAGING to update the existing staging deployment only."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-script-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Validate and update existing staging deployment
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require explicit staging-only confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "DEPLOY_STAGING" ]; then
+            echo "Refusing deployment. Type DEPLOY_STAGING exactly."
+            exit 1
+          fi
+          echo "Confirmed: this workflow targets the staging Script ID and deployment ID only."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.15.1"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pinned clasp CLI and test dependencies
+        run: |
+          npm install --global @google/clasp@3.5.0
+          pip install -r requirements.txt
+
+      - name: Run offline regression gates before staging deployment
+        run: |
+          node --check < apps_script/staging/Code.gs
+          node tests/apps_script_staging_integration_harness.js
+          node tests/apps_script_production_patch_parity_harness.js
+          python -m unittest discover -s tests -v
+
+      - name: Validate and install custom clasp OAuth credentials
+        env:
+          CLASP_CREDENTIALS_JSON: ${{ secrets.CLASP_CREDENTIALS_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          raw = os.environ.get("CLASP_CREDENTIALS_JSON", "")
+          if not raw:
+              raise SystemExit(
+                  "Missing staging environment secret CLASP_CREDENTIALS_JSON. "
+                  "Add the .clasprc.json contents generated with your own OAuth Desktop client; "
+                  "never paste credentials into chat or commit them."
+              )
+          try:
+              credentials = json.loads(raw)
+          except Exception as exc:
+              raise SystemExit("CLASP_CREDENTIALS_JSON is not valid JSON.") from exc
+          settings = credentials.get("oauth2ClientSettings", {})
+          client_id = settings.get("clientId") or credentials.get("client_id", "")
+          default_clasp_client = "1072944905499-vm2v2i5dvn0a0d2o4ca36i1vge8cvbn0.apps.googleusercontent.com"
+          if client_id == default_clasp_client:
+              raise SystemExit(
+                  "The default clasp OAuth client is scheduled for disablement on 2027-03-01. "
+                  "Use a custom Google Cloud OAuth Desktop client."
+              )
+          target = pathlib.Path.home() / ".clasprc.json"
+          target.write_text(raw, encoding="utf-8")
+          target.chmod(0o600)
+          print("PASS: custom clasp OAuth credentials installed without displaying credential data.")
+          PY
+
+      - name: Validate exact staging project target
+        env:
+          EXPECTED_STAGING_SCRIPT_ID: "1cGco4548GEyxwErcTl2kEOOO37NgooSm-C7TzyIomcOFWA40Aq0g71T5"
+        working-directory: apps_script/staging
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          config = json.loads(pathlib.Path(".clasp.json").read_text(encoding="utf-8"))
+          if config.get("scriptId") != os.environ["EXPECTED_STAGING_SCRIPT_ID"]:
+              raise SystemExit("Refusing to push: .clasp.json does not target the confirmed staging Script ID.")
+          if config.get("rootDir") != ".":
+              raise SystemExit("Refusing to push: unexpected staging clasp rootDir.")
+          print("PASS: .clasp.json targets the confirmed staging project.")
+          PY
+
+      - name: Pull remote staging files and preserve the existing manifest
+        env:
+          STAGING_SPREADSHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
+          STAGING_DEPLOYMENT_ID: "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1"
+        working-directory: apps_script/staging
+        run: |
+          cp Code.gs "$RUNNER_TEMP/candidate-Code.gs"
+          clasp pull
+          test -f appsscript.json
+          python - <<'PY'
+          import json, os, pathlib, re
+          manifest = json.loads(pathlib.Path("appsscript.json").read_text(encoding="utf-8"))
+          if manifest.get("timeZone") != "Asia/Kolkata":
+              raise SystemExit("Refusing to push: remote staging manifest timezone changed.")
+          source_files = [p for p in pathlib.Path(".").rglob("*") if p.is_file() and p.name.endswith((".gs", ".js"))]
+          code = "\n".join(p.read_text(encoding="utf-8") for p in source_files)
+          match = re.search(r"""SPREADSHEET_ID\s*:\s*["']([^"']+)["']""", code)
+          if not match or match.group(1) != os.environ["STAGING_SPREADSHEET_ID"]:
+              raise SystemExit("Refusing to push: remote staging Script ID does not map to the confirmed staging spreadsheet.")
+          print("PASS: remote staging manifest and spreadsheet mapping verified.")
+          PY
+          cp "$RUNNER_TEMP/candidate-Code.gs" Code.gs
+          node --check < Code.gs
+
+      - name: Verify rollback versions and existing deployment before push
+        env:
+          STAGING_DEPLOYMENT_ID: "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1"
+        working-directory: apps_script/staging
+        run: |
+          DEPLOYMENTS_BEFORE="$(clasp deployments)"
+          printf '%s\n' "$DEPLOYMENTS_BEFORE"
+          printf '%s\n' "$DEPLOYMENTS_BEFORE" | grep -F "$STAGING_DEPLOYMENT_ID"
+          VERSIONS_BEFORE="$(clasp list-versions)"
+          printf '%s\n' "$VERSIONS_BEFORE"
+          printf '%s\n' "$VERSIONS_BEFORE" | grep -E '(^|[^0-9])9([^0-9]|$)'
+          printf '%s\n' "$VERSIONS_BEFORE" | grep -E '(^|[^0-9])8([^0-9]|$)'
+          printf '%s\n' "$DEPLOYMENTS_BEFORE" | sed -nE 's/^[[:space:]]*-[[:space:]]+([^[:space:]]+).*/\1/p' | sort -u > "$RUNNER_TEMP/deployment-ids-before.txt"
+
+      - name: Push staging source and update the existing deployment only
+        env:
+          STAGING_DEPLOYMENT_ID: "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1"
+        working-directory: apps_script/staging
+        run: |
+          DESCRIPTION="Telegram outbox staging validation $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          clasp push
+          VERSION_OUTPUT="$(clasp version "$DESCRIPTION")"
+          printf '%s\n' "$VERSION_OUTPUT"
+          VERSION="$(printf '%s\n' "$VERSION_OUTPUT" | grep -Eio 'version[[:space:]]+[0-9]+' | tail -n 1 | awk '{print $2}')"
+          if [ -z "$VERSION" ]; then
+            echo "Could not determine the new Apps Script version; existing deployment was not updated."
+            exit 1
+          fi
+          clasp deploy -i "$STAGING_DEPLOYMENT_ID" -V "$VERSION" -d "$DESCRIPTION"
+          DEPLOYMENTS_AFTER="$(clasp deployments)"
+          printf '%s\n' "$DEPLOYMENTS_AFTER"
+          printf '%s\n' "$DEPLOYMENTS_AFTER" | grep -F "$STAGING_DEPLOYMENT_ID"
+          printf '%s\n' "$DEPLOYMENTS_AFTER" | grep -F "$VERSION"
+          printf '%s\n' "$DEPLOYMENTS_AFTER" | sed -nE 's/^[[:space:]]*-[[:space:]]+([^[:space:]]+).*/\1/p' | sort -u > "$RUNNER_TEMP/deployment-ids-after.txt"
+          diff -u "$RUNNER_TEMP/deployment-ids-before.txt" "$RUNNER_TEMP/deployment-ids-after.txt"
+          VERSIONS_AFTER="$(clasp list-versions)"
+          printf '%s\n' "$VERSIONS_AFTER"
+          printf '%s\n' "$VERSIONS_AFTER" | grep -E '(^|[^0-9])9([^0-9]|$)'
+          printf '%s\n' "$VERSIONS_AFTER" | grep -E '(^|[^0-9])8([^0-9]|$)'
+          echo "STAGING_DEPLOYED_VERSION=$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "STAGING_DEPLOYMENT_ID=$STAGING_DEPLOYMENT_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "The existing staging deployment ID was updated. No new deployment was created and production was not targeted."
