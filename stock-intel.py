@@ -3579,20 +3579,33 @@ def send_telegram_message(
             "claimToken": claim_token,
             "messageId": str(message_id)
         })
+        if not isinstance(completed, dict) or completed.get("status") != "SENT":
+            raise RuntimeError(
+                "Outbox completion returned an unexpected state: "
+                + (str(completed.get("status")) if isinstance(completed, dict) else "invalid response")
+            )
     except Exception as error:
+        unknown_detail = (
+            f"Telegram accepted message_id={message_id}, but outbox completion "
+            f"was not confirmed: {error}"
+        )
+        try:
+            mark_telegram_outbox_failure(
+                alert_key, claim_token, "UNKNOWN", unknown_detail
+            )
+        except Exception:
+            logging.exception(
+                "Could not persist UNKNOWN outbox state for alert %s (message_id=%s).",
+                alert_key, message_id
+            )
         logging.exception(
-            "Telegram accepted alert %s but outbox completion was not confirmed.",
-            alert_key
+            "Telegram accepted alert %s (message_id=%s) but outbox completion was not confirmed.",
+            alert_key, message_id
         )
         raise TelegramDeliveryUncertain(
-            f"Telegram accepted {alert_key}, but the outbox confirmation failed. "
-            "The message will not be resent automatically."
+            f"Telegram accepted {alert_key} with message_id={message_id}, "
+            "but outbox completion could not be confirmed. Manual reconciliation is required."
         ) from error
-
-    if completed.get("status") != "SENT":
-        raise TelegramDeliveryUncertain(
-            f"Telegram accepted {alert_key}, but the outbox did not confirm SENT."
-        )
 
     log_telegram_message("SEND", message_id, message)
     return {
