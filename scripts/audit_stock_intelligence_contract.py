@@ -166,11 +166,23 @@ def main() -> int:
             if isinstance(formula, str) and formula.startswith("="):
                 formula_positions.append(row_index + 2)
         if populated_positions or formula_positions:
+            formula_text = ""
+            if formula_positions:
+                formula_row_index = formula_positions[0] - 2
+                formula_row = formula_rows[formula_row_index] if formula_row_index < len(formula_rows) else []
+                formula_text = formula_row[col_index] if col_index < len(formula_row) else ""
+            function_tokens = (
+                sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)\\s*\\(", formula_text.upper())))
+                if isinstance(formula_text, str) else []
+            )
             print(
                 f"{header}: value_rows={len(populated_positions)}, "
                 f"value_first={populated_positions[0] if populated_positions else None}, "
                 f"value_last={populated_positions[-1] if populated_positions else None}, "
-                f"formula_rows={formula_positions[:10]}"
+                f"formula_rows={formula_positions[:10]}, "
+                f"formula_length={len(formula_text) if isinstance(formula_text, str) else 0}, "
+                f"formula_array={isinstance(formula_text, str) and 'ARRAYFORMULA' in formula_text.upper()}, "
+                f"formula_functions={function_tokens}"
             )
 
     keyless_nonempty_rows = []
