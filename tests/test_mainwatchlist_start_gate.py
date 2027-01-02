@@ -114,15 +114,13 @@ class MainWatchlistStartGateTests(unittest.TestCase):
         self.assertLess(gate_line, ai_line)
         self.assertLess(gate_line, telegram_line)
 
-    def test_daily_schedule_is_paused_and_manual_dispatch_is_staging_gated(self):
-        self.assertNotRegex(
-            WORKFLOW,
-            r"(?m)^\s*-\s*cron:\s*['\"]40 9 \* \* \*['\"]",
-        )
-        self.assertIn("TEMPORARILY PAUSED", WORKFLOW)
-        self.assertIn("MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED", WORKFLOW)
-        self.assertIn("MainWatchlist execution remains paused until both staging acceptance and production Apps Script deployment are confirmed.", WORKFLOW)
-        self.assertIn("MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED", WORKFLOW)
+    def test_daily_schedule_is_resumed_at_1700_ist_and_watchlist_schedule_is_preserved(self):
+        self.assertIn('cron: "30 11 * * 1-5"', WORKFLOW)
+        self.assertIn("MainWatchlist daily batch resumed by explicit user instruction", WORKFLOW)
+        self.assertIn("github.event.schedule == '30 11 * * 1-5'", WORKFLOW)
+        self.assertIn("github.event.inputs.run_mode == 'daily_mainwatchlist'", WORKFLOW)
+        self.assertNotIn("TEMPORARILY PAUSED", WORKFLOW)
+        self.assertNotIn("MainWatchlist execution remains paused", WORKFLOW)
         self.assertIn('cron: "33,43,53 3 * * 1-5"', WORKFLOW)
         self.assertIn('cron: "3,13,23,33,43,53 4-9 * * 1-5"', WORKFLOW)
 
