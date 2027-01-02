@@ -322,6 +322,32 @@ def main() -> int:
         float(value) for value in news_sentiments
         if isinstance(value, (int, float)) and not isinstance(value, bool)
     ]
+    news_rows_with_code_no_date = [
+        index + 2 for index, (date_value, code_value) in enumerate(zip(news_dates, news_stock_codes))
+        if not is_blank(code_value) and is_blank(date_value)
+    ]
+    news_rows_with_date_no_code = [
+        index + 2 for index, (date_value, code_value) in enumerate(zip(news_dates, news_stock_codes))
+        if not is_blank(date_value) and is_blank(code_value)
+    ]
+    news_rows_with_code_no_numeric_sentiment = [
+        index + 2 for index, (code_value, sentiment_value) in enumerate(zip(news_stock_codes, news_sentiments))
+        if not is_blank(code_value)
+        and not (isinstance(sentiment_value, (int, float)) and not isinstance(sentiment_value, bool))
+    ]
+    news_tail_rows = []
+    tail_start = max(2, (news_last_any or 2) - 4)
+    for row_number in range(tail_start, (news_last_any or 2) + 1):
+        index = row_number - 2
+        news_tail_rows.append({
+            "row": row_number,
+            "date_present": not is_blank(news_dates[index]),
+            "stock_code_present": not is_blank(news_stock_codes[index]),
+            "numeric_sentiment_present": (
+                isinstance(news_sentiments[index], (int, float))
+                and not isinstance(news_sentiments[index], bool)
+            ),
+        })
     news_rows_after_4986 = sum(
         1 for index in range(max(0, 4986 - 1), news_height)
         if not all(is_blank(values[index]) for values in (news_dates, news_stock_codes, news_sentiments))
@@ -339,6 +365,10 @@ def main() -> int:
         "numeric_sentiment_count": len(news_numeric_sentiments),
         "numeric_sentiment_min": min(news_numeric_sentiments) if news_numeric_sentiments else None,
         "numeric_sentiment_max": max(news_numeric_sentiments) if news_numeric_sentiments else None,
+        "rows_with_stock_code_but_no_article_date": news_rows_with_code_no_date,
+        "rows_with_article_date_but_no_stock_code": news_rows_with_date_no_code,
+        "rows_with_stock_code_but_no_numeric_sentiment": news_rows_with_code_no_numeric_sentiment[:25],
+        "tail_row_presence_flags": news_tail_rows,
         "rows_after_4986_with_any_a_f_l_value": news_rows_after_4986,
         "fixed_4986_formula_range_covers_current_data": news_last_any is None or news_last_any <= 4986,
         "fixed_5000_formula_range_covers_current_data": news_last_any is None or news_last_any <= 5000,
