@@ -1,5 +1,6 @@
 import ast
 import logging
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -56,6 +57,7 @@ def load_outbox_helpers(requests_client=None):
     namespace = {
         "requests": requests_client or FakeRequests([]),
         "logging": logging,
+        "re": re,
         "datetime": datetime,
         "timedelta": timedelta,
         "timezone": timezone,
