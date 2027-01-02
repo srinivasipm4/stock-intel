@@ -649,7 +649,7 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
   const first = post(context, payload);
   assert.strictEqual(first.status, 'CLAIMED');
   assert.strictEqual(first.attemptCount, 0, 'claiming without starting must not consume a delivery attempt');
-  assert.deepStrictEqual(first.pendingLevels, ['-2%']);
+  assert.deepStrictEqual(Array.from(first.pendingLevels), ['-2%']);
 
   const concurrent = post(context, payload);
   assert.strictEqual(concurrent.status, 'IN_PROGRESS');
@@ -673,7 +673,7 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
   });
   assert.strictEqual(completed.success, true);
   assert.strictEqual(completed.status, 'SENT');
-  assert.deepStrictEqual(completed.deliveredLevels, ['-2%']);
+  assert.deepStrictEqual(Array.from(completed.deliveredLevels), ['-2%']);
 
   const duplicate = post(context, payload);
   assert.strictEqual(duplicate.status, 'SENT');
@@ -685,8 +685,8 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
     levels: ['-2%', '-5%']
   });
   assert.strictEqual(escalation.status, 'CLAIMED');
-  assert.deepStrictEqual(escalation.deliveredLevels, ['-2%']);
-  assert.deepStrictEqual(escalation.pendingLevels, ['-5%']);
+  assert.deepStrictEqual(Array.from(escalation.deliveredLevels), ['-2%']);
+  assert.deepStrictEqual(Array.from(escalation.pendingLevels), ['-5%']);
 
   const escalationStarted = post(context, {
     type: 'telegram_outbox_start',
@@ -702,7 +702,7 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
     claimToken: escalation.claimToken,
     messageId: '1002'
   });
-  assert.deepStrictEqual(escalationCompleted.deliveredLevels, ['-2%', '-5%']);
+  assert.deepStrictEqual(Array.from(escalationCompleted.deliveredLevels), ['-2%', '-5%']);
   assert.strictEqual(sheet.rows.length, 2, 'one durable row per stock/day key');
 }
 
