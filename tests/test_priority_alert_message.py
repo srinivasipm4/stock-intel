@@ -16,6 +16,13 @@ class PriorityAlertMessageTests(unittest.TestCase):
         self.assertIn('parse_percentage(previous.get("weeklyChange"))', SOURCE)
         self.assertIn('_normalise_daily_log_date(previous.get("runDate"))', SOURCE)
 
+    def test_alert_pending_retry_requires_durable_outbox_evidence(self):
+        self.assertIn('if status == "ALERT_PENDING":', SOURCE)
+        self.assertIn('if not isinstance(outbox_record, dict):', SOURCE)
+        self.assertIn('parse_percentage(outbox_record.get("eventValue"))', SOURCE)
+        self.assertIn('not outbox_record', SOURCE)
+        self.assertIn('manual reconciliation is required', SOURCE)
+
     def test_alert_log_no_longer_labels_recovered_current_value_as_threshold_crossing(self):
         self.assertIn('original crossing=%s%% on %s; current weekly change=%.2f%%', SOURCE)
         self.assertNotIn('threshold crossed: -20% (weekly)', SOURCE.lower())
