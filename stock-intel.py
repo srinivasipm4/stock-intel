@@ -5777,26 +5777,39 @@ def run_watchlist_monitor():
         message += f"\n{explanation_placeholder}\n"
 
         try:
-            telegram_message_id = send_telegram_message(message)
+            delivery = send_telegram_message(
+                message,
+                alert_key=f"watchlist|{today}|{stock.upper()}",
+                source="WATCHLIST",
+                stock_code=stock,
+                event_date=today,
+                event_value=price_change,
+                levels=[level for _, level in new_levels],
+                allow_create=True
+            )
+            telegram_message_id = delivery["message_id"]
         except Exception:
             logging.exception(
-                "Telegram delivery failed for %s (%s); alert not recorded.",
+                "Telegram outbox delivery failed or requires reconciliation for %s (%s); "
+                "no blind resend will be attempted.",
                 stock_name,
                 stock
             )
             continue
 
-        alerts_sent += 1
+        if not delivery.get("already_sent"):
+            alerts_sent += 1
         logging.info(
-            "Telegram delivery confirmed for %s (%s) at %.2f%%",
+            "Telegram delivery confirmed for %s (%s) at %.2f%%; already_sent=%s",
             stock_name,
             stock,
-            price_change
+            price_change,
+            delivery.get("already_sent", False)
         )
 
-        # Persist each threshold after Telegram has confirmed delivery,
-        # before any optional/slow AI calls are made.
-        for _, level in new_levels:
+        # Reconcile every threshold known to have been delivered by the outbox,
+        # including levels whose Alert_Log write may have failed on an earlier run.
+        for level in delivery.get("delivered_levels", []):
             try:
                 record_alert(
                     today,
