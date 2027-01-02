@@ -4815,21 +4815,53 @@ def has_new_weekly_decline_crossing(current_change, previous_change, previous_da
     return not (0 <= age_days <= int(lookback_days) and previous <= float(threshold))
 
 
-def should_retry_mainwatchlist_priority(previous_record, run_date, lookback_days=7):
-    """Retry an unfinished priority event within its original seven-day window."""
+def should_retry_mainwatchlist_priority(
+    previous_record,
+    run_date,
+    outbox_record=None,
+    lookback_days=7
+):
+    """Retry an unfinished priority event using its original crossing evidence."""
     previous_record = previous_record or {}
     if str(previous_record.get("priority", "")).strip().upper() != "PRIORITY":
         return False
-    if str(previous_record.get("status", "")).strip().upper() not in {"ERROR", "ANALYSED"}:
+
+    status = str(previous_record.get("status", "")).strip().upper()
+    current_day = _normalise_daily_log_date(run_date)
+    if not current_day:
         return False
-    # A retry must retain evidence of the original <= -20% reading. Never
-    # promote an incomplete or above-threshold record into a Telegram alert.
+
+    if status == "ALERT_PENDING":
+        # ALERT_PENDING may represent a Telegram request that succeeded before
+        # the daily log update failed. Retry only when the durable outbox proves
+        # the original event exists; never create a new row for legacy pending.
+        if not isinstance(outbox_record, dict):
+            return False
+        original_crossing = parse_percentage(outbox_record.get("eventValue"))
+        previous_day = _normalise_daily_log_date(outbox_record.get("eventDate"))
+        if original_crossing is None or original_crossing > -20.0:
+            return False
+        if not previous_day:
+            return False
+        try:
+            age_days = (
+                datetime.strptime(current_day, "%Y-%m-%d").date()
+                - datetime.strptime(previous_day, "%Y-%m-%d").date()
+            ).days
+        except ValueError:
+            return False
+        return 0 <= age_days <= int(lookback_days)
+
+    if status not in {"ERROR", "ANALYSED"}:
+        return False
+
+    # ERROR/ANALYSED records have not reached the pre-send ALERT_PENDING
+    # transition, so creating their first outbox record is safe.
     original_crossing = parse_percentage(previous_record.get("weeklyChange"))
     if original_crossing is None or original_crossing > -20.0:
         return False
     previous_day = _normalise_daily_log_date(previous_record.get("runDate"))
-    current_day = _normalise_daily_log_date(run_date)
-    if not previous_day or not current_day:
+    if not previous_day:
         return False
     try:
         age_days = (
