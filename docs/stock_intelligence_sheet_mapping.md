@@ -45,9 +45,9 @@ The staging and production spreadsheets were both inspected read-only using the 
 
 - Column A (`Stock_Code`) contains 192 nonblank text identifiers in rows 2–193; all 192 are unique. A formula is present in A2. This is a candidate identifier, not an approved upsert key: the formula source and ownership must be preserved, and the application currently has no writer.
 - Column B (`Company`) has 191 text values; columns C and D each have 192 text values.
-- `Data_Confidence` has 250 numeric formula results through row 251, so 58 results extend beyond the Stock_Code range. M2 uses an array-producing MAP formula.
-- `Price_Change` has 36,068 numeric formula results through row 36,069. N2 contains an ARRAYFORMULA/VLOOKUP formula that produces the extended result range. Rows 194–36,069 have no corresponding Stock_Code output. This is a formula-range/alignment issue to investigate, not evidence of 35,876 independent stock records.
-- The read-only audit counted 35,876 rows with a blank Stock_Code and at least one other value or formula. Most of this count is the Price_Change formula output; it must not be treated as an independent record count or cleared without identifying the source range.
+- `Data_Confidence` has 250 numeric formula results through row 251, so 58 results extend beyond the Stock_Code range. All 58 extra results are zero. M2 uses MAP over H2:H251, S2:S251 and E2:G251, with COUNTA to detect empty inputs but no Stock_Code guard. This is consistent with formula-generated empty strings being treated as populated inputs.
+- `Price_Change` has 36,068 numeric formula results through row 36,069. N2 contains an ARRAYFORMULA/VLOOKUP over the open-ended A2:A range. The formula applies `/100` after the IF expression, so blank keys are converted to numeric zero. The audit found 35,876 zero results beyond the last Stock_Code row (plus four zero results within rows 2–193).
+- The read-only audit counted 35,876 rows with a blank Stock_Code and at least one other value or formula. This is the Price_Change formula spill, not 35,876 independent stock records. Do not clear the spill or change the formulas without a controlled staging test.
 
 ### Observed value types and completeness
 
@@ -81,8 +81,9 @@ The audit distinguishes blank cells from formula cells whose evaluated result is
 - Formula cells were observed in row 2 of A, H, I, K–Z. B–D contain values without formulas; E–G and J are blank without formulas.
 - Several formulas are array-producing even though there is only one formula cell in row 2: A2 uses FILTER; I2, N2, O2, P2, Q2 and R2 use ARRAYFORMULA; H2, K2, L2, M2, S2–Z2 use MAP (among other functions). The evaluated result ranges must therefore be distinguished from individual formula cells.
 - A2 uses a FILTER formula over the MainWatchlist source to generate the Stock_Code list. Its output ends at row 193 (192 codes).
-- N2 uses ARRAYFORMULA/VLOOKUP over the open-ended A2:A range and divides the result by 100 after the IF expression. Because the division is outside the blank-returning branch, blank keys may be coerced to numeric zero. This is a likely explanation for the 35,876 formula results below row 193; confirm the zero count before changing the formula.
-- M2 uses MAP over rows 2–251 and uses COUNTA across formula-fed inputs. Formula-generated empty strings may be counted as populated inputs, potentially explaining why Data_Confidence produces 250 results when Stock_Code produces only 192. Confirm the values in rows 194–251 before changing this formula.
+- N2 uses ARRAYFORMULA/VLOOKUP over the open-ended A2:A range and divides the result by 100 after the IF expression. The audit confirmed 35,876 zero outputs below row 193, consistent with blank keys being coerced to numeric zero.
+- M2 uses MAP over rows 2–251 and COUNTA across formula-fed inputs. The audit confirmed 58 zero outputs in rows 194–251, where Stock_Code is blank. Add a Stock_Code blank guard before evaluating the confidence formula if this is corrected.
+- Suggested staging-only formula corrections should keep blank keys blank: move the Price_Change division inside its IFERROR branch, and include Stock_Code as an input to the Data_Confidence MAP with an early blank-key return. These corrections have not been applied.
 - The formula source ranges and intended row alignment must be verified before a writer is designed. No formulas have been changed.
 - The 192 populated Stock_Code values are unique, but column A is formula-driven. Do not write into A or assume a row-append/upsert policy from uniqueness alone.
 - No repository code writes to the `Stock_Intelligence` tab. The existing documentation is a header mapping, not an implemented or verified writer contract.
