@@ -7,8 +7,8 @@ This is the isolated staging counterpart to apps_script/production/Code.gs.
 - Spreadsheet ID: 10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY
 - Apps Script Script ID: 1cGco4548GEyxwErcTl2kEOOO37NgooSm-C7TzyIomcOFWA40Aq0g71T5
 - Project: Stock Intelligence Automation - STAGING
-- `.clasp.json` in this directory targets only the staging Script ID.
-- The confirmed staging web-app deployment ID is `AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1`; the deployment URL is stable and currently points to version 9, with version 8 retained for rollback.
+- The tracked `.clasp.json` in this directory targets only this staging Script ID.
+- Confirmed staging deployment ID: `AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1`; current deployed version 9, with version 8 retained for rollback.
 - The staging Script Property ALERT_API_SECRET and GitHub Actions staging environment secrets must match.
 - Do not copy the staging spreadsheet ID, URL, secret or staging-only helper routes into production.
 - Production and staging share the reviewed route, quota, news-write, volume-recovery and date-handling functions. A parity harness checks the shared function bodies.
@@ -23,6 +23,7 @@ This is the isolated staging counterpart to apps_script/production/Code.gs.
 - single-news archive and sentiment update
 - Alert_Log fallback
 - MainWatchlist volume-history collection
+- Telegram outbox initialization, prepare/claim, request-start, completion, failure, status, MainWatchlist retry lookup and manual reconciliation
 
 All web routes are protected by ALERT_API_SECRET. The bulk news route supports dryRun: true. The quota route supports dryRun: true and must not change Script Properties during a dry-run.
 
@@ -52,7 +53,7 @@ OpenRouter is pinned to its free router, and NVIDIA uses free NIM endpoints rath
 
 Offline CI checks production/staging parity, 21 quota scenarios, 12 archive/formula-safety scenarios, 9 volume-recovery scenarios, the expanded Telegram outbox state-machine harness and the full Python suite.
 
-The authenticated, read-only `Apps Script staging project inspect` workflow uses Node 26.15.1 and clasp 3.5.0. It requires the staging environment secret `CLASP_CREDENTIALS_JSON`, containing the local `.clasprc.json` created with a custom Google Cloud OAuth Desktop client. Do not use clasp's default OAuth client: Google/clasp has announced its default client will be disabled on 2027-03-01. Never commit or paste clasp credentials into chat. The inspect workflow only pulls and verifies the staging project, manifest, Script-to-spreadsheet mapping, existing deployment ID and rollback versions; it does not push or deploy.
+The read-only `Apps Script staging project inspect` workflow and manually confirmed `Apps Script staging deploy` workflow use Node 26.15.1 and pinned clasp 3.5.0. They require the staging environment secret `CLASP_CREDENTIALS_JSON`, containing the local `.clasprc.json` created with a custom Google Cloud OAuth Desktop client. Do not use clasp's default OAuth client: it is scheduled for disablement on 2027-03-01. Never commit or paste clasp credentials into chat. The inspect workflow only pulls and verifies the staging project, manifest, Script-to-spreadsheet mapping, existing deployment ID and rollback versions. The deploy workflow requires the exact `DEPLOY_STAGING` confirmation, preserves the remote manifest and other remote files, updates the existing staging deployment ID, and verifies that no new deployment was created. Neither workflow targets production.
 
 The live staging acceptance workflow is separate and must be run only after deploying this staging source to the staging web app. NewsData uses the v2 /api/2/news endpoint; no v1 endpoint is used. It performs a uniquely tagged staging append, duplicate merge, read-back and scoped cleanup. Never point it at production.
 
