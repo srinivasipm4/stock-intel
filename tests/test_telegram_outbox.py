@@ -44,6 +44,7 @@ def load_outbox_helpers(requests_client=None):
         "telegram_outbox_request",
         "get_mainwatchlist_outbox_records",
         "reconcile_telegram_outbox",
+        "redact_telegram_error",
         "mark_telegram_outbox_failure",
         "send_telegram_message",
         "parse_percentage",
@@ -258,6 +259,23 @@ class TelegramOutboxDeliveryTests(unittest.TestCase):
             "status": "UNKNOWN",
         }))
 
+
+
+    def test_outbox_error_persistence_redacts_telegram_and_api_credentials(self):
+        requests_client = FakeRequests([
+            FakeResponse({"success": True, "status": "UNKNOWN"})
+        ])
+        namespace = load_outbox_helpers(requests_client)
+        namespace["mark_telegram_outbox_failure"](
+            "mainwatchlist|2027-01-02|NSE:ABC",
+            "claim-1",
+            "UNKNOWN",
+            "request failed with test-bot-token and test-secret",
+        )
+        stored_error = requests_client.calls[0]["json"]["error"]
+        self.assertNotIn("test-bot-token", stored_error)
+        self.assertNotIn("test-secret", stored_error)
+        self.assertIn("[REDACTED]", stored_error)
 
     def test_manual_reconciliation_requires_explicit_operator_decision(self):
         requests_client = FakeRequests([
