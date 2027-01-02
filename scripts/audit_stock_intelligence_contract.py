@@ -170,7 +170,7 @@ def main() -> int:
             formula_text = ""
             if formula_positions:
                 formula_row_index = formula_positions[0] - 2
-                formula_row = formula_rows[formula_row_index] if formula_row_index < len(formula_rows) else []
+                formula_row = data_formulas[formula_row_index] if formula_row_index < len(data_formulas) else []
                 formula_text = formula_row[col_index] if col_index < len(formula_row) else ""
             function_tokens = (
                 sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
