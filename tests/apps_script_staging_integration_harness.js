@@ -821,6 +821,29 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
   assert.strictEqual(post(context, payload).status, 'TERMINAL_FAILED');
 }
 
+
+function testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert() {
+  const { context, sheet } = initializedOutboxContext();
+  const payload = {
+    type: 'telegram_outbox_prepare',
+    secret: 'staging-secret',
+    alertKey: 'mainwatchlist|2026-12-30|NSE:LEGACY',
+    source: 'MAINWATCHLIST',
+    stockCode: 'NSE:LEGACY',
+    eventDate: '2026-12-30',
+    message: 'Legacy pending MainWatchlist alert',
+    levels: [],
+    allowCreate: false
+  };
+  const legacy = post(context, payload);
+  assert.strictEqual(legacy.status, 'LEGACY_UNRECONCILED');
+  assert.strictEqual(sheet.rows.length, 1, 'legacy pending item must not be inserted or sent');
+
+  const fresh = post(context, { ...payload, allowCreate: true });
+  assert.strictEqual(fresh.status, 'CLAIMED');
+  assert.strictEqual(sheet.rows.length, 2);
+}
+
 function testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema() {
   const spreadsheet = makeOutboxSpreadsheet(['wrong-header']);
   const { context } = loadProject({ spreadsheet });
@@ -853,6 +876,7 @@ function run() {
   testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations();
   testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest();
   testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit();
+  testTelegramOutboxDoesNotBlindlyCreateLegacyPendingMainWatchlistAlert();
   testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema();
   testExistingRoutesRemainReachable();
   testLegacyAlertFallbackStillRejectsMalformedRequests();
