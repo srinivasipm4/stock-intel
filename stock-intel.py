@@ -3347,6 +3347,21 @@ def telegram_outbox_request(payload):
     return result
 
 
+def get_mainwatchlist_outbox_records(run_date):
+    """Read the last seven days of MainWatchlist outbox events for safe retries."""
+    current_day = datetime.strptime(run_date, "%Y-%m-%d").date()
+    from_date = (current_day - timedelta(days=7)).strftime("%Y-%m-%d")
+    result = telegram_outbox_request({
+        "type": "telegram_outbox_list_mainwatchlist",
+        "fromDate": from_date,
+        "toDate": run_date
+    })
+    records = result.get("records", [])
+    if not isinstance(records, list):
+        raise TelegramOutboxError("MainWatchlist outbox list response is malformed.")
+    return records
+
+
 def mark_telegram_outbox_failure(alert_key, claim_token, failure_class, error, retry_after_seconds=None):
     """Best-effort durable failure transition; stale REQUEST_STARTED is later made UNKNOWN."""
     payload = {
@@ -3376,6 +3391,7 @@ def send_telegram_message(
     source,
     stock_code,
     event_date,
+    event_value=None,
     levels=None,
     allow_create=True
 ):
@@ -3387,6 +3403,7 @@ def send_telegram_message(
         "source": source,
         "stockCode": stock_code,
         "eventDate": event_date,
+        "eventValue": event_value,
         "message": message,
         "levels": levels,
         "allowCreate": bool(allow_create)
@@ -3400,8 +3417,9 @@ def send_telegram_message(
                 f"Outbox reports SENT without a Telegram message ID for {alert_key}."
             )
         return {
-            "message_id": message_id,
+            "message_id": int(message_id) if str(message_id).isdigit() else message_id,
             "delivered_levels": list(prepared.get("deliveredLevels", [])),
+            "sent_at": prepared.get("sentAt", ""),
             "already_sent": True
         }
 
@@ -3549,8 +3567,9 @@ def send_telegram_message(
 
     log_telegram_message("SEND", message_id, message)
     return {
-        "message_id": message_id,
+        "message_id": int(message_id) if str(message_id).isdigit() else message_id,
         "delivered_levels": list(completed.get("deliveredLevels", [])),
+        "sent_at": completed.get("sentAt", ""),
         "already_sent": False
     }
 
