@@ -648,7 +648,7 @@ function testTelegramOutboxSerializesClaimsAndDeduplicatesThresholdEscalations()
   };
   const first = post(context, payload);
   assert.strictEqual(first.status, 'CLAIMED');
-  assert.strictEqual(first.attemptCount, 1);
+  assert.strictEqual(first.attemptCount, 0, 'claiming without starting must not consume a delivery attempt');
   assert.deepStrictEqual(first.pendingLevels, ['-2%']);
 
   const concurrent = post(context, payload);
@@ -725,7 +725,7 @@ function testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest()
   const reclaimed = post(context, payload);
   assert.strictEqual(reclaimed.status, 'CLAIMED');
   assert.notStrictEqual(reclaimed.claimToken, first.claimToken);
-  assert.strictEqual(reclaimed.attemptCount, 2);
+  assert.strictEqual(reclaimed.attemptCount, 0, 'expired pre-send claim must not consume a delivery attempt');
 
   const started = post(context, {
     type: 'telegram_outbox_start',
@@ -734,6 +734,7 @@ function testTelegramOutboxReclaimsExpiredClaimButNeverRetriesAmbiguousRequest()
     claimToken: reclaimed.claimToken
   });
   assert.strictEqual(started.success, true);
+  assert.strictEqual(started.attemptCount, 1);
   sheet.rows[1][10] = new Date(Date.now() - 1000).toISOString();
 
   const uncertain = post(context, payload);
@@ -779,7 +780,45 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
   sheet.rows[1][14] = new Date(Date.now() - 1000).toISOString();
   claim = post(context, payload);
   assert.strictEqual(claim.status, 'CLAIMED');
-  assert.strictEqual(claim.attemptCount, 2);
+  assert.strictEqual(claim.attemptCount, 1);
+  const secondStart = post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken
+  });
+  assert.strictEqual(secondStart.attemptCount, 2);
+  const secondFailure = post(context, {
+    type: 'telegram_outbox_fail',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken,
+    failureClass: 'RETRYABLE',
+    retryAfterSeconds: 1,
+    error: 'Second retryable failure'
+  });
+  assert.strictEqual(secondFailure.status, 'RETRYABLE_FAILED');
+  sheet.rows[1][14] = new Date(Date.now() - 1000).toISOString();
+  claim = post(context, payload);
+  assert.strictEqual(claim.status, 'CLAIMED');
+  const thirdStart = post(context, {
+    type: 'telegram_outbox_start',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken
+  });
+  assert.strictEqual(thirdStart.attemptCount, 3);
+  const thirdFailure = post(context, {
+    type: 'telegram_outbox_fail',
+    secret: 'staging-secret',
+    alertKey: payload.alertKey,
+    claimToken: claim.claimToken,
+    failureClass: 'RETRYABLE',
+    retryAfterSeconds: 1,
+    error: 'Third retryable failure'
+  });
+  assert.strictEqual(thirdFailure.status, 'TERMINAL_FAILED');
+  assert.strictEqual(post(context, payload).status, 'TERMINAL_FAILED');
 }
 
 function testTelegramOutboxRoutesRequireSecretAndFailClosedOnBadSchema() {
