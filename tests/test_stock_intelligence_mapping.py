@@ -26,8 +26,9 @@ class StockIntelligenceSchemaMappingTests(unittest.TestCase):
         self.assertEqual(len(headers), 26)
 
     def test_document_does_not_claim_a_verified_writer(self):
-        self.assertIn("The repository has no Stock_Intelligence writer", MAPPING)
-        self.assertIn("Do not add a writer or write staging data", MAPPING)
+        self.assertIn("The repository has no `Stock_Intelligence` writer", MAPPING)
+        self.assertIn("No application code currently writes to this sheet", MAPPING)
+        self.assertIn("No staging or production write is authorized by this audit", MAPPING)
 
 
 if __name__ == "__main__":
