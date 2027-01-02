@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   audit:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     name: Read-only staging sheet schema and value-shape audit
     runs-on: ubuntu-latest
     environment: staging
@@ -46,6 +47,7 @@ jobs:
         run: python scripts/audit_stock_intelligence_contract.py
 
   production-readonly-audit:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     name: Read-only production sheet schema and value-shape audit
     runs-on: ubuntu-latest
     timeout-minutes: 5
