@@ -43,3 +43,23 @@ jobs:
           GOOGLE_SHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python scripts/audit_stock_intelligence_contract.py
+
+  production-readonly-audit:
+    name: Read-only production sheet schema and value-shape audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install read-only audit dependencies
+        run: pip install gspread google-auth
+
+      - name: Inspect production Stock_Intelligence A:Z without writing
+        env:
+          GOOGLE_SHEET_ID: "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python scripts/audit_stock_intelligence_contract.py
