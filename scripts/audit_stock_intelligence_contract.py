@@ -172,7 +172,7 @@ def main() -> int:
                 formula_row = formula_rows[formula_row_index] if formula_row_index < len(formula_rows) else []
                 formula_text = formula_row[col_index] if col_index < len(formula_row) else ""
             function_tokens = (
-                sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)\\s*\\(", formula_text.upper())))
+                sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
                 if isinstance(formula_text, str) else []
             )
             print(
