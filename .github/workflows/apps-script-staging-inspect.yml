@@ -91,7 +91,7 @@ jobs:
           if not source_files:
               raise SystemExit("Remote staging project returned no Apps Script source files.")
           code = "\n".join(p.read_text(encoding="utf-8") for p in source_files)
-          match = re.search(r'SPREADSHEET_ID\\s*:\\s*["\\']([^"\\']+)["\\']', code)
+          match = re.search(r"""SPREADSHEET_ID\s*:\s*["']([^"']+)["']""", code)
           if not match or match.group(1) != os.environ["STAGING_SPREADSHEET_ID"]:
               raise SystemExit("Staging Script ID does not map to the confirmed staging spreadsheet ID.")
           print("PASS: staging Script ID maps to the confirmed staging spreadsheet.")
