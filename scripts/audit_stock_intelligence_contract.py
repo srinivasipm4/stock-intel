@@ -340,6 +340,20 @@ def main() -> int:
         index + 2 for index, (date_value, code_value) in enumerate(zip(news_dates, news_stock_codes))
         if not is_blank(date_value) and is_blank(code_value)
     ]
+    news_rows_with_code_no_date_details = []
+    for row_number in news_rows_with_code_no_date:
+        raw_row = news_history.get(
+            f"A{row_number}:L{row_number}",
+            value_render_option="UNFORMATTED_VALUE",
+        )
+        row_values = (raw_row[0] if raw_row else []) + [""] * 12
+        news_rows_with_code_no_date_details.append({
+            "row": row_number,
+            "field_presence": {
+                header: not is_blank(row_values[index])
+                for index, header in enumerate(news_history_headers)
+            },
+        })
     news_rows_with_code_no_numeric_sentiment = [
         index + 2 for index, (code_value, sentiment_value) in enumerate(zip(news_stock_codes, news_sentiments))
         if not is_blank(code_value)
@@ -376,6 +390,7 @@ def main() -> int:
         "numeric_sentiment_min": min(news_numeric_sentiments) if news_numeric_sentiments else None,
         "numeric_sentiment_max": max(news_numeric_sentiments) if news_numeric_sentiments else None,
         "rows_with_stock_code_but_no_article_date": news_rows_with_code_no_date,
+        "stock_code_without_date_row_field_presence": news_rows_with_code_no_date_details,
         "rows_with_article_date_but_no_stock_code": news_rows_with_date_no_code,
         "rows_with_stock_code_but_no_numeric_sentiment": news_rows_with_code_no_numeric_sentiment[:25],
         "tail_row_presence_flags": news_tail_rows,
