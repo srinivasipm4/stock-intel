@@ -211,16 +211,22 @@ def main() -> int:
                 formula_row = data_formulas[formula_row_index] if formula_row_index < len(data_formulas) else []
                 formula_text = formula_row[col_index] if col_index < len(formula_row) else ""
             function_tokens = (
-                sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
+                sorted(set(re.findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
                 if isinstance(formula_text, str) else []
             )
-            formula_preview = formula_text[:400] if isinstance(formula_text, str) else ""
-            if isinstance(formula_preview, str):
-                formula_preview = __import__("re").sub(
+            formula_redacted = (
+                re.sub(
                     r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{25,}(?![A-Za-z0-9])",
                     "[REDACTED_ID]",
-                    formula_preview,
+                    formula_text,
                 )
+                if isinstance(formula_text, str) else ""
+            )
+            formula_preview = formula_redacted[:400]
+            sheet_references = sorted(set(
+                match.group(1) or match.group(2)
+                for match in re.finditer(r"(?:'([^']+)'|([A-Za-z0-9_]+))!", formula_text)
+            )) if isinstance(formula_text, str) else []
             array_producing_functions = {
                 "ARRAYFORMULA", "FILTER", "MAP", "QUERY", "SORT", "SORTN",
                 "UNIQUE", "SEQUENCE", "TOCOL", "TOROW", "VSTACK", "HSTACK",
@@ -237,8 +243,19 @@ def main() -> int:
                 f"formula_length={len(formula_text) if isinstance(formula_text, str) else 0}, "
                 f"formula_array_output={formula_array_output}, "
                 f"formula_functions={function_tokens}, "
+                f"formula_sheets={sheet_references}, "
                 f"formula_preview={formula_preview!r}"
             )
+            if isinstance(formula_text, str) and formula_text.startswith("="):
+                formula_details.append({
+                    "cell": f"{header}2" if formula_positions and formula_positions[0] == 2 else f"{header}_formula",
+                    "header": header,
+                    "formula_length": len(formula_text),
+                    "formula_functions": function_tokens,
+                    "referenced_sheets": sheet_references,
+                    "formula_redacted": formula_redacted,
+                })
+                print(f"FORMULA {header}: {formula_redacted}")
 
     keyless_nonempty_rows = []
     for row_index in range(logical_rows):
