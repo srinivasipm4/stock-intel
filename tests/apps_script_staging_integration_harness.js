@@ -840,7 +840,7 @@ function testStagingOutboxCleanupDeletesOnlyExactTestUuidRow() {
     stockCode,
     eventDate: '2027-01-02',
     eventValue: -2.4,
-    message: 'Staging-only outbox acceptance test',
+    message: 'STAGING_OUTBOX_TEST:' + testRunId,
     levels: ['-2%']
   });
   post(context, {
