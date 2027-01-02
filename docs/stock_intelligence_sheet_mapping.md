@@ -2,9 +2,9 @@
 
 ## Verification record
 
-The staging spreadsheet tab Stock_Intelligence was inspected read-only on 2027-01-01. Its row 1 contains the 26 headers below in this exact order. No cells were changed.
+The staging and production `Stock_Intelligence` tabs were inspected read-only on 2027-01-02 using the Google Sheets `spreadsheets.readonly` scope (GitHub Actions run 53303175546). Both returned the same 26 headers, row/key counts and value shapes. Exact sanitized row-2 formulas and source ranges were captured in the accompanying formula inventory. No cells, formulas, formatting or sheet structure were changed.
 
-This records the verified header-to-column mapping only. The repository has no Stock_Intelligence writer, so the current code does not establish value sources, formulas, types, null handling, or update keys for these fields. The descriptions below group fields by their labels; they are not evidence of a verified write contract. Do not add a writer or write staging data until those value semantics and the stock key/upsert policy have been checked against the existing sheet contents and intended application behavior.
+The repository has no `Stock_Intelligence` writer or existing upsert implementation. Column A is a formula-generated candidate lookup key, not an existing application upsert key. The observed formula/value contract is recorded below; intended scoring semantics are separately marked as approved or unresolved. Do not add a sheet writer or write staging data until the offline row-builder and upsert regression tests pass.
 
 ## Header mapping
 
@@ -89,6 +89,42 @@ The audit distinguishes blank cells from formula cells whose evaluated result is
 - No repository code writes to the `Stock_Intelligence` tab. The existing documentation is a header mapping, not an implemented or verified writer contract.
 - The origin and intended meaning of the 35,876 keyless populated rows, the 58 extra Data_Confidence values, the formula references, numeric units, score scales, and null semantics remain unresolved. Preserve these cells while tracing their source.
 
+
+## Approved score contract and current formula conflict
+
+The following scoring rules were agreed on 2027-01-02:
+
+- Every component score uses a 0–100 scale: 0 bearish, 50 neutral, 100 bullish.
+- Component weights: Fundamental 20%, Growth 30%, Valuation 10%, Technical 15%, News Sentiment 15%, Sector Strength 10%.
+- Calculate `Overall_Score` only when at least 4 of 6 component scores are present and the available components cover at least 60% of the original total weight. Otherwise return `Insufficient Data`.
+- Missing components are not zero. When eligibility is met, normalize the weighted sum by the weights of the available components.
+- `Data_Confidence` is a separate completeness/freshness/reliability indicator; it must not be substituted for a missing component or folded into `Overall_Score`.
+
+**Critical mismatch:** the live K2 formula currently averages only H (Technical_Score) and I (News_Sentiment_Score). It ignores E, F, G and J and has no 4-of-6 / 60%-coverage eligibility rule. With only H and I populated, the available weight is 30% and only 2 of 6 components, so the 191 current numeric Overall_Score results do not satisfy the agreed contract. The current L2 rating is therefore based on an ineligible overall score. Do not treat these values as valid final weighted scores.
+
+The current H2 formula calculates Technical_Score from MainWatchlist inputs. I2 simply copies U (Weighted_News_Sentiment). E, F, G and J are blank input columns with no formulas. The intended calculation methods for Fundamental, Growth, Valuation and Sector Strength remain to be defined and validated; do not invent them in the row-builder.
+
+## Exact formula/source audit
+
+The exact sanitized formulas and source ranges are captured in `docs/stock_intelligence_formula_inventory_2027-01-02.md`. Key findings:
+
+- A2 is a four-column array formula that spills across A:D from `MainWatchlist` columns B, R, P and Q. Therefore B:D are formula-owned spill results even though only A2 contains a formula cell.
+- H2 derives Technical_Score from MainWatchlist B:M, B:K and B:L lookups.
+- I2 copies U2:U251; U2 computes a normalized weighted news sentiment from V:Z using 40%, 25%, 20%, 10% and 5% weights.
+- K2 averages only H and I. This is the critical conflict described above.
+- M2 computes Data_Confidence from H, S, E, F and G; it omits J and does not guard blank Stock_Code rows.
+- N2 applies `/100` outside the IF expression. Google Sheets converts the empty-string branch to numeric zero, producing 35,876 keyless zero results. The safe formula shape is to keep division inside the nonblank-key branch, e.g. `=ARRAYFORMULA(IF(A2:A="","",IFERROR(VLOOKUP(A2:A,{MainWatchlist!B2:B,MainWatchlist!F2:F},2,FALSE)/100,"")))`. This is a proposed correction only; it has not been applied.
+- S2 counts news articles using wildcard substring matching on News_History column F. T2 averages numeric sentiment from News_History column L for exact stock-code token matches. V:Z average News_History column L over the stated date windows.
+- Staging and production formulas are identical except for the fixed News_History end row: S2 and V:Z use row 4986 in staging and row 5000 in production. T2 uses open-ended ranges in both. Verify the News_History last populated row and replace fixed limits with a safe dynamic range in a separately tested staging change; do not silently harmonize production and staging.
+
+## Writer boundary and upsert status
+
+- The 192 nonblank Stock_Code values in A2:A193 are unique in both spreadsheets. A2 is formula-generated from MainWatchlist, so the application must never write to A or append a new Stock_Intelligence row.
+- No application code currently writes to this sheet; therefore there is no existing upsert key or implemented update/append behavior to preserve.
+- The proposed restricted writer boundary is E, F, G and J only, matched to an existing row by Stock_Code. It must fail closed if the key is missing or duplicated, and must preserve all formula-owned columns A:D and H:Z.
+- The offline row-builder should validate finite numeric scores in [0,100], preserve missing values as missing (never coerce them to zero), and emit only E/F/G/J. It must not calculate the four score values until the scoring methods and AI output schema are agreed.
+- No staging or production write is authorized by this audit. The 35,876 keyless rows are formula spill, not stock records; do not clear them.
+
 ## Safe next step
 
-Before implementing a writer, inspect existing staging rows read-only and verify the expected value encoding and source for each field, the unique stock key, whether rows are updated or appended, and whether formulas or formatting occupy any target cells. Then add an offline row-builder and upsert regression tests before any staging write. Production remains outside this verification.
+The read-only audit is now complete for both staging and production, including exact formula/source capture. Next, implement only the pure offline row-builder and tests for the proposed E/F/G/J write boundary and Stock_Code lookup behavior. Keep score calculation itself unresolved until its methods and AI schema are explicitly defined. Then validate formula corrections and any writer against a staging copy with a tested backup/rollback. Production remains untouched.
