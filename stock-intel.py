@@ -3322,32 +3322,237 @@ Rules:
 # Telegram notification
 # --------------------------------------------------
 
-def send_telegram_message(message):
-    url = (
+class TelegramOutboxError(RuntimeError):
+    """A Telegram alert was not sent because the durable outbox blocked it."""
+
+
+class TelegramDeliveryUncertain(TelegramOutboxError):
+    """Telegram may have accepted the message; automatic resend is prohibited."""
+
+
+def telegram_outbox_request(payload):
+    """Call the authenticated Apps Script outbox endpoint and validate its response."""
+    request_payload = dict(payload)
+    request_payload["secret"] = ALERT_API_SECRET
+    response = requests.post(
+        ALERT_WEB_APP_URL,
+        json=request_payload,
+        timeout=30
+    )
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("success") is not True:
+        error = result.get("error", "Apps Script outbox request was not confirmed.") if isinstance(result, dict) else "Invalid Apps Script outbox response."
+        raise TelegramOutboxError(str(error))
+    return result
+
+
+def mark_telegram_outbox_failure(alert_key, claim_token, failure_class, error, retry_after_seconds=None):
+    """Best-effort durable failure transition; stale REQUEST_STARTED is later made UNKNOWN."""
+    payload = {
+        "type": "telegram_outbox_fail",
+        "alertKey": alert_key,
+        "claimToken": claim_token,
+        "failureClass": failure_class,
+        "error": str(error)[:500]
+    }
+    if retry_after_seconds is not None:
+        payload["retryAfterSeconds"] = retry_after_seconds
+    try:
+        return telegram_outbox_request(payload)
+    except Exception:
+        logging.exception(
+            "Could not persist Telegram outbox failure state for %s; "
+            "the Apps Script lease will recover it conservatively.",
+            alert_key
+        )
+        return None
+
+
+def send_telegram_message(
+    message,
+    *,
+    alert_key,
+    source,
+    stock_code,
+    event_date,
+    levels=None,
+    allow_create=True
+):
+    """Deliver through the durable outbox; never retry an ambiguous Telegram send."""
+    levels = list(levels or [])
+    prepared = telegram_outbox_request({
+        "type": "telegram_outbox_prepare",
+        "alertKey": alert_key,
+        "source": source,
+        "stockCode": stock_code,
+        "eventDate": event_date,
+        "message": message,
+        "levels": levels,
+        "allowCreate": bool(allow_create)
+    })
+
+    status = str(prepared.get("status", "")).upper()
+    if status == "SENT":
+        message_id = prepared.get("messageId")
+        if message_id in (None, ""):
+            raise TelegramDeliveryUncertain(
+                f"Outbox reports SENT without a Telegram message ID for {alert_key}."
+            )
+        return {
+            "message_id": message_id,
+            "delivered_levels": list(prepared.get("deliveredLevels", [])),
+            "already_sent": True
+        }
+
+    if status == "UNKNOWN":
+        raise TelegramDeliveryUncertain(
+            f"Telegram delivery for {alert_key} is ambiguous; automatic resend is blocked. "
+            f"{prepared.get('lastError', '')}"
+        )
+    if status == "LEGACY_UNRECONCILED":
+        raise TelegramDeliveryUncertain(
+            f"Legacy pending alert {alert_key} has no outbox record; manual reconciliation is required."
+        )
+    if status in {"IN_PROGRESS", "RETRY_WAIT", "TERMINAL_FAILED"}:
+        raise TelegramOutboxError(
+            f"Telegram outbox is not ready to send {alert_key}: {status}."
+        )
+    if status != "CLAIMED" or not prepared.get("claimToken"):
+        raise TelegramOutboxError(
+            f"Unexpected Telegram outbox state for {alert_key}: {status or 'missing status'}."
+        )
+
+    claim_token = str(prepared["claimToken"])
+    try:
+        started = telegram_outbox_request({
+            "type": "telegram_outbox_start",
+            "alertKey": alert_key,
+            "claimToken": claim_token
+        })
+    except Exception as error:
+        # The start request may have committed even if its response was lost.
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Could not confirm outbox request-start transition: {error}"
+        )
+        raise TelegramDeliveryUncertain(
+            f"Could not confirm send authorization for {alert_key}; no Telegram request was sent."
+        ) from error
+
+    if started.get("status") != "REQUEST_STARTED":
+        raise TelegramOutboxError(
+            f"Telegram outbox did not authorize the send for {alert_key}."
+        )
+
+    telegram_url = (
         f"https://api.telegram.org/bot"
         f"{TELEGRAM_TOKEN}/sendMessage"
     )
+    try:
+        response = requests.post(
+            telegram_url,
+            json={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": message
+            },
+            timeout=30
+        )
+    except Exception as error:
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram request outcome is ambiguous: {error}"
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram request outcome is ambiguous for {alert_key}; automatic resend is blocked."
+        ) from error
 
-    response = requests.post(
-        url,
-        json={
-            "chat_id": TELEGRAM_CHAT_ID,
-            "text": message
-        },
-        timeout=30
-    )
+    status_code = int(getattr(response, "status_code", 200))
+    try:
+        result = response.json()
+    except Exception as error:
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram response could not be parsed (HTTP {status_code}): {error}"
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram response could not be interpreted for {alert_key}; automatic resend is blocked."
+        ) from error
 
-    response.raise_for_status()
+    error_code = result.get("error_code") if isinstance(result, dict) else None
+    if status_code == 429 or error_code == 429:
+        parameters = result.get("parameters", {}) if isinstance(result, dict) else {}
+        retry_after = parameters.get("retry_after", 60)
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "RETRYABLE",
+            result.get("description", "Telegram rate limit") if isinstance(result, dict) else "Telegram rate limit",
+            retry_after_seconds=retry_after
+        )
+        raise TelegramOutboxError(
+            f"Telegram rate limited {alert_key}; retry is deferred by the outbox."
+        )
 
-    result = response.json()
+    if status_code >= 500:
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            f"Telegram returned HTTP {status_code}; delivery outcome is ambiguous."
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram returned HTTP {status_code} for {alert_key}; automatic resend is blocked."
+        )
 
-    if not result.get("ok"):
-        raise RuntimeError("Telegram did not confirm message delivery.")
+    if status_code >= 400 or not isinstance(result, dict) or not result.get("ok"):
+        description = (
+            result.get("description", f"Telegram rejected the request (HTTP {status_code}).")
+            if isinstance(result, dict)
+            else f"Telegram returned an invalid response (HTTP {status_code})."
+        )
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "TERMINAL", description
+        )
+        raise TelegramOutboxError(
+            f"Telegram rejected {alert_key}: {description}"
+        )
 
     sent_message = result.get("result", {})
-    message_id = sent_message.get("message_id")
+    message_id = sent_message.get("message_id") if isinstance(sent_message, dict) else None
+    if message_id in (None, ""):
+        mark_telegram_outbox_failure(
+            alert_key, claim_token, "UNKNOWN",
+            "Telegram returned ok=true without a message_id."
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram did not return a message ID for {alert_key}; automatic resend is blocked."
+        )
+
+    try:
+        completed = telegram_outbox_request({
+            "type": "telegram_outbox_complete",
+            "alertKey": alert_key,
+            "claimToken": claim_token,
+            "messageId": str(message_id)
+        })
+    except Exception as error:
+        logging.exception(
+            "Telegram accepted alert %s but outbox completion was not confirmed.",
+            alert_key
+        )
+        raise TelegramDeliveryUncertain(
+            f"Telegram accepted {alert_key}, but the outbox confirmation failed. "
+            "The message will not be resent automatically."
+        ) from error
+
+    if completed.get("status") != "SENT":
+        raise TelegramDeliveryUncertain(
+            f"Telegram accepted {alert_key}, but the outbox did not confirm SENT."
+        )
+
     log_telegram_message("SEND", message_id, message)
-    return message_id
+    return {
+        "message_id": message_id,
+        "delivered_levels": list(completed.get("deliveredLevels", [])),
+        "already_sent": False
+    }
 
 
 def edit_telegram_message(message_id, message):
