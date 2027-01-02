@@ -12,7 +12,7 @@ This is the isolated staging counterpart to apps_script/production/Code.gs.
 - The staging Script Property ALERT_API_SECRET and GitHub Actions staging environment secrets must match.
 - Do not copy the staging spreadsheet ID, URL, secret or staging-only helper routes into production.
 - Production and staging share the reviewed route, quota, news-write, volume-recovery and date-handling functions. A parity harness checks the shared function bodies.
-- The Telegram outbox state machine and staging-only UUID cleanup route are currently staging-only. They must be separately reviewed and ported into the production project; never copy the entire staging `Code.gs` over production.
+- The Telegram outbox state machine and staging-only UUID cleanup route are implemented only in this isolated feature branch; they have not yet been deployed to the staging web app or production. After staging verification, port the reviewed outbox functions into the production project separately; never copy the entire staging `Code.gs` over production.
 - The staging project must continue to target only the staging spreadsheet above. Production Apps Script and its spreadsheet remain untouched during this work.
 
 ## Supported routes
