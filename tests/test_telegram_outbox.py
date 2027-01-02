@@ -43,6 +43,7 @@ def load_outbox_helpers(requests_client=None):
         "TelegramDeliveryUncertain",
         "telegram_outbox_request",
         "get_mainwatchlist_outbox_records",
+        "reconcile_telegram_outbox",
         "mark_telegram_outbox_failure",
         "send_telegram_message",
         "parse_percentage",
@@ -256,6 +257,23 @@ class TelegramOutboxDeliveryTests(unittest.TestCase):
             "eventValue": -24.5,
             "status": "UNKNOWN",
         }))
+
+
+    def test_manual_reconciliation_requires_explicit_operator_decision(self):
+        requests_client = FakeRequests([
+            FakeResponse({"success": True, "status": "SENT", "messageId": "manual-1"})
+        ])
+        namespace = load_outbox_helpers(requests_client)
+        result = namespace["reconcile_telegram_outbox"](
+            "mainwatchlist|2027-01-02|NSE:ABC",
+            "MARK_SENT",
+            "manual-1",
+        )
+        self.assertEqual(result["status"], "SENT")
+        payload = requests_client.calls[0]["json"]
+        self.assertEqual(payload["type"], "telegram_outbox_reconcile")
+        self.assertEqual(payload["confirm"], "MARK_SENT")
+        self.assertEqual(payload["messageId"], "manual-1")
 
     def test_complete_failure_after_telegram_acceptance_is_ambiguous(self):
         requests_client = FakeRequests([
