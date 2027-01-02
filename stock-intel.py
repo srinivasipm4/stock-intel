@@ -4992,6 +4992,29 @@ def run_daily_mainwatchlist_batch():
         for row in get_daily_batch_progress(run_date, records=progress_records)
     }
 
+    # The outbox retains the original crossing date/value when a pending alert
+    # is retried on later days. A missing outbox row for a legacy ALERT_PENDING
+    # record is deliberately not recreated, because its prior delivery may be
+    # ambiguous and a blind resend could duplicate a Telegram message.
+    try:
+        mainwatchlist_outbox_records = get_mainwatchlist_outbox_records(run_date)
+    except Exception as error:
+        logging.warning(
+            "Could not read MainWatchlist Telegram outbox retry records; "
+            "legacy ALERT_PENDING rows will not be retried: %s",
+            error
+        )
+        mainwatchlist_outbox_records = []
+    outbox_by_code = {}
+    for outbox_record in mainwatchlist_outbox_records:
+        outbox_code = str(outbox_record.get("stockCode", "")).strip()
+        outbox_date = _normalise_daily_log_date(outbox_record.get("eventDate"))
+        if not outbox_code or not outbox_date:
+            continue
+        existing_outbox = outbox_by_code.get(outbox_code)
+        if not existing_outbox or outbox_date > _normalise_daily_log_date(existing_outbox.get("eventDate")):
+            outbox_by_code[outbox_code] = outbox_record
+
     # Check the weekly threshold across the full universe before any AI call.
     # Fresh crossings and eligible retries are selected first. The normal
     # rotation follows, with a dynamic quota that covers the whole universe
@@ -5000,6 +5023,8 @@ def run_daily_mainwatchlist_batch():
     for stock in all_stocks:
         code = str(stock.get("CODE", "")).strip()
         previous = previous_by_code.get(code, {})
+        previous_status = str(previous.get("status", "")).strip().upper()
+        outbox_record = outbox_by_code.get(code)
         fresh_crossing = has_new_weekly_decline_crossing(
             stock.get("Weekly % Change"),
             previous.get("weeklyChange"),
@@ -5008,29 +5033,41 @@ def run_daily_mainwatchlist_batch():
             threshold=-20.0,
             lookback_days=7
         )
-        # An AI/logging failure or an unsent alert is unfinished work, not a
-        # second crossing. Retry it within the same seven-day event window.
+        # ERROR/ANALYSED retries are safe to create because they never reached
+        # the pre-send ALERT_PENDING state. ALERT_PENDING retries require the
+        # existing durable outbox record and retain its original event key.
         retry_priority = (
             not fresh_crossing
-            and should_retry_mainwatchlist_priority(previous, run_date)
+            and should_retry_mainwatchlist_priority(
+                previous, run_date, outbox_record=outbox_record
+            )
         )
         stock["_fresh_weekly_crossing"] = fresh_crossing or retry_priority
-        # Preserve the original event reading on retries. The live weekly
-        # reading may have recovered above -20% while the original event is
-        # still eligible for its one permitted completion attempt.
-        stock["_priority_crossing_value"] = (
-            parse_percentage(stock.get("Weekly % Change"))
-            if fresh_crossing
-            else parse_percentage(previous.get("weeklyChange"))
-            if retry_priority
-            else None
-        )
-        stock["_priority_crossing_date"] = (
-            run_date if fresh_crossing
-            else _normalise_daily_log_date(previous.get("runDate"))
-            if retry_priority
-            else ""
-        )
+        if fresh_crossing:
+            crossing_value = parse_percentage(stock.get("Weekly % Change"))
+            crossing_date = run_date
+            allow_outbox_create = True
+            tavily_eligible = not bool(today_by_code.get(code, {}).get("analysis"))
+        elif retry_priority and previous_status == "ALERT_PENDING":
+            crossing_value = parse_percentage(outbox_record.get("eventValue"))
+            crossing_date = _normalise_daily_log_date(outbox_record.get("eventDate"))
+            allow_outbox_create = False
+            tavily_eligible = False
+        elif retry_priority:
+            crossing_value = parse_percentage(previous.get("weeklyChange"))
+            crossing_date = _normalise_daily_log_date(previous.get("runDate"))
+            allow_outbox_create = True
+            tavily_eligible = not bool(previous.get("analysis"))
+        else:
+            crossing_value = None
+            crossing_date = ""
+            allow_outbox_create = False
+            tavily_eligible = False
+
+        stock["_priority_crossing_value"] = crossing_value
+        stock["_priority_crossing_date"] = crossing_date
+        stock["_allow_outbox_create"] = allow_outbox_create
+        stock["_tavily_eligible"] = tavily_eligible
         if stock["_fresh_weekly_crossing"]:
             fresh_crossing_count += 1
 
