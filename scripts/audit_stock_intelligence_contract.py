@@ -230,7 +230,7 @@ def main() -> int:
             range_references = sorted(set(
                 match.group(0)
                 for match in re.finditer(
-                    r"(?:'[^']+'|[A-Za-z0-9_]+)!\\$?[A-Z]{1,3}\\$?\\d*(?::\\$?[A-Z]{1,3}\\$?\\d*)?",
+                    r"(?:'[^']+'|[A-Za-z0-9_]+)![$]?[A-Z]{1,3}[$]?[0-9]*(?::[$]?[A-Z]{1,3}[$]?[0-9]*)?",
                     formula_text,
                 )
             )) if isinstance(formula_text, str) else []
