@@ -1,7 +1,9 @@
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from provider_quota import CircuitOpen, ProviderQuotaLedger, QuotaExceeded
@@ -107,6 +109,47 @@ class ProviderQuotaLedgerTests(unittest.TestCase):
         key2 = self.ledger.cache_key("fincrux", "/financials/ABC", {"basis": "consolidated"})
         self.assertEqual(key1, key2)
         self.assertNotIn("api_key", key1)
+
+    def test_connection_context_commits_and_closes_on_success(self):
+        db_path = Path(self.temp.name) / "connection-success.sqlite3"
+        conn = sqlite3.connect(db_path)
+        with patch("provider_quota.sqlite3.connect", return_value=conn):
+            with self.ledger._connection() as active:
+                active.execute("CREATE TABLE lifecycle (value TEXT)")
+                active.execute("INSERT INTO lifecycle VALUES ('committed')")
+
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+        check = sqlite3.connect(db_path)
+        try:
+            self.assertEqual(check.execute("SELECT value FROM lifecycle").fetchone()[0], "committed")
+        finally:
+            check.close()
+
+    def test_connection_context_rolls_back_and_closes_on_failure(self):
+        db_path = Path(self.temp.name) / "connection-failure.sqlite3"
+        setup = sqlite3.connect(db_path)
+        try:
+            setup.execute("CREATE TABLE lifecycle (value TEXT)")
+            setup.commit()
+        finally:
+            setup.close()
+
+        conn = sqlite3.connect(db_path)
+        with patch("provider_quota.sqlite3.connect", return_value=conn):
+            with self.assertRaisesRegex(RuntimeError, "injected failure"):
+                with self.ledger._connection() as active:
+                    active.execute("INSERT INTO lifecycle VALUES ('must roll back')")
+                    raise RuntimeError("injected failure")
+
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+        check = sqlite3.connect(db_path)
+        try:
+            rows = check.execute("SELECT value FROM lifecycle").fetchall()
+        finally:
+            check.close()
+        self.assertEqual(rows, [])
 
 
 if __name__ == "__main__":
