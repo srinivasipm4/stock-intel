@@ -915,6 +915,12 @@ function testStagingOutboxCleanupDeletesOnlyExactTestUuidRow() {
   });
   assert.strictEqual(completed.success, true, JSON.stringify(completed));
   assert.strictEqual(completed.status, 'SENT');
+  assert.strictEqual(sheet.rows.length, 2);
+  assert.strictEqual(sheet.rows[1][0], alertKey);
+  assert.strictEqual(sheet.rows[1][2], stockCode);
+  assert.strictEqual(sheet.rows[1][4], 'STAGING_OUTBOX_TEST:' + testRunId);
+  assert.strictEqual(sheet.rows[1][5], 'SENT');
+  assert.strictEqual(sheet.rows[1][11], 'staging-test-' + testRunId);
 
   const deleted = post(context, {
     type: 'staging_test_outbox_cleanup',
