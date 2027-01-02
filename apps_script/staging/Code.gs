@@ -1613,10 +1613,10 @@ function reconcileTelegramOutbox(data) {
       error: "alertKey and explicit MARK_SENT or MARK_NOT_SENT confirmation are required."
     });
   }
-  if (confirm === "MARK_SENT" && !messageId) {
+  if (confirm === "MARK_SENT" && !/^\\d+$/.test(messageId)) {
     return jsonResponse({
       success: false,
-      error: "messageId is required when confirming an alert as sent."
+      error: "A numeric Telegram messageId is required when confirming an alert as sent."
     });
   }
 
