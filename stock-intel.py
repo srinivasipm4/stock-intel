@@ -5231,13 +5231,23 @@ def run_daily_mainwatchlist_batch():
         telegram_sent_at = None
         fingerprint = ""
         try:
-            # If this day's analysis already exists, resume without re-running AI.
+            # Reuse a saved analysis for same-day pending alerts and eligible
+            # prior-day retries. A delivery retry must not spend AI quota again.
+            reusable_record = (
+                today_record
+                if today_record.get("analysis")
+                else previous_record
+                if stock.get("_retry_priority")
+                else {}
+            )
             if (
-                today_record.get("status") in ("ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "ALERT_PENDING")
-                and today_record.get("analysis")
+                reusable_record.get("status") in (
+                    "ANALYSED", "UNCHANGED", "NO_RELEVANT_NEWS", "ALERT_PENDING"
+                )
+                and reusable_record.get("analysis")
             ):
-                analysis = today_record["analysis"]
-                fingerprint = str(today_record.get("newsFingerprint", "")).strip()
+                analysis = reusable_record["analysis"]
+                fingerprint = str(reusable_record.get("newsFingerprint", "")).strip()
                 analysis_saved = True
             else:
                 matched_news = matched_news_by_code.get(code, [])
