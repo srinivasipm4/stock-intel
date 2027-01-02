@@ -1,0 +1,167 @@
+"""Read-only structural audit of the staging Stock_Intelligence tab.
+
+This script deliberately prints aggregate metadata only: no stock names, ticker
+values, news text, analysis text, credentials, or cell contents are emitted.
+It authenticates with the Google Sheets read-only OAuth scope and performs no
+writes, formatting changes, worksheet creation, or cleanup.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections import Counter
+
+import gspread
+from google.oauth2.service_account import Credentials
+
+EXPECTED_HEADERS = [
+    "Stock_Code", "Company", "Sector", "Industry", "Fundamental_Score",
+    "Growth_Score", "Valuation_Score", "Technical_Score",
+    "News_Sentiment_Score", "Sector_Strength_Score", "Overall_Score",
+    "Rating", "Data_Confidence", "Price_Change",
+    "Distance_From_52W_High", "Distance_From_52W_Low", "SMA_Trend",
+    "Technical_Signal", "News_Article_Count", "News_Sentiment",
+    "Weighted_News_Sentiment", "News_24h", "News_2_3d", "News_4_7d",
+    "News_8_90d", "News_91_365d",
+]
+READONLY_SCOPE = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+TAB_NAME = "Stock_Intelligence"
+
+
+def cell_kind(value: object) -> str:
+    if value is None or value == "":
+        return "blank"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    return "text"
+
+
+def main() -> int:
+    sheet_id = os.environ.get("GOOGLE_SHEET_ID", "").strip()
+    raw_credentials = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
+    if not sheet_id or not raw_credentials:
+        raise RuntimeError("Required staging read-only environment is not configured.")
+
+    info = json.loads(raw_credentials)
+    credentials = Credentials.from_service_account_info(
+        info, scopes=READONLY_SCOPE
+    )
+    client = gspread.authorize(credentials)
+    spreadsheet = client.open_by_key(sheet_id)
+    worksheet = spreadsheet.worksheet(TAB_NAME)
+
+    # Separate formula and evaluated-value reads are both read-only.
+    formula_rows = worksheet.get(
+        "A1:Z", value_render_option="FORMULA", major_dimension="ROWS"
+    )
+    value_rows = worksheet.get(
+        "A1:Z", value_render_option="UNFORMATTED_VALUE", major_dimension="ROWS"
+    )
+    formula_rows = formula_rows or []
+    value_rows = value_rows or []
+
+    headers = (value_rows[0] if value_rows else [])[:26]
+    formulas_header = (formula_rows[0] if formula_rows else [])[:26]
+    if headers != EXPECTED_HEADERS:
+        print("FAIL: Stock_Intelligence A:Z header contract mismatch.")
+        print(f"Expected header count: {len(EXPECTED_HEADERS)}")
+        print(f"Observed header count: {len(headers)}")
+        for index, (expected, actual) in enumerate(
+            zip(EXPECTED_HEADERS, headers), start=1
+        ):
+            if expected != actual:
+                print(f"Header mismatch at column {index}: expected={expected!r}, actual={actual!r}")
+        if len(headers) != len(EXPECTED_HEADERS):
+            print("Header width differs from the documented 26-column contract.")
+        return 2
+
+    data_values = value_rows[1:]
+    data_formulas = formula_rows[1:]
+    width = len(EXPECTED_HEADERS)
+    logical_rows = max(len(data_values), len(data_formulas))
+    populated_rows = 0
+    for row_index in range(logical_rows):
+        vals = data_values[row_index] if row_index < len(data_values) else []
+        forms = data_formulas[row_index] if row_index < len(data_formulas) else []
+        if any(v not in ("", None) for v in vals) or any(
+            isinstance(f, str) and f.startswith("=") for f in forms
+        ):
+            populated_rows += 1
+
+    print("PASS: staging Stock_Intelligence header matches documented A:Z order.")
+    print(f"Worksheet: {TAB_NAME}")
+    print(f"Data rows containing values or formulas: {populated_rows}")
+
+    for col_index, header in enumerate(EXPECTED_HEADERS):
+        kinds: Counter[str] = Counter()
+        nonblank = formula_count = formula_empty = 0
+        numeric_values: list[float] = []
+        text_lengths: list[int] = []
+        for row_index in range(logical_rows):
+            vals = data_values[row_index] if row_index < len(data_values) else []
+            forms = data_formulas[row_index] if row_index < len(data_formulas) else []
+            value = vals[col_index] if col_index < len(vals) else ""
+            formula = forms[col_index] if col_index < len(forms) else ""
+            is_formula = isinstance(formula, str) and formula.startswith("=")
+            if is_formula:
+                formula_count += 1
+                if value in ("", None):
+                    formula_empty += 1
+            kind = cell_kind(value)
+            kinds[kind] += 1
+            if kind != "blank":
+                nonblank += 1
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                numeric_values.append(float(value))
+            elif isinstance(value, str) and value:
+                text_lengths.append(len(value))
+
+        summary = (
+            f"{col_index + 1:02d} {header}: nonblank={nonblank}, "
+            f"blank={max(0, logical_rows - nonblank)}, formulas={formula_count}, "
+            f"formula_empty={formula_empty}, kinds={dict(sorted(kinds.items()))}"
+        )
+        if numeric_values:
+            summary += (
+                f", numeric_min={min(numeric_values):g}, "
+                f"numeric_max={max(numeric_values):g}"
+            )
+        if text_lengths:
+            summary += (
+                f", text_length_min={min(text_lengths)}, "
+                f"text_length_max={max(text_lengths)}"
+            )
+        print(summary)
+
+    key_values = []
+    blank_keys = 0
+    for row_index in range(logical_rows):
+        vals = data_values[row_index] if row_index < len(data_values) else []
+        value = vals[0] if vals else ""
+        if value in ("", None):
+            blank_keys += 1
+        else:
+            key_values.append(str(value).strip().upper())
+    unique_keys = set(key_values)
+    duplicate_rows = len(key_values) - len(unique_keys)
+    print(
+        "Column A candidate-key audit: "
+        f"nonblank={len(key_values)}, unique={len(unique_keys)}, "
+        f"duplicate_rows={duplicate_rows}, blank={blank_keys}"
+    )
+    print(
+        "NOTE: This is a read-only structural audit. It does not establish "
+        "business semantics, formula intent, or the application's upsert policy."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"FAIL: read-only staging audit could not complete: {type(exc).__name__}: {exc}")
+        raise SystemExit(1)
