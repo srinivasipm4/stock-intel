@@ -175,6 +175,9 @@ def main() -> int:
                 sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
                 if isinstance(formula_text, str) else []
             )
+            formula_preview = formula_text[:160] if isinstance(formula_text, str) else ""
+            if any(len(token) > 24 for token in formula_preview.split()):
+                formula_preview = "[redacted formula containing a long identifier]"
             print(
                 f"{header}: value_rows={len(populated_positions)}, "
                 f"value_first={populated_positions[0] if populated_positions else None}, "
@@ -182,7 +185,8 @@ def main() -> int:
                 f"formula_rows={formula_positions[:10]}, "
                 f"formula_length={len(formula_text) if isinstance(formula_text, str) else 0}, "
                 f"formula_array={isinstance(formula_text, str) and 'ARRAYFORMULA' in formula_text.upper()}, "
-                f"formula_functions={function_tokens}"
+                f"formula_functions={function_tokens}, "
+                f"formula_preview={formula_preview!r}"
             )
 
     keyless_nonempty_rows = []
