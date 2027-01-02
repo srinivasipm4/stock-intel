@@ -227,6 +227,13 @@ def main() -> int:
                 match.group(1) or match.group(2)
                 for match in re.finditer(r"(?:'([^']+)'|([A-Za-z0-9_]+))!", formula_text)
             )) if isinstance(formula_text, str) else []
+            range_references = sorted(set(
+                match.group(0)
+                for match in re.finditer(
+                    r"(?:'[^']+'|[A-Za-z0-9_]+)!\\$?[A-Z]{1,3}\\$?\\d*(?::\\$?[A-Z]{1,3}\\$?\\d*)?",
+                    formula_text,
+                )
+            )) if isinstance(formula_text, str) else []
             array_producing_functions = {
                 "ARRAYFORMULA", "FILTER", "MAP", "QUERY", "SORT", "SORTN",
                 "UNIQUE", "SEQUENCE", "TOCOL", "TOROW", "VSTACK", "HSTACK",
@@ -248,11 +255,12 @@ def main() -> int:
             )
             if isinstance(formula_text, str) and formula_text.startswith("="):
                 formula_details.append({
-                    "cell": f"{header}2" if formula_positions and formula_positions[0] == 2 else f"{header}_formula",
+                    "cell": f"{chr(65 + col_index)}{formula_positions[0]}" if formula_positions else f"column_{col_index + 1}",
                     "header": header,
                     "formula_length": len(formula_text),
                     "formula_functions": function_tokens,
                     "referenced_sheets": sheet_references,
+                    "referenced_ranges": range_references,
                     "formula_redacted": formula_redacted,
                 })
                 print(f"FORMULA {header}: {formula_redacted}")
@@ -276,6 +284,45 @@ def main() -> int:
         f"last_rows={keyless_nonempty_rows[-10:]}"
     )
 
+    report = {
+        "audit_target": audit_target,
+        "sheet": TAB_NAME,
+        "read_only": True,
+        "writes_performed": False,
+        "header_contract_match": True,
+        "grid_rows": int(worksheet.row_count),
+        "logical_data_rows": logical_rows,
+        "last_nonblank_stock_code_row": key_last_row,
+        "stock_code_nonblank": len(key_values),
+        "stock_code_unique": len(unique_keys),
+        "stock_code_duplicate_rows": duplicate_rows,
+        "stock_code_blank_rows": blank_keys,
+        "keyless_nonempty_row_count": len(keyless_nonempty_rows),
+        "keyless_nonempty_first_rows": keyless_nonempty_rows[:10],
+        "keyless_nonempty_last_rows": keyless_nonempty_rows[-10:],
+        "columns": column_summaries,
+        "formula_details": formula_details,
+        "approved_scoring_contract": {
+            "scale": "0-100; 0 bearish, 50 neutral, 100 bullish",
+            "weights_percent": {
+                "Fundamental_Score": 20,
+                "Growth_Score": 30,
+                "Valuation_Score": 10,
+                "Technical_Score": 15,
+                "News_Sentiment_Score": 15,
+                "Sector_Strength_Score": 10,
+            },
+            "eligibility": "At least 4 of 6 components and at least 60% of original component weight coverage; otherwise Insufficient Data.",
+            "missing_values_are_not_zero": True,
+            "data_confidence_is_separate": True,
+        },
+        "writer_status": "No Stock_Intelligence writer or existing upsert key is established by the inspected application code.",
+    }
+    report_path = f"stock_intelligence_contract_audit_{audit_target}.json"
+    with open(report_path, "w", encoding="utf-8") as report_file:
+        json.dump(report, report_file, indent=2, ensure_ascii=False)
+
+    print(f"Wrote sanitized formula and structure report: {report_path}")
     print(
         "NOTE: This is a read-only structural audit. It does not establish "
         "business semantics, formula intent, or the application's upsert policy."
