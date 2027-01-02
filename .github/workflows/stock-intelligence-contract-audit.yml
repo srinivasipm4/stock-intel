@@ -1,0 +1,39 @@
+name: Stock_Intelligence read-only contract audit
+
+on:
+  push:
+    branches:
+      - audit/stock-intelligence-contract-20270102
+    paths:
+      - "scripts/audit_stock_intelligence_contract.py"
+      - ".github/workflows/stock-intelligence-contract-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-intelligence-readonly-contract-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Read-only staging sheet schema and value-shape audit
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install read-only audit dependencies
+        run: pip install gspread google-auth
+
+      - name: Inspect staging Stock_Intelligence A:Z without writing
+        env:
+          GOOGLE_SHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python scripts/audit_stock_intelligence_contract.py
