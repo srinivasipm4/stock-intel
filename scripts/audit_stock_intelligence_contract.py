@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections import Counter
 
@@ -27,6 +28,10 @@ EXPECTED_HEADERS = [
 ]
 READONLY_SCOPE = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 TAB_NAME = "Stock_Intelligence"
+
+
+def is_blank(value: object) -> bool:
+    return value is None or value == ""
 
 
 def cell_kind(value: object) -> str:
@@ -96,6 +101,8 @@ def main() -> int:
     print(f"Worksheet: {TAB_NAME}")
     print(f"Data rows containing values or formulas: {populated_rows}")
 
+    column_summaries = []
+    formula_details = []
     key_last_row = max(
         (
             row_index + 2
@@ -156,6 +163,20 @@ def main() -> int:
                 f"text_length_max={max(text_lengths)}"
             )
         print(summary)
+        column_summaries.append({
+            "column": col_index + 1,
+            "header": header,
+            "nonblank": nonblank,
+            "blank": max(0, logical_rows - nonblank),
+            "formula_cells": formula_count,
+            "formula_results_blank": formula_empty,
+            "zero_values": zero_values,
+            "nonblank_after_key_row": nonblank_after_key_row,
+            "numeric_after_key_row": numeric_after_key_row,
+            "value_kinds": dict(sorted(kinds.items())),
+            "numeric_min": min(numeric_values) if numeric_values else None,
+            "numeric_max": max(numeric_values) if numeric_values else None,
+        })
 
     key_values = []
     blank_keys = 0
@@ -194,16 +215,29 @@ def main() -> int:
                 formula_row = data_formulas[formula_row_index] if formula_row_index < len(data_formulas) else []
                 formula_text = formula_row[col_index] if col_index < len(formula_row) else ""
             function_tokens = (
-                sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
+                sorted(set(re.findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
                 if isinstance(formula_text, str) else []
             )
-            formula_preview = formula_text[:400] if isinstance(formula_text, str) else ""
-            if isinstance(formula_preview, str):
-                formula_preview = __import__("re").sub(
+            formula_redacted = (
+                re.sub(
                     r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{25,}(?![A-Za-z0-9])",
                     "[REDACTED_ID]",
-                    formula_preview,
+                    formula_text,
                 )
+                if isinstance(formula_text, str) else ""
+            )
+            formula_preview = formula_redacted[:400]
+            sheet_references = sorted(set(
+                match.group(1) or match.group(2)
+                for match in re.finditer(r"(?:'([^']+)'|([A-Za-z0-9_]+))!", formula_text)
+            )) if isinstance(formula_text, str) else []
+            range_references = sorted(set(
+                match.group(0)
+                for match in re.finditer(
+                    r"(?:'[^']+'|[A-Za-z0-9_]+)![$]?[A-Z]{1,3}[$]?[0-9]*(?::[$]?[A-Z]{1,3}[$]?[0-9]*)?",
+                    formula_text,
+                )
+            )) if isinstance(formula_text, str) else []
             array_producing_functions = {
                 "ARRAYFORMULA", "FILTER", "MAP", "QUERY", "SORT", "SORTN",
                 "UNIQUE", "SEQUENCE", "TOCOL", "TOROW", "VSTACK", "HSTACK",
@@ -220,8 +254,20 @@ def main() -> int:
                 f"formula_length={len(formula_text) if isinstance(formula_text, str) else 0}, "
                 f"formula_array_output={formula_array_output}, "
                 f"formula_functions={function_tokens}, "
+                f"formula_sheets={sheet_references}, "
                 f"formula_preview={formula_preview!r}"
             )
+            if isinstance(formula_text, str) and formula_text.startswith("="):
+                formula_details.append({
+                    "cell": f"{chr(65 + col_index)}{formula_positions[0]}" if formula_positions else f"column_{col_index + 1}",
+                    "header": header,
+                    "formula_length": len(formula_text),
+                    "formula_functions": function_tokens,
+                    "referenced_sheets": sheet_references,
+                    "referenced_ranges": range_references,
+                    "formula_redacted": formula_redacted,
+                })
+                print(f"FORMULA {header}: {formula_redacted}")
 
     keyless_nonempty_rows = []
     for row_index in range(logical_rows):
@@ -242,6 +288,165 @@ def main() -> int:
         f"last_rows={keyless_nonempty_rows[-10:]}"
     )
 
+    mainwatchlist = spreadsheet.worksheet("MainWatchlist")
+    mainwatchlist_headers = mainwatchlist.get(
+        "A1:R1", value_render_option="UNFORMATTED_VALUE"
+    )
+    mainwatchlist_headers = mainwatchlist_headers[0] if mainwatchlist_headers else []
+
+    news_history = spreadsheet.worksheet("News_History")
+    news_history_headers = news_history.get(
+        "A1:L1", value_render_option="UNFORMATTED_VALUE"
+    )
+    news_history_headers = news_history_headers[0] if news_history_headers else []
+    news_grid_rows = int(news_history.row_count)
+    news_end_row = max(2, news_grid_rows)
+    news_dates = [row[0] if row else "" for row in news_history.get(
+        f"A2:A{news_end_row}", value_render_option="UNFORMATTED_VALUE"
+    )]
+    news_stock_codes = [row[0] if row else "" for row in news_history.get(
+        f"F2:F{news_end_row}", value_render_option="UNFORMATTED_VALUE"
+    )]
+    news_sentiments = [row[0] if row else "" for row in news_history.get(
+        f"L2:L{news_end_row}", value_render_option="UNFORMATTED_VALUE"
+    )]
+    news_height = news_grid_rows - 1
+    news_dates = (news_dates + [""] * news_height)[:news_height]
+    news_stock_codes = (news_stock_codes + [""] * news_height)[:news_height]
+    news_sentiments = (news_sentiments + [""] * news_height)[:news_height]
+
+    def last_nonblank_row(values):
+        return max(
+            (index + 2 for index, value in enumerate(values) if not is_blank(value)),
+            default=None,
+        )
+
+    news_last_date = last_nonblank_row(news_dates)
+    news_last_stock = last_nonblank_row(news_stock_codes)
+    news_last_sentiment = last_nonblank_row(news_sentiments)
+    news_last_any = max(
+        (value for value in (news_last_date, news_last_stock, news_last_sentiment) if value is not None),
+        default=None,
+    )
+    news_numeric_sentiments = [
+        float(value) for value in news_sentiments
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    ]
+    news_rows_with_code_no_date = [
+        index + 2 for index, (date_value, code_value) in enumerate(zip(news_dates, news_stock_codes))
+        if not is_blank(code_value) and is_blank(date_value)
+    ]
+    news_rows_with_date_no_code = [
+        index + 2 for index, (date_value, code_value) in enumerate(zip(news_dates, news_stock_codes))
+        if not is_blank(date_value) and is_blank(code_value)
+    ]
+    news_rows_with_code_no_date_details = []
+    for row_number in news_rows_with_code_no_date:
+        raw_row = news_history.get(
+            f"A{row_number}:L{row_number}",
+            value_render_option="UNFORMATTED_VALUE",
+        )
+        row_values = (raw_row[0] if raw_row else []) + [""] * 12
+        news_rows_with_code_no_date_details.append({
+            "row": row_number,
+            "field_presence": {
+                header: not is_blank(row_values[index])
+                for index, header in enumerate(news_history_headers)
+            },
+        })
+    news_rows_with_code_no_numeric_sentiment = [
+        index + 2 for index, (code_value, sentiment_value) in enumerate(zip(news_stock_codes, news_sentiments))
+        if not is_blank(code_value)
+        and not (isinstance(sentiment_value, (int, float)) and not isinstance(sentiment_value, bool))
+    ]
+    news_tail_rows = []
+    tail_start = max(2, (news_last_any or 2) - 4)
+    for row_number in range(tail_start, (news_last_any or 2) + 1):
+        index = row_number - 2
+        news_tail_rows.append({
+            "row": row_number,
+            "date_present": not is_blank(news_dates[index]),
+            "stock_code_present": not is_blank(news_stock_codes[index]),
+            "numeric_sentiment_present": (
+                isinstance(news_sentiments[index], (int, float))
+                and not isinstance(news_sentiments[index], bool)
+            ),
+        })
+    news_rows_after_4986 = sum(
+        1 for index in range(max(0, 4986 - 1), news_height)
+        if not all(is_blank(values[index]) for values in (news_dates, news_stock_codes, news_sentiments))
+    )
+    news_history_report = {
+        "grid_rows": news_grid_rows,
+        "last_nonblank_row_by_column": {
+            "A_article_date": news_last_date,
+            "F_stock_codes": news_last_stock,
+            "L_numeric_sentiment": news_last_sentiment,
+        },
+        "last_nonblank_row_any_a_f_l": news_last_any,
+        "nonblank_article_date_count": sum(not is_blank(value) for value in news_dates),
+        "nonblank_stock_code_count": sum(not is_blank(value) for value in news_stock_codes),
+        "numeric_sentiment_count": len(news_numeric_sentiments),
+        "numeric_sentiment_min": min(news_numeric_sentiments) if news_numeric_sentiments else None,
+        "numeric_sentiment_max": max(news_numeric_sentiments) if news_numeric_sentiments else None,
+        "rows_with_stock_code_but_no_article_date": news_rows_with_code_no_date,
+        "stock_code_without_date_row_field_presence": news_rows_with_code_no_date_details,
+        "rows_with_article_date_but_no_stock_code": news_rows_with_date_no_code,
+        "rows_with_stock_code_but_no_numeric_sentiment": news_rows_with_code_no_numeric_sentiment[:25],
+        "tail_row_presence_flags": news_tail_rows,
+        "rows_after_4986_with_any_a_f_l_value": news_rows_after_4986,
+        "fixed_4986_formula_range_covers_current_data": news_last_any is None or news_last_any <= 4986,
+        "fixed_5000_formula_range_covers_current_data": news_last_any is None or news_last_any <= 5000,
+    }
+
+    report = {
+        "audit_target": audit_target,
+        "sheet": TAB_NAME,
+        "read_only": True,
+        "writes_performed": False,
+        "header_contract_match": True,
+        "grid_rows": int(worksheet.row_count),
+        "logical_data_rows": logical_rows,
+        "last_nonblank_stock_code_row": key_last_row,
+        "stock_code_nonblank": len(key_values),
+        "stock_code_unique": len(unique_keys),
+        "stock_code_duplicate_rows": duplicate_rows,
+        "stock_code_blank_rows": blank_keys,
+        "keyless_nonempty_row_count": len(keyless_nonempty_rows),
+        "keyless_nonempty_first_rows": keyless_nonempty_rows[:10],
+        "keyless_nonempty_last_rows": keyless_nonempty_rows[-10:],
+        "columns": column_summaries,
+        "formula_details": formula_details,
+        "mainwatchlist_source_headers_A_R": mainwatchlist_headers,
+        "news_history_source_headers_A_L": news_history_headers,
+        "news_history_source_audit": news_history_report,
+        "approved_scoring_contract": {
+            "scale": "0-100; 0 bearish, 50 neutral, 100 bullish",
+            "weights_percent": {
+                "Fundamental_Score": 20,
+                "Growth_Score": 30,
+                "Valuation_Score": 10,
+                "Technical_Score": 15,
+                "News_Sentiment_Score": 15,
+                "Sector_Strength_Score": 10,
+            },
+            "eligibility": "At least 4 of 6 components and at least 60% of original component weight coverage; otherwise Insufficient Data.",
+            "missing_values_are_not_zero": True,
+            "data_confidence_is_separate": True,
+        },
+        "writer_status": "No Stock_Intelligence writer or existing upsert key is established by the inspected application code.",
+    }
+    report_path = f"stock_intelligence_contract_audit_{audit_target}.json"
+    with open(report_path, "w", encoding="utf-8") as report_file:
+        json.dump(report, report_file, indent=2, ensure_ascii=False)
+
+    print("MainWatchlist source headers A:R:")
+    print(json.dumps(mainwatchlist_headers, ensure_ascii=False))
+    print("News_History source headers A:L:")
+    print(json.dumps(news_history_headers, ensure_ascii=False))
+    print("News_History source-range audit:")
+    print(json.dumps(news_history_report, indent=2, ensure_ascii=False))
+    print(f"Wrote sanitized formula and structure report: {report_path}")
     print(
         "NOTE: This is a read-only structural audit. It does not establish "
         "business semantics, formula intent, or the application's upsert policy."

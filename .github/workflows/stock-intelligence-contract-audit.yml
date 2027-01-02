@@ -46,6 +46,14 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python scripts/audit_stock_intelligence_contract.py
 
+      - name: Upload sanitized staging formula and value-shape report
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-intelligence-contract-audit-staging-${{ github.run_id }}
+          path: stock_intelligence_contract_audit_staging.json
+          if-no-files-found: error
+          retention-days: 7
+
   production-readonly-audit:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     name: Read-only production sheet schema and value-shape audit
@@ -67,3 +75,11 @@ jobs:
           GOOGLE_SHEET_ID: "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python scripts/audit_stock_intelligence_contract.py
+
+      - name: Upload sanitized production formula and value-shape report
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-intelligence-contract-audit-production-${{ github.run_id }}
+          path: stock_intelligence_contract_audit_production.json
+          if-no-files-found: error
+          retention-days: 7
