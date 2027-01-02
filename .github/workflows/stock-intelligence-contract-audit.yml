@@ -1,0 +1,69 @@
+name: Stock_Intelligence read-only contract audit
+
+on:
+  push:
+    branches:
+      - audit/stock-intelligence-contract-20270102
+    paths:
+      - "scripts/audit_stock_intelligence_contract.py"
+      - ".github/workflows/stock-intelligence-contract-audit.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "scripts/audit_stock_intelligence_contract.py"
+      - ".github/workflows/stock-intelligence-contract-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-intelligence-readonly-contract-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    name: Read-only staging sheet schema and value-shape audit
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install read-only audit dependencies
+        run: pip install gspread google-auth
+
+      - name: Inspect staging Stock_Intelligence A:Z without writing
+        env:
+          AUDIT_TARGET: "staging"
+          GOOGLE_SHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python scripts/audit_stock_intelligence_contract.py
+
+  production-readonly-audit:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    name: Read-only production sheet schema and value-shape audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install read-only audit dependencies
+        run: pip install gspread google-auth
+
+      - name: Inspect production Stock_Intelligence A:Z without writing
+        env:
+          AUDIT_TARGET: "production"
+          GOOGLE_SHEET_ID: "1O6hiefoF3IlStKFJrC7RD827GsOC5asWbEht6Sw_SC8"
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python scripts/audit_stock_intelligence_contract.py
