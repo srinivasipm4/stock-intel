@@ -913,11 +913,11 @@ function testTelegramOutboxUnknownRequiresExplicitManualReconciliation() {
     secret: 'staging-secret',
     alertKey: payload.alertKey,
     confirm: 'MARK_SENT',
-    messageId: 'manual-123'
+    messageId: '123'
   });
   assert.strictEqual(markedSent.success, true);
   assert.strictEqual(markedSent.status, 'SENT');
-  assert.strictEqual(markedSent.messageId, 'manual-123');
+  assert.strictEqual(markedSent.messageId, '123');
   assert.strictEqual(post(context, payload).status, 'SENT');
 
   const notSentPayload = {
