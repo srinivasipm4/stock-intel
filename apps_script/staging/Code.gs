@@ -1190,6 +1190,16 @@ function prepareTelegramOutbox(data) {
 
     let status = String(row[5] || "PENDING");
     let attemptCount = Number(row[6] || 0);
+    if (!Number.isSafeInteger(attemptCount) || attemptCount < 0) {
+      throw new Error("Telegram_Outbox has an invalid attempt count.");
+    }
+    const knownStatuses = [
+      "PENDING", "CLAIMED", "REQUEST_STARTED", "SENT",
+      "RETRYABLE_FAILED", "UNKNOWN", "TERMINAL_FAILED"
+    ];
+    if (!knownStatuses.includes(status)) {
+      throw new Error("Telegram_Outbox has an unknown delivery status.");
+    }
     const deliveredLevels = parseTelegramOutboxLevels_(row[7]);
     let pendingLevels = parseTelegramOutboxLevels_(row[8]);
     const claimToken = String(row[9] || "");
@@ -1436,10 +1446,10 @@ function failTelegramOutbox(data) {
     } else if (failureClass === "TERMINAL" || attemptCount >= TELEGRAM_OUTBOX_MAX_ATTEMPTS) {
       row[5] = "TERMINAL_FAILED";
     } else {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.min(3600, Number(data.retryAfterSeconds || 60))
-      );
+      const requestedRetryAfter = Number(data.retryAfterSeconds);
+      const retryAfterSeconds = Number.isFinite(requestedRetryAfter)
+        ? Math.max(1, Math.min(3600, requestedRetryAfter))
+        : 60;
       row[5] = "RETRYABLE_FAILED";
       row[14] = new Date(now.getTime() + retryAfterSeconds * 1000).toISOString();
     }
