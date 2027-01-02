@@ -5025,6 +5025,14 @@ def run_daily_mainwatchlist_batch():
         previous = previous_by_code.get(code, {})
         previous_status = str(previous.get("status", "")).strip().upper()
         outbox_record = outbox_by_code.get(code)
+        today_record = today_by_code.get(code, {})
+        legacy_pending_without_outbox = (
+            (
+                previous_status == "ALERT_PENDING" or
+                str(today_record.get("status", "")).strip().upper() == "ALERT_PENDING"
+            )
+            and not outbox_record
+        )
         fresh_crossing = has_new_weekly_decline_crossing(
             stock.get("Weekly % Change"),
             previous.get("weeklyChange"),
@@ -5033,16 +5041,22 @@ def run_daily_mainwatchlist_batch():
             threshold=-20.0,
             lookback_days=7
         )
+        if legacy_pending_without_outbox:
+            fresh_crossing = False
         # ERROR/ANALYSED retries are safe to create because they never reached
         # the pre-send ALERT_PENDING state. ALERT_PENDING retries require the
         # existing durable outbox record and retain its original event key.
         retry_priority = (
             not fresh_crossing
+            and not legacy_pending_without_outbox
             and should_retry_mainwatchlist_priority(
                 previous, run_date, outbox_record=outbox_record
             )
         )
         stock["_fresh_weekly_crossing"] = fresh_crossing or retry_priority
+        stock["_retry_priority"] = retry_priority
+        stock["_outbox_record"] = outbox_record
+        stock["_legacy_pending_without_outbox"] = legacy_pending_without_outbox
         if fresh_crossing:
             crossing_value = parse_percentage(stock.get("Weekly % Change"))
             crossing_date = run_date
@@ -5194,12 +5208,20 @@ def run_daily_mainwatchlist_batch():
         crossed_weekly_threshold = is_fresh_priority
 
         today_record = today_by_code.get(code, {})
-        if today_record.get("status") in ("TELEGRAM_SENT", "ALERT_PENDING"):
+        previous_record = previous_by_code.get(code, {})
+        if today_record.get("status") == "TELEGRAM_SENT":
             skipped += 1
             logging.info(
-                "Skipping %s (%s): Telegram delivery is already confirmed "
-                "or pending reconciliation (%s).",
-                name, code, today_record.get("status")
+                "Skipping %s (%s): Telegram delivery is already confirmed.",
+                name, code
+            )
+            continue
+        if stock.get("_legacy_pending_without_outbox"):
+            skipped += 1
+            logging.warning(
+                "Skipping %s (%s): legacy ALERT_PENDING has no outbox record; "
+                "manual reconciliation is required to avoid a duplicate.",
+                name, code
             )
             continue
 
