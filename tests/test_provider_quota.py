@@ -128,25 +128,29 @@ class ProviderQuotaLedgerTests(unittest.TestCase):
 
     def test_connection_context_rolls_back_and_closes_on_failure(self):
         db_path = Path(self.temp.name) / "connection-failure.sqlite3"
+        setup = sqlite3.connect(db_path)
+        try:
+            setup.execute("CREATE TABLE lifecycle (value TEXT)")
+            setup.commit()
+        finally:
+            setup.close()
+
         conn = sqlite3.connect(db_path)
         with patch("provider_quota.sqlite3.connect", return_value=conn):
             with self.assertRaisesRegex(RuntimeError, "injected failure"):
                 with self.ledger._connection() as active:
-                    active.execute("CREATE TABLE lifecycle (value TEXT)")
+                    active.execute("INSERT INTO lifecycle VALUES ('must roll back')")
                     raise RuntimeError("injected failure")
 
         with self.assertRaises(sqlite3.ProgrammingError):
             conn.execute("SELECT 1")
         check = sqlite3.connect(db_path)
         try:
-            tables = check.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='lifecycle'"
-            ).fetchall()
+            rows = check.execute("SELECT value FROM lifecycle").fetchall()
         finally:
             check.close()
-        self.assertEqual(tables, [])
+        self.assertEqual(rows, [])
 
 
 if __name__ == "__main__":
     unittest.main()
-
