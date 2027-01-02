@@ -442,6 +442,10 @@ function doPost(e) {
       return listMainWatchlistOutboxRecords(data);
     }
 
+    if (data.type === "telegram_outbox_reconcile") {
+      return reconcileTelegramOutbox(data);
+    }
+
     if (data.type === "daily_batch_get") {
       return getDailyBatchProgress(data);
     }
@@ -1589,6 +1593,80 @@ function listMainWatchlistOutboxRecords(data) {
       }))
       .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
     return jsonResponse({ success: true, records: records });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function reconcileTelegramOutbox(data) {
+  const alertKey = String(data.alertKey || "").trim();
+  const confirm = String(data.confirm || "").trim().toUpperCase();
+  const messageId = String(data.messageId || "").trim();
+  if (!alertKey || !["MARK_SENT", "MARK_NOT_SENT"].includes(confirm)) {
+    return jsonResponse({
+      success: false,
+      error: "alertKey and explicit MARK_SENT or MARK_NOT_SENT confirmation are required."
+    });
+  }
+  if (confirm === "MARK_SENT" && !messageId) {
+    return jsonResponse({
+      success: false,
+      error: "messageId is required when confirming an alert as sent."
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = getTelegramOutboxSheet_();
+    const rowNumber = findTelegramOutboxRow_(sheet, alertKey);
+    if (rowNumber === -1) {
+      return jsonResponse({ success: false, error: "Telegram outbox item not found." });
+    }
+    const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
+      .getValues()[0];
+    if (String(row[5] || "") !== "UNKNOWN") {
+      return jsonResponse({
+        success: false,
+        error: "Only UNKNOWN Telegram outbox items can be manually reconciled."
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    if (confirm === "MARK_SENT") {
+      const deliveredLevels = parseTelegramOutboxLevels_(row[7]);
+      const pendingLevels = parseTelegramOutboxLevels_(row[8]);
+      const allDeliveredLevels = deliveredLevels.concat(
+        pendingLevels.filter(level => !deliveredLevels.includes(level))
+      );
+      row[5] = "SENT";
+      row[7] = JSON.stringify(allDeliveredLevels);
+      row[8] = "[]";
+      row[11] = messageId;
+      row[14] = "";
+    } else {
+      row[5] = "PENDING";
+      row[6] = 0;
+      row[11] = "";
+      row[14] = "";
+    }
+
+    row[9] = "";
+    row[10] = "";
+    row[13] = nowIso;
+    row[15] = confirm === "MARK_SENT"
+      ? "Manually reconciled as SENT by an authorized operator."
+      : "Operator confirmed not delivered; eligible for a fresh send attempt.";
+    writeTelegramOutboxRow_(sheet, rowNumber, row);
+
+    return jsonResponse({
+      success: true,
+      status: String(row[5] || ""),
+      messageId: String(row[11] || ""),
+      deliveredLevels: parseTelegramOutboxLevels_(row[7]),
+      eventValue: row[16]
+    });
   } finally {
     lock.releaseLock();
   }
