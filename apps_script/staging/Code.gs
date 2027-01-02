@@ -1697,12 +1697,17 @@ function cleanupStagingTelegramOutboxTest(data) {
     }
     const row = sheet.getRange(rowNumber, 1, 1, TELEGRAM_OUTBOX_HEADERS.length)
       .getValues()[0];
+    const allowedStatuses = [
+      "PENDING", "CLAIMED", "REQUEST_STARTED", "SENT",
+      "RETRYABLE_FAILED", "UNKNOWN", "TERMINAL_FAILED"
+    ];
     if (
       String(row[1] || "") !== "WATCHLIST" ||
       String(row[2] || "") !== expectedStockCode ||
       String(row[3] || "") !== eventDate ||
-      String(row[5] || "") !== "SENT" ||
-      String(row[11] || "") !== expectedMessageId
+      String(row[4] || "") !== "STAGING_OUTBOX_TEST:" + testRunId ||
+      !allowedStatuses.includes(String(row[5] || "")) ||
+      (String(row[11] || "") !== "" && String(row[11] || "") !== expectedMessageId)
     ) {
       return jsonResponse({
         success: false,
