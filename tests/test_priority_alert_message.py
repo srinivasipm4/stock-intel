@@ -21,7 +21,8 @@ class PriorityAlertMessageTests(unittest.TestCase):
         self.assertIn('parse_percentage(outbox_record.get("eventValue"))', SOURCE)
         self.assertIn('crossing_date = _normalise_daily_log_date(outbox_record.get("eventDate"))', SOURCE)
         self.assertIn('allow_create=bool(stock.get("_allow_outbox_create", True))', SOURCE)
-        self.assertIn('previous_record if stock.get("_retry_priority")', SOURCE)
+        self.assertIn('else previous_record', SOURCE)
+        self.assertIn('if stock.get("_retry_priority")', SOURCE)
         self.assertIn('stock.get("_legacy_pending_without_outbox")', SOURCE)
 
     def test_alert_pending_retry_requires_durable_outbox_evidence(self):
