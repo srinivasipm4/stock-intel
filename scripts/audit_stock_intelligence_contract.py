@@ -288,7 +288,17 @@ def main() -> int:
         f"last_rows={keyless_nonempty_rows[-10:]}"
     )
 
+    mainwatchlist = spreadsheet.worksheet("MainWatchlist")
+    mainwatchlist_headers = mainwatchlist.get(
+        "A1:R1", value_render_option="UNFORMATTED_VALUE"
+    )
+    mainwatchlist_headers = mainwatchlist_headers[0] if mainwatchlist_headers else []
+
     news_history = spreadsheet.worksheet("News_History")
+    news_history_headers = news_history.get(
+        "A1:L1", value_render_option="UNFORMATTED_VALUE"
+    )
+    news_history_headers = news_history_headers[0] if news_history_headers else []
     news_grid_rows = int(news_history.row_count)
     news_end_row = max(2, news_grid_rows)
     news_dates = [row[0] if row else "" for row in news_history.get(
@@ -392,6 +402,8 @@ def main() -> int:
         "keyless_nonempty_last_rows": keyless_nonempty_rows[-10:],
         "columns": column_summaries,
         "formula_details": formula_details,
+        "mainwatchlist_source_headers_A_R": mainwatchlist_headers,
+        "news_history_source_headers_A_L": news_history_headers,
         "news_history_source_audit": news_history_report,
         "approved_scoring_contract": {
             "scale": "0-100; 0 bearish, 50 neutral, 100 bullish",
@@ -413,6 +425,10 @@ def main() -> int:
     with open(report_path, "w", encoding="utf-8") as report_file:
         json.dump(report, report_file, indent=2, ensure_ascii=False)
 
+    print("MainWatchlist source headers A:R:")
+    print(json.dumps(mainwatchlist_headers, ensure_ascii=False))
+    print("News_History source headers A:L:")
+    print(json.dumps(news_history_headers, ensure_ascii=False))
     print("News_History source-range audit:")
     print(json.dumps(news_history_report, indent=2, ensure_ascii=False))
     print(f"Wrote sanitized formula and structure report: {report_path}")
