@@ -5095,7 +5095,8 @@ def run_daily_mainwatchlist_batch():
     # already confirmed or awaiting reconciliation on this run date.
     tavily_eligible_stocks = [
         stock for stock in stocks
-        if today_by_code.get(str(stock.get("CODE", "")).strip(), {}).get("status")
+        if bool(stock.get("_tavily_eligible", False))
+        and today_by_code.get(str(stock.get("CODE", "")).strip(), {}).get("status")
         not in ("TELEGRAM_SENT", "ALERT_PENDING")
     ]
     # Tavily Advanced Search is reserved exclusively for fresh weekly
