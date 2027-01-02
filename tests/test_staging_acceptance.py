@@ -8,8 +8,10 @@ from run_staging_acceptance import (
     STAGING_ENDPOINT,
     StagingAcceptanceError,
     cleanup_and_verify,
+    cleanup_telegram_outbox_test,
     run_acceptance,
     run_persistent_acceptance,
+    run_telegram_outbox_acceptance,
     staging_test_article_url,
     validate_configuration,
     validate_staging_endpoint,
@@ -227,6 +229,93 @@ class StagingCleanupSafetyTests(unittest.TestCase):
         self.assertNotEqual(ARTICLE_URL, other_article)
         self.assertTrue(all(call["json"]["testRunId"] == TEST_RUN_ID for call in session.calls))
 
+
+
+class TelegramOutboxStagingAcceptanceTests(unittest.TestCase):
+    def test_outbox_acceptance_checks_claim_send_completion_dedupe_and_cleanup(self):
+        session = FakeSession([
+            FakeResponse({"success": True, "created": True}),
+            FakeResponse({
+                "success": True,
+                "status": "CLAIMED",
+                "claimToken": "staging-claim",
+                "pendingLevels": ["-2%"],
+            }),
+            FakeResponse({"success": True, "status": "REQUEST_STARTED"}),
+            FakeResponse({
+                "success": True,
+                "status": "SENT",
+                "messageId": f"staging-test-{TEST_RUN_ID}",
+                "deliveredLevels": ["-2%"],
+            }),
+            FakeResponse({
+                "success": True,
+                "status": "SENT",
+                "messageId": f"staging-test-{TEST_RUN_ID}",
+                "deliveredLevels": ["-2%"],
+                "eventValue": -2.4,
+            }),
+            FakeResponse({
+                "success": True,
+                "status": "SENT",
+                "messageId": f"staging-test-{TEST_RUN_ID}",
+            }),
+            cleanup_response(1),
+            FakeResponse({"success": True, "status": "NOT_FOUND"}),
+        ])
+        run_telegram_outbox_acceptance(session, STAGING_ENDPOINT, SECRET, TEST_RUN_ID)
+        types = [call["json"]["type"] for call in session.calls]
+        self.assertEqual(
+            types,
+            [
+                "telegram_outbox_init",
+                "telegram_outbox_prepare",
+                "telegram_outbox_start",
+                "telegram_outbox_complete",
+                "telegram_outbox_get",
+                "telegram_outbox_prepare",
+                "staging_test_outbox_cleanup",
+                "telegram_outbox_get",
+            ],
+        )
+        self.assertTrue(all(call["url"] == STAGING_ENDPOINT for call in session.calls))
+        self.assertTrue(all(call["json"]["secret"] == SECRET for call in session.calls))
+        self.assertFalse(any("api.telegram.org" in call["url"] for call in session.calls))
+        prepare = session.calls[1]["json"]
+        self.assertTrue(prepare["alertKey"].startswith("watchlist|"))
+        self.assertEqual(prepare["source"], "WATCHLIST")
+        self.assertEqual(prepare["levels"], ["-2%"])
+        self.assertEqual(prepare["eventValue"], -2.4)
+        self.assertEqual(prepare["message"], f"STAGING_OUTBOX_TEST:{TEST_RUN_ID}")
+
+    def test_outbox_acceptance_cleans_up_after_interrupted_prepare(self):
+        session = FakeSession([
+            FakeResponse({"success": True, "created": True}),
+            requests.Timeout("simulated response loss after outbox row creation"),
+            cleanup_response(1),
+            FakeResponse({"success": True, "status": "NOT_FOUND"}),
+        ])
+        with self.assertRaisesRegex(StagingAcceptanceError, "outbox test row was removed"):
+            run_telegram_outbox_acceptance(session, STAGING_ENDPOINT, SECRET, TEST_RUN_ID)
+        self.assertEqual(
+            [call["json"]["type"] for call in session.calls],
+            [
+                "telegram_outbox_init",
+                "telegram_outbox_prepare",
+                "staging_test_outbox_cleanup",
+                "telegram_outbox_get",
+            ],
+        )
+
+    def test_outbox_cleanup_does_not_accept_http_429_or_retry(self):
+        session = FakeSession([
+            FakeResponse({"error": "rate limited"}, status_code=429)
+        ])
+        with self.assertRaisesRegex(CleanupFailure, "HTTP 429; no retry"):
+            cleanup_telegram_outbox_test(
+                session, STAGING_ENDPOINT, SECRET, TEST_RUN_ID, "2027-01-02"
+            )
+        self.assertEqual(len(session.calls), 1)
 
 if __name__ == "__main__":
     unittest.main()
