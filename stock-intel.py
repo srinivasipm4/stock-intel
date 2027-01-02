@@ -3337,7 +3337,7 @@ def telegram_outbox_request(payload):
     response = requests.post(
         ALERT_WEB_APP_URL,
         json=request_payload,
-        timeout=30
+        timeout=45
     )
     response.raise_for_status()
     result = response.json()
