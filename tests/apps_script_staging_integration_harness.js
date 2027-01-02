@@ -884,7 +884,7 @@ function testTelegramOutboxRetryableFailureHonoursDelayAndAttemptLimit() {
 function testStagingOutboxCleanupDeletesOnlyExactTestUuidRow() {
   const { context, sheet } = initializedOutboxContext();
   const testRunId = 'a'.repeat(32);
-  const stockCode = 'NSE:STAGINGTEST-' + testRunId;
+  const stockCode = 'NSE:STAGINGTEST-' + testRunId.toUpperCase();
   const alertKey = 'watchlist|2027-01-02|' + stockCode;
   const claim = post(context, {
     type: 'telegram_outbox_prepare',
