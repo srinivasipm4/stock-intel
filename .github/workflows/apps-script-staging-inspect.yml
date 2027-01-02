@@ -1,0 +1,122 @@
+name: Apps Script staging project inspect
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-script-staging-inspect
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    name: Read-only staging project and deployment inspection
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.15.1"
+
+      - name: Install pinned clasp CLI
+        run: npm install --global @google/clasp@3.5.0
+
+      - name: Validate and install custom clasp OAuth credentials
+        env:
+          CLASP_CREDENTIALS_JSON: ${{ secrets.CLASP_CREDENTIALS_JSON }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          raw = os.environ.get("CLASP_CREDENTIALS_JSON", "")
+          if not raw:
+              raise SystemExit(
+                  "Missing staging environment secret CLASP_CREDENTIALS_JSON. "
+                  "Add the .clasprc.json contents generated with your own OAuth Desktop client; "
+                  "never paste credentials into chat or commit them."
+              )
+          try:
+              credentials = json.loads(raw)
+          except Exception as exc:
+              raise SystemExit("CLASP_CREDENTIALS_JSON is not valid JSON.") from exc
+          settings = credentials.get("oauth2ClientSettings", {})
+          client_id = settings.get("clientId") or credentials.get("client_id", "")
+          default_clasp_client = "1072944905499-vm2v2i5dvn0a0d2o4ca36i1vge8cvbn0.apps.googleusercontent.com"
+          if client_id == default_clasp_client:
+              raise SystemExit(
+                  "The default clasp OAuth client is scheduled for disablement on 2027-03-01. "
+                  "Use a custom Google Cloud OAuth Desktop client."
+              )
+          target = pathlib.Path.home() / ".clasprc.json"
+          target.write_text(raw, encoding="utf-8")
+          target.chmod(0o600)
+          print("PASS: custom clasp OAuth credentials installed without displaying credential data.")
+          PY
+
+      - name: Pull staging project into an isolated temporary directory
+        env:
+          STAGING_SCRIPT_ID: "1cGco4548GEyxwErcTl2kEOOO37NgooSm-C7TzyIomcOFWA40Aq0g71T5"
+        run: |
+          mkdir -p "$RUNNER_TEMP/staging-remote"
+          python - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "staging-remote"
+          (root / ".clasp.json").write_text(json.dumps({
+              "scriptId": os.environ["STAGING_SCRIPT_ID"],
+              "rootDir": "."
+          }), encoding="utf-8")
+          PY
+          cd "$RUNNER_TEMP/staging-remote"
+          clasp pull
+
+      - name: Verify exact project-to-spreadsheet mapping and inspect manifest
+        env:
+          STAGING_SCRIPT_ID: "1cGco4548GEyxwErcTl2kEOOO37NgooSm-C7TzyIomcOFWA40Aq0g71T5"
+          STAGING_SPREADSHEET_ID: "10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY"
+          STAGING_DEPLOYMENT_ID: "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1"
+        run: |
+          cd "$RUNNER_TEMP/staging-remote"
+          python - <<'PY'
+          import json, os, pathlib, re
+          root = pathlib.Path.cwd()
+          manifest_path = root / "appsscript.json"
+          if not manifest_path.exists():
+              raise SystemExit("Remote staging project did not return appsscript.json.")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          source_files = [p for p in root.rglob("*") if p.is_file() and p.name.endswith((".gs", ".js"))]
+          if not source_files:
+              raise SystemExit("Remote staging project returned no Apps Script source files.")
+          code = "\n".join(p.read_text(encoding="utf-8") for p in source_files)
+          match = re.search(r'SPREADSHEET_ID\\s*:\\s*["\\']([^"\\']+)["\\']', code)
+          if not match or match.group(1) != os.environ["STAGING_SPREADSHEET_ID"]:
+              raise SystemExit("Staging Script ID does not map to the confirmed staging spreadsheet ID.")
+          print("PASS: staging Script ID maps to the confirmed staging spreadsheet.")
+          print("Manifest inspection (non-secret fields):")
+          print(json.dumps({
+              "timeZone": manifest.get("timeZone"),
+              "runtimeVersion": manifest.get("runtimeVersion"),
+              "exceptionLogging": manifest.get("exceptionLogging"),
+              "webapp": manifest.get("webapp"),
+              "oauthScopes": manifest.get("oauthScopes", []),
+          }, indent=2))
+          if manifest.get("timeZone") != "Asia/Kolkata":
+              raise SystemExit("Staging manifest timezone is not Asia/Kolkata.")
+          PY
+
+      - name: Verify existing staging deployment and rollback versions
+        env:
+          STAGING_DEPLOYMENT_ID: "AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1"
+        run: |
+          cd "$RUNNER_TEMP/staging-remote"
+          DEPLOYMENTS="$(clasp deployments)"
+          printf '%s\n' "$DEPLOYMENTS"
+          printf '%s\n' "$DEPLOYMENTS" | grep -F "$STAGING_DEPLOYMENT_ID"
+          VERSIONS="$(clasp list-versions)"
+          printf '%s\n' "$VERSIONS"
+          printf '%s\n' "$VERSIONS" | grep -E '(^|[^0-9])9([^0-9]|$)'
+          printf '%s\n' "$VERSIONS" | grep -E '(^|[^0-9])8([^0-9]|$)'
+          echo "PASS: existing staging deployment ID and versions 8/9 are visible. No push or deploy was performed."
