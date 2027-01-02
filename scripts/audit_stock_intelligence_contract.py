@@ -101,6 +101,9 @@ def main() -> int:
         nonblank = formula_count = formula_empty = 0
         numeric_values: list[float] = []
         text_lengths: list[int] = []
+        zero_values = 0
+        nonblank_after_key_row = 0
+        numeric_after_key_row = 0
         for row_index in range(logical_rows):
             vals = data_values[row_index] if row_index < len(data_values) else []
             forms = data_formulas[row_index] if row_index < len(data_formulas) else []
@@ -115,15 +118,24 @@ def main() -> int:
             kinds[kind] += 1
             if kind != "blank":
                 nonblank += 1
+                if row_index + 2 > key_last_row:
+                    nonblank_after_key_row += 1
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 numeric_values.append(float(value))
+                if float(value) == 0:
+                    zero_values += 1
+                if row_index + 2 > key_last_row:
+                    numeric_after_key_row += 1
             elif isinstance(value, str) and value:
                 text_lengths.append(len(value))
 
         summary = (
             f"{col_index + 1:02d} {header}: nonblank={nonblank}, "
             f"blank={max(0, logical_rows - nonblank)}, formulas={formula_count}, "
-            f"formula_empty={formula_empty}, kinds={dict(sorted(kinds.items()))}"
+            f"formula_empty={formula_empty}, zeros={zero_values}, "
+            f"nonblank_after_key_row={nonblank_after_key_row}, "
+            f"numeric_after_key_row={numeric_after_key_row}, "
+            f"kinds={dict(sorted(kinds.items()))}"
         )
         if numeric_values:
             summary += (
@@ -153,6 +165,15 @@ def main() -> int:
         f"nonblank={len(key_values)}, unique={len(unique_keys)}, "
         f"duplicate_rows={duplicate_rows}, blank={blank_keys}"
     )
+    key_last_row = max(
+        (
+            row_index + 2
+            for row_index, row in enumerate(data_values)
+            if row and row[0] not in ("", None)
+        ),
+        default=1,
+    )
+    print(f"Last nonblank Stock_Code row: {key_last_row}")
     print("Column row-span audit (sheet row numbers; no cell contents):")
     for col_index, header in enumerate(EXPECTED_HEADERS):
         populated_positions = []
@@ -176,7 +197,7 @@ def main() -> int:
                 sorted(set(__import__("re").findall(r"([A-Z][A-Z0-9_.]*)[ ]*[(]", formula_text.upper())))
                 if isinstance(formula_text, str) else []
             )
-            formula_preview = formula_text[:240] if isinstance(formula_text, str) else ""
+            formula_preview = formula_text[:400] if isinstance(formula_text, str) else ""
             if isinstance(formula_preview, str):
                 formula_preview = __import__("re").sub(
                     r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{25,}(?![A-Za-z0-9])",
