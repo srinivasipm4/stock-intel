@@ -23,10 +23,9 @@ on:
     # Python enforces weekday and market-hour guards; no exchange holiday lookup.
     - cron: "33,43,53 3 * * 1-5"
     - cron: "3,13,23,33,43,53 4-9 * * 1-5"
-    # TEMPORARILY PAUSED: re-enable only after staging acceptance AND the reviewed
-    # production Code.gs deployment have both been completed and verified.
-    # MainWatchlist AI also has a hard 17:00 IST not-before gate in stock-intel.py.
-    # - cron: "40 9 * * *"
+    # MainWatchlist daily batch resumed by explicit user instruction on 2027-01-02.
+    # Run at 17:00 IST (11:30 UTC); Python retains its independent 17:00 IST gate.
+    - cron: "30 11 * * 1-5"
     # Financial filing discovery, once daily at 21:00 IST (15:30 UTC).
     - cron: "30 15 * * *"
 
@@ -35,7 +34,7 @@ jobs:
     # Serialize monitor executions so scheduled/manual batches cannot race
     # while selecting stocks or updating Daily_Batch_Log and alert state.
     concurrency:
-      group: stock-intel-monitor-${{ github.event_name == 'schedule' && github.event.schedule == '40 9 * * *' && 'mainwatchlist' || github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist' && 'mainwatchlist' || github.run_id }}
+      group: stock-intel-monitor-${{ github.event_name == 'schedule' && github.event.schedule == '30 11 * * 1-5' && 'mainwatchlist' || github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist' && 'mainwatchlist' || github.run_id }}
       cancel-in-progress: false
     if: ${{ !(github.event_name == 'workflow_dispatch' && (github.event.inputs.run_mode == 'financial_intel' || github.event.inputs.run_mode == 'finstack_test' || github.event.inputs.run_mode == 'upstox_test' || github.event.inputs.run_mode == 'dalal_fincrux_test' || github.event.inputs.run_mode == 'ai_provider_test' || github.event.inputs.run_mode == 'nvidia_lightning_test' || github.event.inputs.run_mode == 'sheet_audit')) && !(github.event_name == 'schedule' && github.event.schedule == '30 15 * * *') }}
     runs-on: ubuntu-latest
@@ -67,13 +66,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Block MainWatchlist until staging and production Apps Script are confirmed
-        if: ${{ ((github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist')) && (vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true' || vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true') }}
-        run: |
-          echo "::error::MainWatchlist execution remains paused until both staging acceptance and production Apps Script deployment are confirmed."
-          echo "Only after the production Code.gs candidate is explicitly approved, deployed and verified, set repository Actions variables MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED=true and MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED=true. Re-enable the schedule separately in a reviewed change."
-          exit 1
-
       - name: Run stock monitor
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -94,8 +86,8 @@ jobs:
           NVIDIA_NIM_MODEL: ${{ vars.NVIDIA_NIM_MODEL }}
           RSS_CACHE_DB: .cache/stock-intel/rss.sqlite3
           NEWSDATA_CHECKPOINT_PATH: .cache/stock-intel/newsdata-checkpoint.json
-          # The 15:10 IST MainWatchlist schedule is paused pending Apps Script staging; when resumed, Python enforces the 17:00 IST minimum AI start.
-          DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '40 9 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
+          # MainWatchlist schedule is active at 17:00 IST; Python independently enforces the 17:00 IST AI start.
+          DAILY_BATCH_RUN: ${{ (github.event_name == 'schedule' && github.event.schedule == '30 11 * * 1-5') || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_mode == 'daily_mainwatchlist') }}
         run: python stock-intel.py
 
 
