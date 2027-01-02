@@ -5,10 +5,15 @@ This is the isolated staging counterpart to apps_script/production/Code.gs.
 ## Staging configuration
 
 - Spreadsheet ID: 10VWCAPNXGf-K0RlV13szBKw6k3FTJLS6qBNgm9V4qiY
+- Apps Script Script ID: 1cGco4548GEyxwErcTl2kEOOO37NgooSm-C7TzyIomcOFWA40Aq0g71T5
 - Project: Stock Intelligence Automation - STAGING
+- `.clasp.json` in this directory targets only the staging Script ID.
+- The confirmed staging web-app deployment ID is `AKfycbyqVES8EuUD43cpVJBfzlFUDksjsDBeQTY-ISLIACp6lAEhnJHphE9x3-QRBC8M3_K1`; the deployment URL is stable and currently points to version 9, with version 8 retained for rollback.
 - The staging Script Property ALERT_API_SECRET and GitHub Actions staging environment secrets must match.
 - Do not copy the staging spreadsheet ID, URL, secret or staging-only helper routes into production.
-- Production and staging share the same reviewed route, quota, news-write, volume-recovery and date-handling functions. A parity harness checks the shared function bodies.
+- Production and staging share the reviewed route, quota, news-write, volume-recovery and date-handling functions. A parity harness checks the shared function bodies.
+- The Telegram outbox state machine and staging-only UUID cleanup route are currently staging-only. They must be separately reviewed and ported into the production project; never copy the entire staging `Code.gs` over production.
+- The staging project must continue to target only the staging spreadsheet above. Production Apps Script and its spreadsheet remain untouched during this work.
 
 ## Supported routes
 
@@ -45,12 +50,14 @@ OpenRouter is pinned to its free router, and NVIDIA uses free NIM endpoints rath
 
 ## Testing and deployment
 
-Offline CI checks production/staging parity, 21 quota scenarios, 12 archive/formula-safety scenarios, 9 volume-recovery scenarios and the full Python suite.
+Offline CI checks production/staging parity, 21 quota scenarios, 12 archive/formula-safety scenarios, 9 volume-recovery scenarios, the expanded Telegram outbox state-machine harness and the full Python suite.
+
+The authenticated, read-only `Apps Script staging project inspect` workflow uses Node 26.15.1 and clasp 3.5.0. It requires the staging environment secret `CLASP_CREDENTIALS_JSON`, containing the local `.clasprc.json` created with a custom Google Cloud OAuth Desktop client. Do not use clasp's default OAuth client: Google/clasp has announced its default client will be disabled on 2027-03-01. Never commit or paste clasp credentials into chat. The inspect workflow only pulls and verifies the staging project, manifest, Script-to-spreadsheet mapping, existing deployment ID and rollback versions; it does not push or deploy.
 
 The live staging acceptance workflow is separate and must be run only after deploying this staging source to the staging web app. NewsData uses the v2 /api/2/news endpoint; no v1 endpoint is used. It performs a uniquely tagged staging append, duplicate merge, read-back and scoped cleanup. Never point it at production.
 
-The acceptance workflow is pinned to the confirmed staging deployment ID, which currently points to immutable Apps Script version 9; version 8 is retained as the rollback. The deployment URL is unchanged. The runner validates the exact URL before it makes endpoint requests. Its persistent test record uses a generated 32-character UUID and one exact article URL. The staging cleanup helper deletes only rows with that exact URL and the expected staging-test headline/source markers; pre-existing rows that do not match those markers are preserved. The runner validates cleanup HTTP status and response, retries at most once when the failure is safe to retry, and verifies that the exact UUID has no remaining record. HTTP 429 is not retried. Cleanup is best-effort on ordinary process exits; forced runner termination can prevent the exit handler from running, so cleanup cannot be guaranteed after a hard timeout or forced cancellation.
+The acceptance workflow is pinned to the confirmed staging deployment ID, which currently points to immutable Apps Script version 9; version 8 is retained as the rollback. Version 9 does not yet contain the new Telegram outbox routes, so the expanded acceptance run must wait until the staging source is inspected and updated through the authenticated staging workflow. The deployment URL is unchanged. The runner validates the exact URL before it makes endpoint requests. It performs the existing uniquely tagged News_History append/merge/read-back/cleanup and the new Telegram_Outbox init/claim/start/complete/read-back/dedupe/cleanup checks. The outbox test uses a synthetic message ID and never calls Telegram. Both test rows use generated UUIDs and scoped cleanup; HTTP 429 is not retried.
 
 The production candidate is the complete apps_script/production/Code.gs file. apps_script/NewsBatchUsagePatch.gs is superseded and must not be deployed. After the production candidate is approved, merged and manually deployed, use the manual Production Apps Script Read-only Smoke workflow to verify quota routes and read-only access. That smoke performs dry-runs only and makes no provider API calls.
 
-MainWatchlist remains paused until production deployment is verified and its separate schedule re-enable is approved.
+MainWatchlist monitoring has been re-enabled by merged PR #76 at 17:00 IST on weekdays. Watchlist's existing 10-minute market-hours schedule remains active. This schedule restoration does not imply that the new outbox code has been deployed to production; production Apps Script and the live spreadsheet remain untouched.
