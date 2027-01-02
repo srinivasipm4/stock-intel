@@ -913,7 +913,7 @@ function getDailyBatchProgress(data) {
 
 function saveDailyBatchProgress(data) {
   const runDate = String(data.runDate || "").trim();
-  const stockCode = String(data.stockCode || "").trim();
+  const stockCode = String(data.stockCode || "").trim().toUpperCase();
   const stockName = String(data.stockName || "").trim();
   const priority = String(data.priority || "").trim();
   const status = String(data.status || "").trim();
