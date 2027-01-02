@@ -98,11 +98,15 @@ class AnalysisPromptGuardrailTests(unittest.TestCase):
 
 
 class AppsScriptDeploymentGateTests(unittest.TestCase):
-    def test_mainwatchlist_requires_staging_and_production_confirmation(self):
+    def test_mainwatchlist_temporary_resume_does_not_change_apps_script_sources(self):
         workflow = Path(".github/workflows/stock-intel.yml").read_text(encoding="utf-8")
-        self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true'", workflow)
-        self.assertIn("vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true'", workflow)
-        self.assertIn("|| vars.MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED", workflow)
+        self.assertIn('cron: "30 11 * * 1-5"', workflow)
+        self.assertIn("MainWatchlist daily batch resumed by explicit user instruction", workflow)
+        self.assertNotIn("Block MainWatchlist until staging and production Apps Script are confirmed", workflow)
+        self.assertNotIn("MAINWATCHLIST_APPS_SCRIPT_STAGING_CONFIRMED != 'true'", workflow)
+        self.assertNotIn("MAINWATCHLIST_APPS_SCRIPT_PRODUCTION_DEPLOYED != 'true'", workflow)
+        self.assertTrue(Path("apps_script/production/Code.gs").is_file())
+        self.assertTrue(Path("apps_script/staging/Code.gs").is_file())
 
 
 class AppsScriptRouteContractTests(unittest.TestCase):
